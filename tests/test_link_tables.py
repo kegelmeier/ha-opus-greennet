@@ -43,6 +43,7 @@ from custom_components.opus_greennet.sensor import (
 from custom_components.opus_greennet.sensor import (
     async_setup_entry as async_setup_sensors,
 )
+from tests.diagnostics_doubles import diagnostics_coordinator
 from tests.fake_gateway import FakeGateway, device_object
 from tests.test_service_actions import DEVICE_ID, _setup_entry
 
@@ -488,7 +489,7 @@ async def test_diagnostics_show_the_links_without_any_identifier() -> None:
     linked.link_tables = RECORDED
     unread = EnOceanDevice("AABB2244", "Hall", [{"eep": "A5-07-03"}])
     # A plain namespace, not a MagicMock: the report must be JSON serializable.
-    coordinator = SimpleNamespace(
+    coordinator = diagnostics_coordinator(
         eag_id=GATEWAY_ID,
         gateway_info={},
         gateway_uptime="1 day",

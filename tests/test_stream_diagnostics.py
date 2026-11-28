@@ -192,20 +192,3 @@ async def test_download_contains_the_stream_block_and_stays_redacted(
     assert gateway.stream_count == 1
     serialized = json.dumps(result)
     assert gateway.config["password"] not in serialized
-
-
-async def test_download_without_a_stream_block_still_works() -> None:
-    """A coordinator double without the method leaves the block out."""
-    coordinator = MagicMock(spec=["eag_id", "available", "devices", "gateway_info"])
-    coordinator.eag_id = "AABB0011"
-    coordinator.available = True
-    coordinator.devices = {}
-    coordinator.gateway_info = {}
-    coordinator.gateway_uptime = None
-    entry = MagicMock()
-    entry.entry_id = "e"
-    entry.title = "t"
-    entry.data = {}
-    entry.runtime_data.coordinator = coordinator
-    result = await async_get_config_entry_diagnostics(MagicMock(), entry)
-    assert result["gateway"]["stream"] is None

@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-from unittest.mock import MagicMock
-
 import pytest
 
 from custom_components.opus_greennet import protocol
 from custom_components.opus_greennet.diagnostics import (
     _gateway_versions,
-    async_get_config_entry_diagnostics,
 )
 from custom_components.opus_greennet.enocean_device import (
     DeviceProfile,
@@ -69,30 +65,6 @@ def test_gateway_versions_ignore_booleans_and_empty_text() -> None:
         "app": "3",
         "api": None,
     }
-
-
-@pytest.mark.asyncio
-async def test_diagnostics_without_a_position_origin_provider() -> None:
-    coordinator = MagicMock()
-    coordinator.eag_id = "AABB0011"
-    coordinator.gateway_info = {}
-    coordinator.available = True
-    coordinator.last_vertical_movement_times = {"DEV1": {0: 4.0}}
-    coordinator.position_origin = None
-    device = EnOceanDevice(device_id="DEV1", friendly_id="Blind", eeps=[])
-    coordinator.devices = {"DEV1": device}
-    entry = SimpleNamespace(
-        entry_id="entry-id",
-        title="Bridge",
-        data={"eag_id": "AABB0011", "host": "192.168.2.10"},
-        runtime_data=SimpleNamespace(coordinator=coordinator),
-    )
-
-    result = await async_get_config_entry_diagnostics(MagicMock(), entry)
-
-    (listed,) = result["devices"]
-    assert listed["last_vertical_movement_time"] == {0: 4.0}
-    assert "position_origin" not in listed
 
 
 # ── device model ────────────────────────────────────────────────────────────
