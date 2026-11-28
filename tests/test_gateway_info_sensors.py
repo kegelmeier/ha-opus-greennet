@@ -295,8 +295,18 @@ async def test_identifiers_in_gateway_texts_reach_neither_export_nor_debug_log(
             "message": f"unit {gateway.eurid.lower()} serial {serial} failed",
         }
     }
-    with pytest.raises(HomeAssistantError):
+    with pytest.raises(HomeAssistantError) as raised:
         await coordinator.async_turn_on(switch)
+
+    # The message shown in the UI and the device's last command error keep the
+    # wording, not the identifiers.
+    reason = (raised.value.translation_placeholders or {})["reason"]
+    assert reason.endswith("unit <gateway-id> serial <gateway-id> failed")
+    last_error = coordinator.get_device(switch).last_command_error
+    assert last_error is not None
+    for shown in (reason, last_error):
+        assert serial not in shown
+        assert gateway.eurid.casefold() not in shown.casefold()
 
     # The wording is kept, the two identifiers are not.
     messages = [str(entry.get("message")) for entry in coordinator.radio_journal()]

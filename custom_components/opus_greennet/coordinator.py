@@ -96,6 +96,7 @@ from .const import (
     UNLOCK_ALLOWED,
     UNLOCK_NOT_ALLOWED,
     VALUE_UNKNOWN,
+    log_eurid,
 )
 from .discovery import async_gateway_address
 from .enocean_device import DeviceProfile, EnOceanDevice
@@ -246,6 +247,22 @@ def _is_timed_parameter(function: WireFunction) -> bool:
         return False
     number = EnOceanDevice._parse_number(function.get("value"))
     return number is not None and number > 0
+
+
+def mask_gateway_identifiers(text: str, *identifiers: object) -> str:
+    """Replace the gateway's EURID and serial number in a text.
+
+    Gateway texts reach the journal, the debug log, error messages in the UI
+    and the setup warning; neither identifier belongs in a log, report or
+    screenshot that is shared for support (the EURID is the default password
+    of gateways before WebUI 2026). Identifiers that are not text are skipped.
+    """
+    for identifier in identifiers:
+        if isinstance(identifier, str) and identifier:
+            text = re.sub(
+                re.escape(identifier), "<gateway-id>", text, flags=re.IGNORECASE
+            )
+    return text
 
 
 def request_error(key: str, device_id: str, reason: str = "") -> HomeAssistantError:
@@ -642,7 +659,7 @@ class OpusGreenNetCoordinator:
         self._create_task(self._async_refresh_gateway_address(), "address lookup")
         _LOGGER.debug(
             "OPUS gateway %s sent its first device list after %.3f s",
-            self.eag_id,
+            log_eurid(self.eag_id),
             self.first_device_list_seconds,
         )
         self._timers.append(
@@ -668,7 +685,9 @@ class OpusGreenNetCoordinator:
 
     async def async_unload(self) -> None:
         """Stop all background work and mark the gateway unavailable."""
-        _LOGGER.debug("Unloading Opus GreenNet coordinator for EAG %s", self.eag_id)
+        _LOGGER.debug(
+            "Unloading Opus GreenNet coordinator for EAG %s", log_eurid(self.eag_id)
+        )
         self._unloaded = True
         self._set_gateway_available(False)
         for cancel in self._timers:
@@ -694,8 +713,11 @@ class OpusGreenNetCoordinator:
         info = as_object(document.get("systemInfo")) or {}
         eurid = info.get("eurid")
         if isinstance(eurid, str) and eurid.upper() != self.eag_id:
+            # The EURID of the other gateway is its default password as well:
+            # only its last characters go into the message (and the log).
             raise GatewayMismatchError(
-                f"The gateway at {self.client.host} reports EURID {eurid}"
+                f"The gateway at {self.client.host} reports another EURID "
+                f"(…{eurid[-4:]})"
             )
         self.gateway_info = info
         self.gateway_info_read_at = dt_util.utcnow().isoformat()
@@ -736,7 +758,7 @@ class OpusGreenNetCoordinator:
         if not self._unloaded:
             _LOGGER.info(
                 "OPUS gateway %s is %s",
-                self.eag_id,
+                log_eurid(self.eag_id),
                 "available" if available else "unavailable",
             )
         async_dispatcher_send(self.hass, f"{SIGNAL_AVAILABILITY_UPDATE}_{self.eag_id}")
@@ -757,7 +779,9 @@ class OpusGreenNetCoordinator:
         if self._auth_failed:
             return
         self._auth_failed = True
-        _LOGGER.warning("OPUS gateway %s rejected the credentials", self.eag_id)
+        _LOGGER.warning(
+            "OPUS gateway %s rejected the credentials", log_eurid(self.eag_id)
+        )
         if self._on_auth_failed is not None:
             self._on_auth_failed()
 
@@ -828,14 +852,15 @@ class OpusGreenNetCoordinator:
                             self._stream_connected = True
                             self.stream_connects += 1
                             _LOGGER.debug(
-                                "OPUS event stream connected for %s", self.eag_id
+                                "OPUS event stream connected for %s",
+                                log_eurid(self.eag_id),
                             )
                         self._handle_document(document)
                         if not self._gateway_available:
                             self._set_gateway_available(True)
                         if _is_device_list(document):
                             self._resolve_first_device_list(None)
-                _LOGGER.debug("OPUS event stream for %s ended", self.eag_id)
+                _LOGGER.debug("OPUS event stream for %s ended", log_eurid(self.eag_id))
                 self._resolve_first_device_list(
                     OpusConnectionError("The event stream ended before its device list")
                 )
@@ -846,7 +871,9 @@ class OpusGreenNetCoordinator:
                         self._handle_auth_failure()
                 return
             except OpusApiError as err:
-                _LOGGER.debug("OPUS event stream for %s failed: %s", self.eag_id, err)
+                _LOGGER.debug(
+                    "OPUS event stream for %s failed: %s", log_eurid(self.eag_id), err
+                )
                 self._resolve_first_device_list(err)
             except Exception as err:
                 _LOGGER.exception("Unexpected error in the OPUS event stream")
@@ -867,7 +894,7 @@ class OpusGreenNetCoordinator:
                 # attempt still counts towards the backoff (finding B-2).
                 _LOGGER.debug(
                     "OPUS event stream for %s closed after less than %s s",
-                    self.eag_id,
+                    log_eurid(self.eag_id),
                     STREAM_MIN_HEALTHY_SECONDS,
                 )
             delay = stream_retry_delay(failures)
@@ -930,7 +957,9 @@ class OpusGreenNetCoordinator:
             self._handle_auth_failure()
             return
         except OpusApiError as err:
-            _LOGGER.debug("OPUS gateway %s health probe failed: %s", self.eag_id, err)
+            _LOGGER.debug(
+                "OPUS gateway %s health probe failed: %s", log_eurid(self.eag_id), err
+            )
             if self._gateway_available:
                 self._set_gateway_available(False)
                 # The open stream may be half open towards a rebooting gateway.
@@ -944,7 +973,10 @@ class OpusGreenNetCoordinator:
             self.hass, f"{SIGNAL_GATEWAY_UPTIME_UPDATE}_{self.eag_id}"
         )
         if previous is not None and float(uptime) < float(previous):
-            _LOGGER.info("OPUS gateway %s restarted; reopening its stream", self.eag_id)
+            _LOGGER.info(
+                "OPUS gateway %s restarted; reopening its stream",
+                log_eurid(self.eag_id),
+            )
             # A firmware update may have happened: offer line framing again.
             self.client.reset_stream_framing()
             self._restart_stream()
@@ -978,7 +1010,7 @@ class OpusGreenNetCoordinator:
         _LOGGER.warning(
             "OPUS gateway %s no longer answers as before, but a gateway with "
             "WebUI 2026 does; a user login is needed",
-            self.eag_id,
+            log_eurid(self.eag_id),
         )
         self._handle_auth_failure()
 
@@ -1877,13 +1909,19 @@ class OpusGreenNetCoordinator:
         """Translate a transport failure for one request."""
         if isinstance(err, OpusAuthError):
             self._handle_auth_failure()
-            return request_error("request_rejected", device_id, str(err))
+            return request_error(
+                "request_rejected", device_id, self.mask_gateway_identifiers(str(err))
+            )
         if isinstance(err, OpusTimeoutError):
             return request_error("request_timeout", device_id)
         if isinstance(err, OpusConnectionError):
             return request_error("gateway_unavailable", device_id)
         reason = err.reason if isinstance(err, OpusResponseError) else str(err)
-        return request_error("request_rejected", device_id, reason)
+        # The reason is shown in the UI and kept as the device's last command
+        # error (diagnostics): the gateway text may name the gateway.
+        return request_error(
+            "request_rejected", device_id, self.mask_gateway_identifiers(reason)
+        )
 
     def _check_request_valid(self, device_id: str, generation: tuple[int, int]) -> None:
         outage, device_generation = generation
@@ -1919,18 +1957,11 @@ class OpusGreenNetCoordinator:
         self._radio_journal.append(entry)
         return entry
 
-    def _mask_gateway_identifiers(self, text: str) -> str:
-        """Hide the gateway's EURID and serial number in a text.
-
-        Gateway texts reach the journal and the debug log verbatim; neither
-        identifier belongs in a log or report that is shared for support.
-        """
-        for identifier in (self.eag_id, self.gateway_info.get("serialNumber")):
-            if isinstance(identifier, str) and identifier:
-                text = re.sub(
-                    re.escape(identifier), "<gateway-id>", text, flags=re.IGNORECASE
-                )
-        return text
+    def mask_gateway_identifiers(self, text: str) -> str:
+        """Hide this gateway's EURID and serial number in a text."""
+        return mask_gateway_identifiers(
+            text, self.eag_id, self.gateway_info.get("serialNumber")
+        )
 
     def _journal_radio_request(
         self,
@@ -1973,12 +2004,12 @@ class OpusGreenNetCoordinator:
             outcome = "rejected"
             http_status = error.http_status
             gateway_status = error.gateway_status
-            message = self._mask_gateway_identifiers(error.reason)[:JOURNAL_TEXT_LENGTH]
+            message = self.mask_gateway_identifiers(error.reason)[:JOURNAL_TEXT_LENGTH]
         else:
             outcome = "error"
         if message is None and error is not None:
             message = (
-                self._mask_gateway_identifiers(str(error))[:JOURNAL_TEXT_LENGTH] or None
+                self.mask_gateway_identifiers(str(error))[:JOURNAL_TEXT_LENGTH] or None
             )
         duration_ms = round((monotonic() - started) * 1000, 1)
         waited_ms = round(waited * 1000, 1)

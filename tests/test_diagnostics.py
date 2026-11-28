@@ -254,7 +254,7 @@ async def test_rest_diagnostics_redact_gateway_errors_and_report_outage(
     result = await async_get_config_entry_diagnostics(hass, entry)
     assert result["gateway"]["available"] is False
     assert result["devices"][0]["last_command_error"] == (
-        f"status 409: {REDACTED} busy, base {REDACTED} on {REDACTED}"
+        f"status 409: {REDACTED} busy, base {REDACTED} on <gateway-id>"
     )
 
 
