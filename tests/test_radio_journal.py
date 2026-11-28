@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from unittest.mock import MagicMock
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -435,22 +434,3 @@ async def test_the_download_lists_the_journal_per_device_and_stays_redacted(
     assert "DEV2" not in text
     assert gateway.eurid not in text
     assert gateway.config["password"] not in text
-
-
-async def test_the_download_without_a_journal_still_works() -> None:
-    """A coordinator double without the method leaves the block out."""
-    coordinator = MagicMock(spec=["eag_id", "available", "devices", "gateway_info"])
-    coordinator.eag_id = "AABB0011"
-    coordinator.available = True
-    coordinator.devices = {"DEV1": _blind()}
-    coordinator.gateway_info = {}
-    coordinator.gateway_uptime = None
-    entry = MagicMock()
-    entry.entry_id = "e"
-    entry.title = "t"
-    entry.data = {}
-    entry.runtime_data.coordinator = coordinator
-
-    result = await async_get_config_entry_diagnostics(MagicMock(), entry)
-
-    assert "radio_journal" not in result["devices"][0]

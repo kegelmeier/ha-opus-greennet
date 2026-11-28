@@ -35,6 +35,7 @@ custom_components/opus_greennet/
 └── translations/         # en, de
 tests/
 ├── conftest.py           # Shared fixtures (real HA core, fake gateway)
+├── diagnostics_doubles.py # Plain coordinator double for diagnostics tests
 ├── fake_gateway.py       # In-process OPUS gateway serving the REST API over HTTP
 ├── ha_helpers.py         # Config flow and waiting helpers
 ├── fixtures/             # Anonymized parameter catalogs and configurations read from a gateway (one device per actuator type; D2-01-03 once per gateway firmware)
