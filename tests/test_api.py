@@ -220,6 +220,38 @@ async def test_priority_lock_cancel_after_handover_releases() -> None:
     assert not lock.locked()
 
 
+async def test_priority_lock_cancel_before_a_release_raises_cancelled() -> None:
+    """``release`` drops the cancelled waiter before that waiter resumes."""
+    lock = PriorityLock()
+    await lock.acquire()
+    task = asyncio.create_task(lock.acquire())
+    await asyncio.sleep(0)
+    task.cancel()
+    lock.release()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert lock.queue_depth == 0
+    assert not lock.locked()
+
+
+async def test_priority_lock_cancel_before_a_release_hands_over_to_the_next() -> None:
+    lock = PriorityLock()
+    await lock.acquire()
+    cancelled = asyncio.create_task(lock.acquire())
+    await asyncio.sleep(0)
+    waiting = asyncio.create_task(lock.acquire())
+    await asyncio.sleep(0)
+    cancelled.cancel()
+    lock.release()
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
+    await waiting
+    assert lock.locked()
+    assert lock.queue_depth == 0
+    lock.release()
+    assert not lock.locked()
+
+
 # ── HTTP ───────────────────────────────────────────────────────────────────
 
 
