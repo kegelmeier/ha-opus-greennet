@@ -392,7 +392,9 @@ class PriorityLock:
             if future.done() and not future.cancelled():
                 # Ownership was handed over just before cancellation.
                 self.release()
-            else:
+            elif entry in self._waiters:
+                # ``release`` may already have dropped the cancelled entry
+                # before this task resumed; then there is nothing to remove.
                 self._waiters.remove(entry)
                 heapq.heapify(self._waiters)
             raise
