@@ -41,6 +41,7 @@ from .api import (
     OpusConnectionError,
     OpusGatewayClient,
 )
+from .config_flow import entry_title, former_entry_title
 from .const import (
     CONF_CERTIFICATE_FINGERPRINT,
     CONF_EAG_ID,
@@ -54,8 +55,6 @@ from .const import (
     SETTING_GUARD_STORE_KEY,
     SETTING_GUARD_STORE_VERSION,
     WEBUI_2026_PORT,
-    entry_title,
-    former_entry_title,
 )
 from .coordinator import GatewayMismatchError, OpusGreenNetCoordinator
 from .discovery import (

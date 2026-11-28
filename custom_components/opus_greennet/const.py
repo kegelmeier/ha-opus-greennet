@@ -15,23 +15,6 @@ CONF_EAG_ID: Final = "eag_id"
 DEFAULT_PORT: Final = 8080
 DEFAULT_USERNAME: Final = "admin"
 
-# Title of a new entry (also the name of the gateway device). Home Assistant
-# logs the title on setup errors and shows it in repair notices, and the
-# EURID is the default password of earlier gateways, so the title keeps only
-# its last characters, enough to tell several gateways apart.
-ENTRY_TITLE_EURID_CHARS: Final = 4
-
-
-def entry_title(eag_id: str) -> str:
-    """Return the title of a new entry for the gateway ``eag_id``."""
-    return f"Opus GreenNet ({eag_id[-ENTRY_TITLE_EURID_CHARS:]})"
-
-
-def former_entry_title(eag_id: str) -> str:
-    """Return the title entries got before it was shortened (full EURID)."""
-    return f"Opus GreenNet ({eag_id})"
-
-
 # Gateway generations. Gateways with firmware before WebUI 2026 serve the REST
 # API over plain HTTP (port 8080) with basic authentication; the entry data
 # carries no generation for them, and a missing key always means this one.

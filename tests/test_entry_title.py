@@ -21,11 +21,11 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr
 
 from custom_components.opus_greennet import async_migrate_entry
-from custom_components.opus_greennet.const import (
-    DOMAIN,
+from custom_components.opus_greennet.config_flow import (
     entry_title,
     former_entry_title,
 )
+from custom_components.opus_greennet.const import DOMAIN
 from tests.fake_gateway import FakeGateway
 from tests.ha_helpers import configure_bridge
 
