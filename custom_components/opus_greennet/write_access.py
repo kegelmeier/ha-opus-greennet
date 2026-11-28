@@ -22,10 +22,17 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 
 from .const import CONF_ALLOW_SETTING_WRITES, DOMAIN, ISSUE_WRITE_ACCESS_OFF
+from .readings import COMMANDS
 
 # The number and select entities of this integration are the ones that change a
 # device setting; both are disabled by default.
 _WRITING_DOMAINS = (Platform.NUMBER, Platform.SELECT)
+# Except the command entities of a profile (for example the LEDs of a REG
+# central unit): they send a command, not a setting, and write access does not
+# block them, so they are no reason for the notice.
+_COMMAND_TRANSLATION_KEYS = frozenset(
+    command.suffix for commands in COMMANDS.values() for command in commands
+)
 _WRITING_PREFIXES = tuple(f"{domain}." for domain in _WRITING_DOMAINS)
 
 
@@ -40,7 +47,9 @@ def setting_writes_allowed(entry: ConfigEntry) -> bool:
 def _writing_entity_enabled(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     registry = er.async_get(hass)
     return any(
-        registered.domain in _WRITING_DOMAINS and registered.disabled_by is None
+        registered.domain in _WRITING_DOMAINS
+        and registered.disabled_by is None
+        and registered.translation_key not in _COMMAND_TRANSLATION_KEYS
         for registered in er.async_entries_for_config_entry(registry, entry.entry_id)
     )
 

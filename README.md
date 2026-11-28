@@ -147,7 +147,10 @@ directly to the device by radio, and a wrong value can make it malfunction. A
 **Settings → Devices & services → Opus GreenNet Bridge → Configure**, read the
 warning and tick the confirmation. If you enable an entity that changes a setting
 while write access is off, a notice appears under **Settings → System → Repairs**,
-and a change is refused with a message that says where to enable it. Entries set
+and a change is refused with a message that says where to enable it. Command
+entities of a profile (for example the LEDs of a REG central unit) send a
+command, not a setting: write access does not block them, and they raise no
+notice. Entries set
 up before this option existed keep writing: nothing changes for them, and the same
 dialog switches write access off if you want that.
 
