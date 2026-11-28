@@ -6,7 +6,7 @@ import ipaddress
 import logging
 import re
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Final
 
 import probatio as vol
 from homeassistant.config_entries import (
@@ -60,6 +60,22 @@ _LOGGER = logging.getLogger(__name__)
 PASSWORD_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 
 _HOSTNAME_LABEL = re.compile(r"^(?!-)[A-Za-z0-9-]{1,63}(?<!-)$")
+
+# Title of a new entry (also the name of the gateway device). Home Assistant
+# logs the title on setup errors and shows it in repair notices, and the
+# EURID is the default password of earlier gateways, so the title keeps only
+# its last characters, enough to tell several gateways apart.
+ENTRY_TITLE_EURID_CHARS: Final = 4
+
+
+def entry_title(eag_id: str) -> str:
+    """Return the title of a new entry for the gateway ``eag_id``."""
+    return f"Opus GreenNet ({eag_id[-ENTRY_TITLE_EURID_CHARS:]})"
+
+
+def former_entry_title(eag_id: str) -> str:
+    """Return the title entries got before it was shortened (full EURID)."""
+    return f"Opus GreenNet ({eag_id})"
 
 
 async def _async_name_leads_to(
@@ -127,6 +143,8 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Opus GreenNet Bridge."""
 
     VERSION = 1
+    # 2: the title keeps only the last characters of the EURID.
+    MINOR_VERSION = 2
 
     @staticmethod
     @callback
@@ -310,7 +328,7 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
                 # A new entry starts without write access: writing device
                 # settings is switched on in the options dialog, after a warning.
                 return self.async_create_entry(
-                    title=f"Opus GreenNet ({eag_id})",
+                    title=entry_title(eag_id),
                     data={CONF_EAG_ID: eag_id, **data},
                     options={CONF_ALLOW_SETTING_WRITES: False},
                 )

@@ -41,7 +41,8 @@ async def test_user_flow_creates_entry_from_gateway_identity(
     gateway.eurid = "aabb0011"
     result = await configure_bridge(hass, gateway, host=f" {gateway.host} ")
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "Opus GreenNet (AABB0011)"
+    # The EURID is the default password: the title keeps its last characters.
+    assert result["title"] == "Opus GreenNet (0011)"
     assert result["data"] == {
         "eag_id": "AABB0011",
         "host": gateway.host,
