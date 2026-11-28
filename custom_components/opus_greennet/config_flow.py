@@ -42,6 +42,7 @@ from .const import (
     DEFAULT_USERNAME,
     DOMAIN,
     WEBUI_2026_PORT,
+    entry_title,
 )
 from .discovery import (
     GatewayEndpoint,
@@ -127,6 +128,8 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Opus GreenNet Bridge."""
 
     VERSION = 1
+    # 2: the title keeps only the last characters of the EURID.
+    MINOR_VERSION = 2
 
     @staticmethod
     @callback
@@ -310,7 +313,7 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
                 # A new entry starts without write access: writing device
                 # settings is switched on in the options dialog, after a warning.
                 return self.async_create_entry(
-                    title=f"Opus GreenNet ({eag_id})",
+                    title=entry_title(eag_id),
                     data={CONF_EAG_ID: eag_id, **data},
                     options={CONF_ALLOW_SETTING_WRITES: False},
                 )

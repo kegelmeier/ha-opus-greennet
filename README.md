@@ -75,7 +75,11 @@ disabled by default; enable them where you need them. Versions are read at
 startup and every 30 minutes; host name and addresses are looked up from the
 configured host at the same times, and stay *unknown* where they do not
 resolve. The EURID is the default gateway password, so enabling its sensor
-makes it visible in the entity history.
+makes it visible in the entity history. For the same reason the entry title and
+the gateway device name show only its last four characters, for example
+`Opus GreenNet (C3D4)`; Home Assistant writes the title into its log when a
+setup fails. An entry that still has the former title with the full EURID gets
+the short one at its next start. A title you chose yourself stays.
 
 Details per device type: [docs/devices.md](docs/devices.md).
 

@@ -54,6 +54,8 @@ from .const import (
     SETTING_GUARD_STORE_KEY,
     SETTING_GUARD_STORE_VERSION,
     WEBUI_2026_PORT,
+    entry_title,
+    former_entry_title,
 )
 from .coordinator import GatewayMismatchError, OpusGreenNetCoordinator
 from .discovery import (
@@ -235,6 +237,26 @@ async def _async_locate_legacy_gateway(
     hass.config_entries.async_update_entry(
         entry, data={**entry.data, **default_connection(located.host, eag_id)}
     )
+
+
+async def async_migrate_entry(
+    hass: HomeAssistant, entry: OpusGreenNetConfigEntry
+) -> bool:
+    """Migrate an entry to the current version of the config flow."""
+    if entry.version > 1:
+        # Written by a newer release: leave it alone.
+        return False
+    if entry.minor_version < 2:
+        # Home Assistant logs the title on setup errors and shows it in repair
+        # notices; the EURID is the default password of earlier gateways. Only
+        # the title the integration gave the entry changes, a title the user
+        # chose stays.
+        eag_id = entry.data[CONF_EAG_ID]
+        title = entry.title
+        if title == former_entry_title(eag_id):
+            title = entry_title(eag_id)
+        hass.config_entries.async_update_entry(entry, title=title, minor_version=2)
+    return True
 
 
 async def async_setup_entry(
