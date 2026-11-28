@@ -187,13 +187,22 @@ def _issue_id(entry) -> str:
     return f"{ISSUE_WRITE_ACCESS_OFF}_{entry.entry_id}"
 
 
-def _writing_entity(hass: HomeAssistant, entry, unique_id: str, *, disabled: bool):
+def _writing_entity(
+    hass: HomeAssistant,
+    entry,
+    unique_id: str,
+    *,
+    disabled: bool,
+    domain: str = "number",
+    translation_key: str | None = None,
+):
     return er.async_get(hass).async_get_or_create(
-        "number",
+        domain,
         DOMAIN,
         unique_id,
         config_entry=entry,
         disabled_by=er.RegistryEntryDisabler.USER if disabled else None,
+        translation_key=translation_key,
     )
 
 
@@ -269,6 +278,47 @@ async def test_other_registry_changes_leave_the_notice_alone(
     await hass.async_block_till_done()
 
     assert ir.async_get(hass).async_get_issue(DOMAIN, _issue_id(entry)) is None
+
+
+@pytest.mark.parametrize(
+    ("domain", "translation_key"),
+    [
+        ("select", "led_status_command"),
+        ("select", "actuator_mode_command"),
+        ("number", "temperature_setpoint_command"),
+    ],
+)
+async def test_an_enabled_command_entity_raises_no_notice(
+    hass: HomeAssistant, gateway: FakeGateway, domain: str, translation_key: str
+) -> None:
+    """Commands are not settings: write access does not block them."""
+    entry = await setup_bridge(hass, gateway)
+    hass.config_entries.async_update_entry(
+        entry, options={CONF_ALLOW_SETTING_WRITES: False}
+    )
+    await hass.async_block_till_done()
+    _writing_entity(
+        hass,
+        entry,
+        f"command_{translation_key}",
+        disabled=False,
+        domain=domain,
+        translation_key=translation_key,
+    )
+    async_update_write_access_issue(hass, entry)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, _issue_id(entry)) is None
+
+    # An enabled setting entity next to it still raises the notice.
+    _writing_entity(
+        hass,
+        entry,
+        "setting_one",
+        disabled=False,
+        domain=domain,
+        translation_key="timer",
+    )
+    async_update_write_access_issue(hass, entry)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, _issue_id(entry)) is not None
 
 
 async def test_unloading_the_entry_removes_the_notice(
