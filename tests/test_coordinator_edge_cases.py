@@ -268,8 +268,11 @@ def test_system_info_is_stored_and_identity_checked(coord) -> None:
     coord._apply_system_info({"systemInfo": {"eurid": 7}})
     assert coord.gateway_info == {"eurid": 7}
     coord.client.host = "192.168.2.1"
-    with pytest.raises(GatewayMismatchError, match="11223344"):
+    with pytest.raises(GatewayMismatchError, match="another EURID") as raised:
         coord._apply_system_info({"systemInfo": {"eurid": "11223344"}})
+    # The other gateway's EURID is its default password: only the end is named.
+    assert "3344" in str(raised.value)
+    assert "11223344" not in str(raised.value)
     assert coord.gateway_info == {"eurid": 7}
 
 

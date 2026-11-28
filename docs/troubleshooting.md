@@ -186,6 +186,12 @@ report that confirms a command writes `OPUS device … reported […]`. The
 journal in the diagnostics download is filled without debug logging; the log
 adds the exact time order with other messages.
 
+Gateway texts can name the gateway itself. Its EURID (the default password of
+gateways before WebUI 2026) and serial number appear as `<gateway-id>` in the
+journal, the debug log, the error message of a refused command and the setup
+warning. A gateway that answers with another EURID is named by the last four
+characters of that EURID only.
+
 For persistent logging add to `configuration.yaml`:
 
 ```yaml
