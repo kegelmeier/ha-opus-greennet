@@ -178,7 +178,9 @@ without a radio telegram):
 
 - A profile that accepts `dimValue` makes a light, one that accepts `switch` a
   switch.
-- A `channel` key in the profile gives the channel count.
+- A `channel` key in the profile gives the channel count. A range beyond the
+  30 output channels of the EEP (channel 0 to 29) is ignored, and the actuator
+  gets one channel.
 - When no profile can be read, the EEP specification decides (see the table in
   the README). Devices paired later use a profile already read for the same
   EEPs, otherwise the table until the next reload. Diagnostics show the source

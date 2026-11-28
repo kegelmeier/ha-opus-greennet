@@ -376,6 +376,10 @@ COVER_MOVEMENT_GRACE_SECONDS: Final = 5.0
 COVER_END_STOP_GRACE_SECONDS: Final = 7.0
 COVER_RECONCILIATION_DELAYS: Final = (10.0, 20.0)
 KEY_CHANNEL: Final = "channel"
+# Highest output channel of a D2-01 actuator: the EEP channel field has five
+# bits, 0x00-0x1D are outputs (0x1E = all, 0x1F = input channel). A gateway
+# profile with a larger channel range is not used for the channel count.
+D2_01_MAX_OUTPUT_CHANNEL: Final = 0x1D
 KEY_LOCAL_CONTROL: Final = "localControl"
 KEY_ENERGY: Final = "energy"
 KEY_POWER: Final = "power"
