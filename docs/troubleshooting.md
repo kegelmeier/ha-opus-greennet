@@ -96,7 +96,10 @@ loads; a host name is checked when you enter it.
 diagnostics** creates a redacted report: gateway status, devices, channel
 state, last update source and the latest command error. Addresses,
 credentials, identifiers and the gateway's HomeKit setup code (also as QR
-payload) are redacted. Attach it when you report a problem.
+payload) are redacted, and so is every field whose name contains *password*,
+*passwd*, *passphrase*, *secret*, *token*, *psk*, *credential*, *api key* or
+*private key*, also in gateway data the integration does not know yet. Attach it
+when you report a problem.
 
 The same facts are visible in Home Assistant without a download: the gateway
 device shows its serial number, and its diagnostic sensors show firmware, app
