@@ -79,33 +79,46 @@ def test_decode_response_rejects(text: str, reason: str) -> None:
         decode_response(text)
 
 
-def _hostile_message() -> str:
-    """A gateway text with a fake log line, control characters and a huge tail."""
-    return (
-        "no matching group\n2026-11-13 10:00:00 ERROR fake log line\r\x1b[31m\x00"
-        "\u2028tab\there" + "x" * 100_000
-    )
+_GATEWAY_ERROR_TEXT = "no matching group\nplease retry\r\x1b[31m\x00\u2028tab\there"
+_OVERSIZED_ERROR_TEXT = _GATEWAY_ERROR_TEXT + "x" * 100_000
 
 
-def test_decode_response_bounds_the_gateway_message() -> None:
-    text = json.dumps({"header": {"httpStatus": 400, "message": _hostile_message()}})
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        (
+            _GATEWAY_ERROR_TEXT,
+            "status 400: no matching group please retry  [31m  tab here",
+        ),
+        (_OVERSIZED_ERROR_TEXT, "status 400"),
+    ],
+    ids=["printable", "oversized"],
+)
+def test_decode_response_sanitizes_the_gateway_message(
+    message: str, expected: str
+) -> None:
+    text = json.dumps({"header": {"httpStatus": 400, "message": message}})
     with pytest.raises(OpusResponseError) as raised:
         decode_response(text)
-    reason = raised.value.reason
-    prefix = "status 400: "
-    assert reason.startswith(prefix + "no matching group")
-    assert len(reason) <= len(prefix) + 200
-    assert reason.isprintable()
-    assert str(raised.value) == reason
+    assert raised.value.reason == expected
+    assert str(raised.value) == expected
 
 
-def test_http_error_bounds_the_gateway_message() -> None:
-    text = json.dumps({"header": {"httpStatus": 500, "message": _hostile_message()}})
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        (
+            _GATEWAY_ERROR_TEXT,
+            "status 500: no matching group please retry  [31m  tab here",
+        ),
+        (_OVERSIZED_ERROR_TEXT, "status 500"),
+    ],
+    ids=["printable", "oversized"],
+)
+def test_http_error_sanitizes_the_gateway_message(message: str, expected: str) -> None:
+    text = json.dumps({"header": {"httpStatus": 500, "message": message}})
     error = api._http_error(text, 500)
-    prefix = "status 500: "
-    assert error.reason.startswith(prefix + "no matching group")
-    assert len(error.reason) <= len(prefix) + 200
-    assert error.reason.isprintable()
+    assert error.reason == expected
     assert (error.http_status, error.gateway_status) == (500, 500)
 
 
