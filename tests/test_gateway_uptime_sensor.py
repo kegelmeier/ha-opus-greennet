@@ -15,7 +15,7 @@ from homeassistant.util import dt as dt_util
 from custom_components.opus_greennet.const import DOMAIN
 from custom_components.opus_greennet.sensor import OpusGreenNetGatewayUptimeSensor
 from tests.fake_gateway import FakeGateway
-from tests.ha_helpers import setup_bridge, wait_for_entity
+from tests.ha_helpers import device_info_dict, setup_bridge, wait_for_entity
 
 EAG_ID = "AABB0011"
 
@@ -32,7 +32,7 @@ def _near(value: datetime | None, expected: datetime) -> bool:
 def test_the_sensor_describes_the_gateway() -> None:
     sensor = _sensor("93784")
     assert sensor.unique_id == f"{EAG_ID}_gateway_uptime"
-    assert sensor.device_info == {"identifiers": {(DOMAIN, EAG_ID)}}
+    assert device_info_dict(sensor.device_info) == {"identifiers": {(DOMAIN, EAG_ID)}}
     assert sensor.entity_category is EntityCategory.DIAGNOSTIC
     assert sensor.device_class is SensorDeviceClass.TIMESTAMP
     assert sensor.should_poll is False

@@ -32,7 +32,7 @@ from custom_components.opus_greennet.sensor import (
     OpusGreenNetGatewayInfoSensor,
 )
 from tests.fake_gateway import FakeGateway, device_object
-from tests.ha_helpers import setup_bridge, wait_for_entity, wait_until
+from tests.ha_helpers import device_info_dict, setup_bridge, wait_for_entity, wait_until
 
 EAG_ID = "AABB0011"
 COORDINATOR = "custom_components.opus_greennet.coordinator"
@@ -73,7 +73,7 @@ def test_each_sensor_shows_its_reading(key: str, value: str) -> None:
     assert sensor.native_value == value
     assert sensor.unique_id == f"{EAG_ID}_{key}"
     assert sensor.translation_key == key
-    assert sensor.device_info == {"identifiers": {(DOMAIN, EAG_ID)}}
+    assert device_info_dict(sensor.device_info) == {"identifiers": {(DOMAIN, EAG_ID)}}
     assert sensor.entity_category is EntityCategory.DIAGNOSTIC
     assert sensor.entity_registry_enabled_default is (
         key not in GATEWAY_INFO_DISABLED_BY_DEFAULT

@@ -11,9 +11,19 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import restore_state
+from homeassistant.helpers.device_registry import DeviceInfo
 
 from custom_components.opus_greennet.const import CONF_ALLOW_SETTING_WRITES, DOMAIN
 from tests.fake_gateway import FakeGateway
+
+
+def device_info_dict(info: DeviceInfo | None) -> dict[str, Any]:
+    """Return the fields set on an entity's device info across HA versions."""
+    assert info is not None
+    # The 2026.10 reference uses a TypedDict. HA 2026.12 uses a dataclass.
+    if isinstance(info, dict):
+        return dict(info)
+    return info.as_dict()
 
 
 async def configure_bridge(

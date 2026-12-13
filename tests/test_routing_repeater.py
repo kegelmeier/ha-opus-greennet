@@ -12,6 +12,7 @@ from custom_components.opus_greennet.const import ROUTING_ON_SECONDS
 from custom_components.opus_greennet.enocean_device import EnOceanDevice
 from custom_components.opus_greennet.number import DEVICE_TIMES
 from custom_components.opus_greennet.sensor import OpusGreenNetSettingSensor
+from tests.ha_helpers import device_info_dict
 from tests.test_coordinator_commands import (
     connected_coordinator as connected_coordinator,
 )
@@ -389,7 +390,8 @@ def _info(device: EnOceanDevice):
 
     from custom_components.opus_greennet.entity import OpusGreenNetEntity
 
-    return OpusGreenNetEntity(MagicMock(), "AABB0011", "gateway", device).device_info
+    entity = OpusGreenNetEntity(MagicMock(), "AABB0011", "gateway", device)
+    return device_info_dict(entity.device_info)
 
 
 def test_device_information_has_product_id_and_software_version_no_serial() -> None:
