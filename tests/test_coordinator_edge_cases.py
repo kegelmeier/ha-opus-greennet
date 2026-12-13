@@ -135,7 +135,7 @@ async def test_unconfirmed_command_schedules_checks_confirmed_does_not(coord):
     _device(coord)
     with patch(f"{MODULE}.async_call_later", return_value=MagicMock()) as later:
         await coord.async_turn_on("DEV1")
-    assert later.call_count == 2
+    assert [call.args[1] for call in later.call_args_list] == [5, 20, 30]
     assert coord._pending_reconciliation_fields[("DEV1", 0)] == {"switch"}
 
     async def confirm(path, body):
@@ -537,11 +537,14 @@ def test_reconciliation_timers_coalesce_while_a_check_is_queued(coord) -> None:
     coord._create_task = create_task
     with patch(
         f"{MODULE}.async_call_later",
-        side_effect=lambda hass, delay, action: timers.append(action) or MagicMock(),
+        side_effect=lambda hass, delay, action: (
+            timers.append((delay, action)) or MagicMock()
+        ),
     ):
         coord._schedule_reconciliation_queries("DEV1", 0, fields={"switch"})
-    for timer in timers:
-        timer(None)
+    for delay, timer in timers:
+        if delay in (5, 20):
+            timer(None)
     assert created == ["status check"]
     assert coord._reconcile_needed == {("DEV1", 0)}
 

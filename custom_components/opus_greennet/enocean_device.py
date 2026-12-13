@@ -308,6 +308,10 @@ class EnOceanDevice:
     dbm: int | None = None
     last_command_error: str | None = None
     channels: dict[int, EnOceanChannel] = field(default_factory=dict)
+    # Channel identity and state before the first unconfirmed switch command.
+    _switch_estimates: dict[int, tuple[EnOceanChannel, bool | None]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
     # Gateway profile read at setup; None means the EEP tables decide.
     profile: DeviceProfile | None = field(default=None, repr=False, compare=False)
     # Link tables of the gateway's device list; None until one was read.
@@ -761,6 +765,29 @@ class EnOceanDevice:
         """Assume an acknowledged switch command; return whether it applied."""
         if (channel := self._estimate_channel(snapshot)) is None:
             return False
+        self._set_switch_state(channel, is_on, estimated=True)
+        return True
+
+    def _set_switch_state(
+        self, channel: EnOceanChannel, is_on: bool, *, estimated: bool = False
+    ) -> None:
+        channel_id = channel.channel_id
+        if estimated:
+            previous = self._switch_estimates.get(channel_id)
+            if previous is None or previous[0] is not channel:
+                self._switch_estimates[channel_id] = (channel, channel.is_on)
+        else:
+            self._switch_estimates.pop(channel_id, None)
+        channel.is_on = is_on
+
+    def expire_switch_estimate(self, channel_id: int) -> bool:
+        """Restore the pre-command state if the estimate is still active."""
+        previous = self._switch_estimates.pop(channel_id, None)
+        if previous is None:
+            return False
+        channel, is_on = previous
+        if self.channels.get(channel_id) is not channel:
+            return False
         channel.is_on = is_on
         return True
 
@@ -771,7 +798,7 @@ class EnOceanDevice:
         if (channel := self._estimate_channel(snapshot)) is None:
             return False
         channel.brightness = dim_value
-        channel.is_on = dim_value > 0
+        self._set_switch_state(channel, dim_value > 0)
         return True
 
     def apply_cover_position_estimate(
@@ -999,7 +1026,9 @@ class EnOceanDevice:
             channel.last_button = None
             channel.last_button_action = None
 
-    def update_from_telegram(self, telegram: WireMapping) -> None:
+    def update_from_telegram(
+        self, telegram: WireMapping, *, outbound: bool = False
+    ) -> None:
         """Update device state from a telegram message.
 
         Only ``functions`` entries that are JSON objects are applied; entries
@@ -1056,7 +1085,9 @@ class EnOceanDevice:
 
             elif key == KEY_SWITCH:
                 if value in ("on", "off"):
-                    channel.is_on = value == STATE_ON
+                    self._set_switch_state(
+                        channel, value == STATE_ON, estimated=outbound
+                    )
 
             elif key == KEY_DIMMER:
                 brightness = self._parse_number(
@@ -1064,7 +1095,7 @@ class EnOceanDevice:
                 )
                 if brightness is not None:
                     channel.brightness = int(brightness)
-                    channel.is_on = brightness > 0
+                    self._set_switch_state(channel, brightness > 0)
 
             elif key == KEY_POSITION:
                 # D2-05 reports "unknown" while a blind moves; the last known
