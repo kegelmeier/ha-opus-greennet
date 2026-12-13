@@ -92,13 +92,18 @@ def test_malformed_entries_are_skipped_not_fatal() -> None:
         {"featureId": "  ", "state": "running"},
         {"featureId": "a", "state": 7, "isActivated": "yes"},
         _process("b", "running", True),
+        {"featureId": "c", "state": "notRunning"},
+        {"featureId": "d", "isActivated": True},
+        _process("e", " ", True),
     ]
     assert gateway_processes({"processes": raw}) == [
         {"feature_id": "a", "state": None, "activated": None},
         {"feature_id": "b", "state": "running", "activated": True},
+        {"feature_id": "c", "state": "notRunning", "activated": None},
+        {"feature_id": "d", "state": None, "activated": True},
+        {"feature_id": "e", "state": None, "activated": True},
     ]
-    # unknown state and unknown activation count as "not running"
-    assert _sensor({"processes": raw}).native_value == 1
+    assert _sensor({"processes": raw}).native_value == 0
 
 
 def test_metadata_and_unavailable() -> None:

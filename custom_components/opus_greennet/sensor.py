@@ -1480,7 +1480,7 @@ def gateway_processes(
         processes.append(
             {
                 "feature_id": feature_id,
-                "state": state if isinstance(state, str) else None,
+                "state": state if isinstance(state, str) and state.strip() else None,
                 "activated": activated if isinstance(activated, bool) else None,
             }
         )
@@ -1492,10 +1492,9 @@ class OpusGreenNetGatewayProcessesSensor(SensorEntity):
 
     Taken from the process list of the gateway information (``/system/info``,
     read at setup and every 30 minutes); nothing is polled by the entity. The
-    value is 0 while every activated process runs. Processes the gateway has
-    switched off (``isActivated`` false) are not counted. All processes with
-    their state stay readable as the ``processes`` attribute. Disabled by
-    default.
+    count includes only processes marked active with a reported state other
+    than ``running``. The ``processes`` attribute includes entries with
+    incomplete data. Disabled by default.
     """
 
     _attr_has_entity_name = True
@@ -1526,8 +1525,8 @@ class OpusGreenNetGatewayProcessesSensor(SensorEntity):
         return sum(
             1
             for process in processes
-            if process["activated"] is not False
-            and process["state"] != GATEWAY_PROCESS_RUNNING
+            if process["activated"] is True
+            and process["state"] not in (None, GATEWAY_PROCESS_RUNNING)
         )
 
     @property
