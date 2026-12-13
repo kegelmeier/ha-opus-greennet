@@ -842,6 +842,9 @@
     "repositioning_not_supported": {
       "message": "Device {device_id} is not a blind with this channel and positioning mode."
     },
+    "cover_angle_not_supported": {
+      "message": "The selected channel on device {device_id} does not support a slat angle. Omit the angle to move the blind."
+    },
     "parameter_not_confirmed": {
       "message": "{device_id} did not confirm the new value of {reason}. Home Assistant kept the previous value; read the device configuration before trying again."
     },
@@ -958,7 +961,7 @@
     },
     "set_cover_position": {
       "name": "Set blind position",
-      "description": "Moves a D2-05 blind to a position and, optionally, sets the slat angle in the same command. A reference run to an end position first recalibrates its position tracking.",
+      "description": "Moves a D2-05 blind to a position and optionally sets the slat angle in the same command. An optional reference run to an end position recalibrates position tracking first.",
       "fields": {
         "device_id": {
           "name": "Device ID",

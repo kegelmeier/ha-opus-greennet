@@ -546,11 +546,16 @@ def _register_services(hass: HomeAssistant) -> None:
                 repositioning != REPOSITIONING_DIRECT
                 and not device.supports_repositioning
             )
-            or (angle is not None and not device.supports_tilt_for_channel(channel))
         ):
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="repositioning_not_supported",
+                translation_placeholders={"device_id": device_id},
+            )
+        if angle is not None and not device.supports_tilt_for_channel(channel):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="cover_angle_not_supported",
                 translation_placeholders={"device_id": device_id},
             )
         # Home Assistant position (100 = open) -> OPUS position (0 = open).

@@ -126,7 +126,7 @@ async def test_angle_for_a_blind_without_slat_rotation_is_refused(
     )
     with pytest.raises(ServiceValidationError) as error:
         await _call(hass, position=50, angle=100)
-    assert error.value.translation_key == "repositioning_not_supported"
+    assert error.value.translation_key == "cover_angle_not_supported"
     assert gateway.requests_to("PUT", STATE_PATH) == []
     # Moving without an angle still works.
     await _call(hass, position=50)

@@ -842,6 +842,9 @@
     "repositioning_not_supported": {
       "message": "Gerät {device_id} ist keine Jalousie mit diesem Kanal und dieser Positionierungsart."
     },
+    "cover_angle_not_supported": {
+      "message": "Der ausgewählte Kanal von Gerät {device_id} unterstützt keinen Lamellenwinkel. Lass den Winkel weg, um die Jalousie zu bewegen."
+    },
     "parameter_not_confirmed": {
       "message": "{device_id} hat den neuen Wert von {reason} nicht bestätigt. Home Assistant behält den bisherigen Wert; lies vor einem neuen Versuch die Gerätekonfiguration aus."
     },
@@ -958,7 +961,7 @@
     },
     "set_cover_position": {
       "name": "Jalousieposition setzen",
-      "description": "Fährt eine D2-05-Jalousie auf eine Position und stellt optional im selben Befehl den Lamellenwinkel ein. Eine Referenzfahrt in eine Endlage kalibriert vorher die Positionserfassung nach.",
+      "description": "Fährt eine D2-05-Jalousie auf eine Position und stellt optional im selben Befehl den Lamellenwinkel ein. Eine optionale Referenzfahrt in eine Endlage kalibriert vorher die Positionserfassung nach.",
       "fields": {
         "device_id": {
           "name": "Geräte-ID",

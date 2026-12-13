@@ -84,15 +84,21 @@ action: opus_greennet.set_cover_position
 data:
   device_id: AABB1122   # EURID of the blind
   position: 30
+```
 
-# Recalibrate first: drive to the top end position, then to 30 %
+Recalibrate by driving to the top end position before moving to 30 %.
+
+```yaml
 action: opus_greennet.set_cover_position
 data:
   device_id: AABB1122
   position: 30
   repositioning: first_up
+```
 
-# Fully down with the slats closed, in one command
+To lower the blind fully and close its slats in one command, set both values.
+
+```yaml
 action: opus_greennet.set_cover_position
 data:
   device_id: AABB1122
