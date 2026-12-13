@@ -103,6 +103,7 @@ SERVICE_RELOAD_ENTRY = "reload_entry"
 SERVICE_SET_COVER_POSITION = "set_cover_position"
 ATTR_DEVICE_ID = "device_id"
 ATTR_POSITION = "position"
+ATTR_ANGLE = "angle"
 ATTR_REPOSITIONING = "repositioning"
 ATTR_CHANNEL = "channel"
 # Service values (snake case for the selector translations) -> wire values.
@@ -134,6 +135,7 @@ SERVICE_SET_COVER_POSITION_SCHEMA = vol.Schema(
     {
         vol.Required(ATTR_DEVICE_ID): cv.string,
         vol.Required(ATTR_POSITION): vol.All(vol.Coerce(int), vol.Range(0, 100)),
+        vol.Optional(ATTR_ANGLE): vol.All(vol.Coerce(int), vol.Range(0, 100)),
         vol.Optional(ATTR_REPOSITIONING, default="direct"): vol.In(
             REPOSITIONING_OPTIONS
         ),
@@ -535,6 +537,7 @@ def _register_services(hass: HomeAssistant) -> None:
         device = coordinator.get_device(device_id)
         repositioning = REPOSITIONING_OPTIONS[call.data[ATTR_REPOSITIONING]]
         channel = call.data[ATTR_CHANNEL]
+        angle = call.data.get(ATTR_ANGLE)
         if (
             device is None
             or not device.is_cover
@@ -549,6 +552,12 @@ def _register_services(hass: HomeAssistant) -> None:
                 translation_key="repositioning_not_supported",
                 translation_placeholders={"device_id": device_id},
             )
+        if angle is not None and not device.supports_tilt_for_channel(channel):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="cover_angle_not_supported",
+                translation_placeholders={"device_id": device_id},
+            )
         # Home Assistant position (100 = open) -> OPUS position (0 = open).
         await coordinator.async_set_cover_position(
             device_id,
@@ -557,6 +566,7 @@ def _register_services(hass: HomeAssistant) -> None:
             repositioning=(
                 None if repositioning == REPOSITIONING_DIRECT else repositioning
             ),
+            angle=angle,
         )
 
     async def handle_reload_entry(call: ServiceCall) -> None:

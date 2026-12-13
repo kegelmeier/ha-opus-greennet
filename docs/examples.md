@@ -84,14 +84,33 @@ action: opus_greennet.set_cover_position
 data:
   device_id: AABB1122   # EURID of the blind
   position: 30
+```
 
-# Recalibrate first: drive to the top end position, then to 30 %
+Recalibrate by driving to the top end position before moving to 30 %.
+
+```yaml
 action: opus_greennet.set_cover_position
 data:
   device_id: AABB1122
   position: 30
   repositioning: first_up
 ```
+
+To lower the blind fully and close its slats in one command, set both values.
+
+```yaml
+action: opus_greennet.set_cover_position
+data:
+  device_id: AABB1122
+  position: 0
+  angle: 100
+```
+
+With `angle`, the position and the slat angle go to the blind in one command.
+The standard `cover.set_cover_position` and `cover.set_cover_tilt_position`
+actions send them as two separate commands. `angle` uses the tilt scale of the
+cover entity (0 = slats open, 100 = closed); it is rejected for blinds without a
+slat rotation.
 
 Add `channel` for a multi-channel actuator and `config_entry_id` when more than
 one gateway is set up. The action is acknowledged by the gateway, not by the

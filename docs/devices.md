@@ -119,6 +119,16 @@ them is outdated, press *Read settings* and try again. Change the other setting
 first when a value is refused, for example raise the maximum holding time before
 the vertical movement time.
 
+**Holding time and decimals.** The integration writes only the setting you change
+and never changes another one by itself. The OPUS app behaves differently, as
+reported from an analysis of the app (not tested here): when it sets the vertical
+movement time it sends whole seconds and sets the maximum holding time to that
+value plus 3 seconds in the same request. In Home Assistant, set the maximum
+holding time yourself, for example the vertical movement time plus a few
+seconds. Fractions of a second (step 0.01) are written as entered; whether the
+device stores them or rounds them is not verified. If it rounds, Home Assistant
+shows the stored value and reports that it differs from the requested one.
+
 **Names in the OPUS config tool.** The OPUS config tool (JD Config Tool, which
 talks to the devices directly by radio through a USB stick) names the settings
 differently. The texts below are from the tool's own text file (German
@@ -711,7 +721,7 @@ device (fictional example: `AABB1122`). Select a gateway with
 
 | Action | Parameters | Description |
 |--------|------------|-------------|
-| `opus_greennet.set_cover_position` | `device_id`, `position` (100 = open), optional `repositioning` (`direct`, `first_up`, `first_down`), `channel`, `config_entry_id` | Move a D2-05 blind, optionally after a reference run |
+| `opus_greennet.set_cover_position` | `device_id`, `position` (100 = open), optional `angle` (0 = slats open, 100 = closed), optional `repositioning` (`direct`, `first_up`, `first_down`), `channel`, `config_entry_id` | Move a D2-05 blind; with `angle`, position and slat angle are sent in one command. Optionally after a reference run |
 | `opus_greennet.get_device_configuration` | `device_id` | Admin only. Read the configuration stored on a device (ReCom) |
 | `opus_greennet.set_device_configuration` | `device_id`, `configuration` | Admin only. Write configuration to a device (ReCom). The integration checks only that the object can be sent as JSON (string keys, finite numbers, at most 16 levels and 64 KiB) and refuses anything else before a request is queued; the content is not interpreted |
 | `opus_greennet.get_device_parameters` | `device_id` | Admin only. Read the parameters a device supports (ReCom) |
