@@ -29,7 +29,9 @@ settings (*Read settings*, *Settings read*) always works. The same
 applies to the repeater mode, ViNET and the action
 `opus_greennet.set_device_configuration`. Entries set up before the option existed
 keep writing. While write access is off and one of these entities is enabled, a
-notice appears under *Settings → System → Repairs*.
+notice appears under *Settings → System → Repairs*. Command entities of a
+profile (actuator mode, setpoint, LED status) are commands, not settings: write
+access does not block them, and they raise no notice.
 
 | Device | Number entities | Select entities | Not offered |
 |--------|-----------------|-----------------|-------------|
