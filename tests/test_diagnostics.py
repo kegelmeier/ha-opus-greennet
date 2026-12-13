@@ -19,6 +19,7 @@ from custom_components.opus_greennet.enocean_device import (
     EnOceanChannel,
     EnOceanDevice,
 )
+from tests.diagnostics_doubles import diagnostics_coordinator
 from tests.fake_gateway import FakeGateway, device_object
 from tests.ha_helpers import setup_bridge, wait_until
 
@@ -83,7 +84,7 @@ async def test_diagnostics_redact_identifiers_inside_titles_and_raw_errors() -> 
             }
         ),
     )
-    coordinator = SimpleNamespace(
+    coordinator = diagnostics_coordinator(
         eag_id=gateway_id,
         available=True,
         devices={device_id: device},
@@ -128,7 +129,7 @@ async def test_friendly_names_do_not_rename_diagnostic_schema_fields(friendly_na
         last_command_error=f"{friendly_name} (aabb1122) on gateway AABB0011",
     )
     device.channels[0] = EnOceanChannel(channel_id=0, power=12.5, power_state="active")
-    coordinator = SimpleNamespace(
+    coordinator = diagnostics_coordinator(
         eag_id="AABB0011",
         available=True,
         devices={device.device_id: device},
