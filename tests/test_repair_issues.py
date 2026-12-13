@@ -165,7 +165,12 @@ async def test_confirming_the_repair_resolves_the_issue(
     gateway.requests.clear()
     hass.data["repairs"] = {}
     issue_handler.async_setup(hass)
-    manager = hass.data["repairs"]["flow_manager"]
+    repairs_data = hass.data["repairs"]
+    # HA 2026.12 stores RepairsData where older versions stored a dict.
+    if isinstance(repairs_data, dict):
+        manager = repairs_data["flow_manager"]
+    else:
+        manager = repairs_data.flow_manager
 
     result = await manager.async_init(DOMAIN, data={"issue_id": ISSUE_ID})
     assert result["type"] is FlowResultType.FORM

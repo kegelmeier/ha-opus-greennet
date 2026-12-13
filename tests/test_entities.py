@@ -72,7 +72,7 @@ from custom_components.opus_greennet.switch import (
     async_setup_entry as async_setup_switches,
 )
 from tests.fake_gateway import FakeGateway, device_object, telegram
-from tests.ha_helpers import setup_bridge, wait_for_entity, wait_until
+from tests.ha_helpers import device_info_dict, setup_bridge, wait_for_entity, wait_until
 
 EAG_ID = "AABB0011"
 GATEWAY_DEVICE_ID = "gateway-registry-id"
@@ -135,7 +135,7 @@ async def test_light_properties_and_commands() -> None:
     assert entity.is_on is True
     assert entity.brightness == 128
     assert entity.translation_placeholders == {"channel": "1"}
-    assert entity.device_info["via_device_id"] == GATEWAY_DEVICE_ID
+    assert device_info_dict(entity.device_info)["via_device_id"] == GATEWAY_DEVICE_ID
     assert entity.available is True
 
     await entity.async_turn_on(brightness=128)
