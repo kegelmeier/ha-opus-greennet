@@ -248,6 +248,35 @@ def test_gateway_profile_of_a_two_channel_switch() -> None:
     assert profile.output == "switch"
 
 
+def _switch_profile_with_channel_range(maximum: object) -> dict:
+    return {
+        "functionGroups": [
+            {
+                "direction": "to",
+                "functions": [
+                    {"key": "channel", "values": [_range(0, maximum)]},
+                    {"key": "switch", "values": _values("off", "on")},
+                ],
+            }
+        ]
+    }
+
+
+def test_gateway_profile_with_the_largest_channel_range_of_the_eep() -> None:
+    profile = _profile(_switch_profile_with_channel_range(29))
+    assert profile.channels == 30
+
+
+@pytest.mark.parametrize("maximum", [30, 31, 1_000_000_000, 1e300])
+def test_gateway_profile_channel_range_beyond_the_eep_is_ignored(
+    maximum: object,
+) -> None:
+    """A faulty or forged profile must not create entities for every channel."""
+    profile = _profile(_switch_profile_with_channel_range(maximum))
+    assert profile.channels is None
+    assert profile.output == "switch"
+
+
 def test_gateway_profile_ranges_and_dimmer_output() -> None:
     assert _profile(TWO_CHANNEL_DIMMER_PROFILE).output == "light"
     presence = _profile(PRESENCE_PROFILE)
