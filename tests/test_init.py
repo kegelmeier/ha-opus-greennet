@@ -118,7 +118,7 @@ async def test_setup_creates_gateway_registry_device(
     assert gateway_device.config_entry_id == entry.entry_id
     assert gateway_device.manufacturer == "OPUS"
     assert gateway_device.model == "GreenNet Bridge"
-    assert gateway_device.name == f"Opus GreenNet ({EAG_ID})"
+    assert gateway_device.name == "Opus GreenNet (0011)"
     # The serial number is the gateway's own, not its EURID.
     assert gateway_device.serial_number == "02022774"
     assert gateway_device.sw_version == "OPUS-GW 2.4.1"
