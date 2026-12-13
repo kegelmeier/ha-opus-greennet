@@ -66,11 +66,9 @@ MAX_RESPONSE_SIZE: Final = MAX_DOCUMENT_SIZE
 _READ_CHUNK_SIZE: Final = 64 * 1024
 
 _STREAM_PATH: Final = "/devices/stream"
-# WebUI 2026 gateways. ASSUMPTION (not verified on a gateway of that
-# generation): the login is ``POST /auth/login`` with the user name and the
-# password as JSON, the answer carries the token as ``token``, and the token
-# travels as a bearer token. Only ``/auth/setup-status`` is documented by the
-# vendor. Everything that depends on these guesses is in this block.
+# The MyOPUS WebUI 2026 client uses /api/core for the device and system API
+# and authenticates on the gateway root (issue #170).
+_WEBUI_CORE_PREFIX: Final = "/api/core"
 _SETUP_STATUS_PATH: Final = "/auth/setup-status"
 _LOGIN_PATH: Final = "/auth/login"
 _LOGIN_TOKEN_KEY: Final = "token"
@@ -458,6 +456,7 @@ class OpusGatewayClient:
         self._pin: aiohttp.Fingerprint | None = None
         if generation == GENERATION_WEBUI_2026:
             self._base_url = f"https://{url_host}:{port}"
+            self._core_url = f"{self._base_url}{_WEBUI_CORE_PREFIX}"
             self._credentials: dict[str, str] | None = {
                 "username": username,
                 "password": password,
@@ -466,6 +465,7 @@ class OpusGatewayClient:
             self._pin = _pinned_fingerprint(fingerprint)
         else:
             self._base_url = f"http://{url_host}:{port}"
+            self._core_url = self._base_url
             self._credentials = None
             basic = base64.b64encode(f"{username}:{password}".encode()).decode()
             self._headers = {"Authorization": f"Basic {basic}"}
@@ -568,7 +568,7 @@ class OpusGatewayClient:
         try:
             async with self._session.request(
                 method,
-                f"{self._base_url}{path}",
+                f"{self._core_url}{path}",
                 headers=headers,
                 json=body,
                 middlewares=(_send_once(),) if radio else None,
@@ -657,7 +657,7 @@ class OpusGatewayClient:
     ) -> AsyncGenerator[JsonObject]:
         """Open one stream request and yield its documents."""
         splitter = JsonDocumentSplitter()
-        url = f"{self._base_url}{_STREAM_PATH}"
+        url = f"{self._core_url}{_STREAM_PATH}"
         if line_framing:
             url = f"{url}?{_LINE_FRAMING_QUERY}"
         _LOGGER.debug(
@@ -800,6 +800,10 @@ async def async_probe_webui_2026(
             if response.status != 200:
                 return False
             text = await _read_bounded_text(response)
-        return as_object(parse_json(text)) is not None
+        data = as_object(parse_json(text)) or {}
+        return any(
+            isinstance(data.get(key), bool)
+            for key in ("setup_required", "setupRequired")
+        )
     except TimeoutError, aiohttp.ClientError, OpusApiError, ValueError:
         return False

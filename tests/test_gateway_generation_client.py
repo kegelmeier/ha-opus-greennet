@@ -148,10 +148,10 @@ async def test_the_first_request_logs_in_and_then_sends_the_token():
     assert login.json == {"username": "installer", "password": PASSWORD}
     assert (request.method, request.url) == (
         "GET",
-        "https://192.168.1.5:443/system/info",
+        "https://192.168.1.5:443/api/core/system/info",
     )
     assert request.headers == {"Authorization": f"Bearer {TOKEN}"}
-    # Same paths as before; the certificate is pinned for both requests.
+    # The certificate is pinned for both requests.
     assert isinstance(login.ssl, aiohttp.Fingerprint)
     assert isinstance(request.ssl, aiohttp.Fingerprint)
     assert login.allow_redirects is False
@@ -217,6 +217,7 @@ async def test_a_write_met_by_a_rejected_token_is_not_sent_again():
         await client.async_put("/devices/D1/state", {"state": {}})
 
     assert [call.method for call in session.calls] == ["POST", "PUT"]
+    assert session.calls[-1].url == "https://192.168.1.5:443/api/core/devices/D1/state"
 
 
 def test_a_rejected_token_is_a_connection_problem_not_a_credential_problem():
@@ -364,7 +365,10 @@ async def test_the_event_stream_uses_the_token_and_the_pin():
 
     login, stream = session.calls
     assert login.method == "POST"
-    assert stream.url.startswith("https://192.168.1.5:443/devices/stream")
+    assert (
+        stream.url
+        == "https://192.168.1.5:443/api/core/devices/stream?delimited=newLine"
+    )
     assert stream.headers == {"Authorization": f"Bearer {TOKEN}"}
     assert isinstance(stream.ssl, aiohttp.Fingerprint)
     assert documents == [{}]
@@ -384,8 +388,9 @@ async def test_a_rejected_token_ends_the_event_stream_with_a_connection_error():
 # ── recognising the generation ─────────────────────────────────────────────
 
 
-async def test_the_setup_status_is_read_without_credentials_or_certificate_check():
-    session = FakeSession(FakeResponse(200, json.dumps({"setupRequired": False})))
+@pytest.mark.parametrize("key", ["setup_required", "setupRequired"])
+async def test_the_setup_status_is_read_without_credentials_or_certificate_check(key):
+    session = FakeSession(FakeResponse(200, json.dumps({key: False})))
 
     assert await async_probe_webui_2026(session, "192.168.1.5", 443) is True  # type: ignore[arg-type]
 
@@ -399,6 +404,8 @@ async def test_the_setup_status_is_read_without_credentials_or_certificate_check
     "outcome",
     [
         FakeResponse(404, "{}"),
+        FakeResponse(200, "{}"),
+        FakeResponse(200, '{"setup_required":"false"}'),
         FakeResponse(200, "<html>"),
         FakeResponse(200, "[]"),
         aiohttp.ClientConnectionError("refused"),

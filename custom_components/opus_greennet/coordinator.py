@@ -51,6 +51,7 @@ from homeassistant.util import dt as dt_util
 
 from . import protocol
 from .api import (
+    GENERATION_WEBUI_2026,
     PRIORITY_BACKGROUND,
     PRIORITY_COMMAND,
     PRIORITY_QUERY,
@@ -518,6 +519,7 @@ class OpusGreenNetCoordinator:
         self.devices: dict[str, EnOceanDevice] = {}
         self.gateway_info: JsonObject = {}
         self.gateway_uptime: str | None = None
+        self._probe_system_info = False
         # ``(hostname, ipv4, ipv6)`` of the configured gateway host, as far as
         # it resolves (shown by the gateway's diagnostic sensors).
         self.gateway_address: tuple[str | None, str | None, str | None] = (
@@ -639,9 +641,20 @@ class OpusGreenNetCoordinator:
         """
         info = await self.client.async_get("/system/info")
         self._apply_system_info(info)
-        self.gateway_uptime = gateway_uptime_value(
-            await self.client.async_get("/system/uptime")
-        )
+        try:
+            self.gateway_uptime = gateway_uptime_value(
+                await self.client.async_get("/system/uptime")
+            )
+        except OpusResponseError as err:
+            if self.client.generation != GENERATION_WEBUI_2026 or err.status not in (
+                404,
+                405,
+                501,
+            ):
+                raise
+            # The WebUI 2026 app uses system information as its health check.
+            # Use that endpoint if this gateway does not expose uptime.
+            self._probe_system_info = True
         first = self.hass.loop.create_future()
         self._first_device_list = first
         opened_at = monotonic()
@@ -717,6 +730,12 @@ class OpusGreenNetCoordinator:
 
     def _apply_system_info(self, document: JsonObject) -> None:
         """Store the gateway information and verify its identity."""
+        self.gateway_info = self._verified_system_info(document)
+        self.gateway_info_read_at = dt_util.utcnow().isoformat()
+        self._log_gateway_versions()
+
+    def _verified_system_info(self, document: JsonObject) -> JsonObject:
+        """Read system information and check a reported gateway identity."""
         info = as_object(document.get("systemInfo")) or {}
         eurid = info.get("eurid")
         if isinstance(eurid, str) and eurid.upper() != self.eag_id:
@@ -726,9 +745,7 @@ class OpusGreenNetCoordinator:
                 f"The gateway at {self.client.host} reports another EURID "
                 f"(…{eurid[-4:]})"
             )
-        self.gateway_info = info
-        self.gateway_info_read_at = dt_util.utcnow().isoformat()
-        self._log_gateway_versions()
+        return info
 
     def _gateway_versions(self) -> tuple[object, object, object]:
         """Return firmware, app and API version as the gateway reported them."""
@@ -960,8 +977,18 @@ class OpusGreenNetCoordinator:
 
     async def _async_probe(self) -> None:
         """Check that the gateway answers and detect gateway restarts."""
+        uptime = None
         try:
-            uptime = gateway_uptime_value(await self.client.async_get("/system/uptime"))
+            if self._probe_system_info:
+                info = await self.client.async_get("/system/info")
+                if not self._verified_system_info(info):
+                    raise OpusResponseError(
+                        "The gateway returned no system information"
+                    )
+            else:
+                uptime = gateway_uptime_value(
+                    await self.client.async_get("/system/uptime")
+                )
         except OpusAuthError:
             self._handle_auth_failure()
             return
@@ -981,7 +1008,11 @@ class OpusGreenNetCoordinator:
         async_dispatcher_send(
             self.hass, f"{SIGNAL_GATEWAY_UPTIME_UPDATE}_{self.eag_id}"
         )
-        if previous is not None and float(uptime) < float(previous):
+        if (
+            uptime is not None
+            and previous is not None
+            and float(uptime) < float(previous)
+        ):
             _LOGGER.info(
                 "OPUS gateway %s restarted; reopening its stream",
                 log_eurid(self.eag_id),

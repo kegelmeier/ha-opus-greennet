@@ -18,16 +18,19 @@ software, logs and recorded device lists of a gateway with firmware 1.21.30
   password = gateway EURID in upper case. Wrong credentials: HTTP 401 with an
   empty body. **[HW][Code][Test]**
 - **Gateway generation WebUI 2026** (entry key `generation` = `webui2026`; a
-  missing key means the generation above): HTTPS on port 443, the same paths, a
+  missing key selects the earlier gateway generation): HTTPS on port 443, a
   self-signed certificate pinned by its SHA-256 fingerprint
   (`certificate_fingerprint`), user login and token. `GET /auth/setup-status`
   (no login) tells the generation apart. Source: vendor description of the
-  ConfigTool, **not** verified on a gateway. **[Ref][Code][Test]**
-  - **[Assumption]** The login is `POST /auth/login` with
+  ConfigTool. WebUI 2026 is awaiting hardware verification. **[Ref][Code][Test]**
+  - The MyOPUS app uses `POST /auth/login` with
     `{"username", "password"}` and answers `{"token": "..."}`; the token is sent
-    as `Authorization: Bearer <token>`. Constants in `api.py`
-    (`_LOGIN_PATH`, `_LOGIN_TOKEN_KEY`).
-  - **[Assumption]** `/system/info` carries the EURID as before.
+    as `Authorization: Bearer <token>`. The device and system routes are under
+    `/api/core`. [MyOPUS protocol findings](https://github.com/kegelmeier/ha-opus-greennet/issues/170)
+  - **[Assumption]** `/api/core/system/info` carries the EURID as before.
+    `/api/core/system/uptime` is inferred from the route prefix. If the gateway
+    reports that uptime is unsupported, setup continues and the health check
+    uses `/api/core/system/info`. **[Code][Test]**
   - Token lifetime 30 days, extended by use (vendor text); the renewal is not
     known. The token is kept in memory only. HTTP 401 with a token: the token is
     dropped, the request is not repeated (`OpusTokenExpiredError`, a connection

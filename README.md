@@ -88,7 +88,7 @@ Details per device type: [docs/devices.md](docs/devices.md).
 | | Requirement |
 |---|---|
 | Home Assistant | 2026.10.1 or newer |
-| Gateway | Both OPUS gateways: the black OPUS greenNet gateway (reports itself as `OPUS-GW`) and the OPUS IQ-DOT (`OPUS-IQ-DOT`). Before WebUI 2026: REST API on port 8080 (tested with firmware 1.21.30 to 1.21.34). With WebUI 2026: the same REST API over HTTPS on port 443 with a user login (see [Gateways with WebUI 2026](#gateways-with-webui-2026); not yet tested on such a gateway) |
+| Gateway | OPUS greenNet (`OPUS-GW`) and OPUS IQ-DOT (`OPUS-IQ-DOT`). Firmware 1.21.30 to 1.21.34 was tested over HTTP on port 8080. [WebUI 2026](#gateways-with-webui-2026) uses HTTPS on port 443 and is awaiting hardware verification. |
 | Network | Home Assistant and the gateway in the same local network. Discovery uses mDNS; without it (for example Docker without host networking) enter the address once |
 | Devices | Paired with the gateway in the OPUS app |
 
@@ -160,10 +160,10 @@ dialog switches write access off if you want that.
 
 ### Gateways with WebUI 2026
 
-Gateways with the software of the new generation (WebUI 2026) no longer answer
-on ports 8080 and 8099. Their REST API (same paths) is reachable only over HTTPS
-on port 443, with the user and password of the gateway's web interface (role
-`admin` or `installateur`); the EURID is no longer the password.
+WebUI 2026 serves the device API and event stream under `/api/core` over HTTPS
+on port 443. Use the user and password of the gateway's web interface with the
+`admin` or `installateur` role. This connection path is awaiting verification
+on a WebUI 2026 gateway.
 
 - **Set the user up in the gateway's web interface first.** Home Assistant never
   creates users on the gateway.
@@ -182,9 +182,10 @@ on port 443, with the user and password of the gateway's web interface (role
   repeated.
 - An existing entry whose gateway was updated asks to sign in again at the next
   start of the integration. Devices and entities are kept.
-- The login endpoint (`POST /auth/login`) and the bearer token header are
-  **assumptions** taken from the usual pattern; they have not been verified on
-  a gateway with WebUI 2026 and are collected in one place in `api.py`.
+- The integration follows the MyOPUS app for login (`POST /auth/login`), bearer
+  tokens, and REST routing. If the gateway reports that its uptime endpoint is
+  unsupported, the health check uses `/api/core/system/info` and the gateway
+  start-time sensor shows `unknown`.
 
 The gateway's EURID becomes the stable identifier of the entry, its devices and
 entities. If the gateway gets a new IP address, discovery updates the entry
