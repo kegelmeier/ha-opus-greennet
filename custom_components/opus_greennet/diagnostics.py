@@ -52,6 +52,22 @@ TO_REDACT = {
     "token",
     "username",
 }
+# Keys that contain one of these parts are redacted too, whatever the gateway
+# puts around them (``wifiPassword``, ``mqtt_secret``, ``wpaPsk``, ``authToken``).
+# The gateway documents are untrusted and may grow fields; an exact list alone
+# would let a new secret through. ``key`` alone is no part: function lists use
+# it for the function name.
+SECRET_KEY_PARTS = (
+    "apikey",
+    "credential",
+    "passphrase",
+    "passwd",
+    "password",
+    "privatekey",
+    "psk",
+    "secret",
+    "token",
+)
 
 
 def _redact_diagnostics(
@@ -60,7 +76,10 @@ def _redact_diagnostics(
     """Redact both structured fields and identifiers embedded in gateway errors."""
 
     def sensitive_key(key: object) -> bool:
-        return re.sub(r"[^a-z0-9]", "", str(key).casefold()) in TO_REDACT
+        normalized = re.sub(r"[^a-z0-9]", "", str(key).casefold())
+        return normalized in TO_REDACT or any(
+            part in normalized for part in SECRET_KEY_PARTS
+        )
 
     def json_container(value: object) -> JsonObject | JsonList | None:
         if isinstance(value, str) and value.lstrip().startswith(("{", "[")):
@@ -216,9 +235,8 @@ async def async_get_config_entry_diagnostics(
     devices: list[dict[str, Any]] = []
     # REST phase 02: last vertical run duration and position origin per
     # channel, for diagnostics only.
-    movement_times = getattr(coordinator, "last_vertical_movement_times", None)
-    stream_facts = getattr(coordinator, "stream_diagnostics", None)
-    stream = stream_facts() if callable(stream_facts) else None
+    movement_times = coordinator.last_vertical_movement_times
+    stream = coordinator.stream_diagnostics()
     configured_host = entry.data.get(CONF_HOST)
     # Resolved when the download is made (bounded, never raises): no polling.
     hostname, ipv4, ipv6 = (
@@ -226,10 +244,8 @@ async def async_get_config_entry_diagnostics(
         if isinstance(configured_host, str) and configured_host.strip()
         else (None, None, None)
     )
-    origin = getattr(coordinator, "position_origin", None)
     # What was sent over the radio and how the gateway answered, per device.
-    journal_facts = getattr(coordinator, "radio_journal", None)
-    journal = journal_facts() if callable(journal_facts) else None
+    journal = coordinator.radio_journal()
     for device in coordinator.devices.values():
         devices.append(
             {
@@ -259,31 +275,26 @@ async def async_get_config_entry_diagnostics(
                 },
             }
         )
-        if isinstance(journal, list):
-            # Oldest first; "seq" orders the entries across devices. The device
-            # is the block they sit in, its identifier is redacted anyway.
-            devices[-1]["radio_journal"] = [
-                {key: value for key, value in entry.items() if key != "device_id"}
-                for entry in journal
-                if entry.get("device_id") == device.device_id
-            ]
-        runs = getattr(coordinator, "last_cover_runs", None)
-        if isinstance(runs, dict):
-            devices[-1]["last_cover_run"] = {
-                channel_id: asdict(run)
-                for (device_id, channel_id), run in runs.items()
-                if device_id == device.device_id
-            }
-        if isinstance(movement_times, dict):
-            devices[-1]["last_vertical_movement_time"] = dict(
-                movement_times.get(device.device_id, {})
-            )
-            if callable(origin):
-                devices[-1]["position_origin"] = {
-                    channel_id: origin(device.device_id, channel_id)
-                    for channel_id, channel in device.channels.items()
-                    if channel.position is not None
-                }
+        # Oldest first; "seq" orders the entries across devices. The device is
+        # the block they sit in, its identifier is redacted anyway.
+        devices[-1]["radio_journal"] = [
+            {key: value for key, value in entry.items() if key != "device_id"}
+            for entry in journal
+            if entry.get("device_id") == device.device_id
+        ]
+        devices[-1]["last_cover_run"] = {
+            channel_id: asdict(run)
+            for (device_id, channel_id), run in coordinator.last_cover_runs.items()
+            if device_id == device.device_id
+        }
+        devices[-1]["last_vertical_movement_time"] = dict(
+            movement_times.get(device.device_id, {})
+        )
+        devices[-1]["position_origin"] = {
+            channel_id: coordinator.position_origin(device.device_id, channel_id)
+            for channel_id, channel in device.channels.items()
+            if channel.position is not None
+        }
 
     resolved = {"hostname": hostname, "ipv4": ipv4, "ipv6": ipv6}
     result = _redact_diagnostics(
@@ -303,16 +314,14 @@ async def async_get_config_entry_diagnostics(
                     coordinator.gateway_info, "receiveCounter"
                 ),
                 "average_dbm": _info_int(coordinator.gateway_info, "averageDbm"),
-                "info_read_at": getattr(coordinator, "gateway_info_read_at", None),
+                "info_read_at": coordinator.gateway_info_read_at,
                 "uptime": coordinator.gateway_uptime,
                 # Seconds from opening the event stream to its first device
                 # list at setup.
-                "first_device_list_seconds": getattr(
-                    coordinator, "first_device_list_seconds", None
-                ),
+                "first_device_list_seconds": coordinator.first_device_list_seconds,
                 # Cached stream facts: connection state, requested framing,
                 # attempt and reconnect counters, waiting radio requests.
-                "stream": stream if isinstance(stream, dict) else None,
+                "stream": stream,
             },
             "devices": devices,
         },

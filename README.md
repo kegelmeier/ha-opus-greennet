@@ -75,7 +75,11 @@ disabled by default; enable them where you need them. Versions are read at
 startup and every 30 minutes; host name and addresses are looked up from the
 configured host at the same times, and stay *unknown* where they do not
 resolve. The EURID is the default gateway password, so enabling its sensor
-makes it visible in the entity history.
+makes it visible in the entity history. For the same reason the entry title and
+the gateway device name show only its last four characters, for example
+`Opus GreenNet (C3D4)`; Home Assistant writes the title into its log when a
+setup fails. An entry that still has the former title with the full EURID gets
+the short one at its next start. A title you chose yourself stays.
 
 Details per device type: [docs/devices.md](docs/devices.md).
 
@@ -147,7 +151,10 @@ directly to the device by radio, and a wrong value can make it malfunction. A
 **Settings → Devices & services → Opus GreenNet Bridge → Configure**, read the
 warning and tick the confirmation. If you enable an entity that changes a setting
 while write access is off, a notice appears under **Settings → System → Repairs**,
-and a change is refused with a message that says where to enable it. Entries set
+and a change is refused with a message that says where to enable it. Command
+entities of a profile (for example the LEDs of a REG central unit) send a
+command, not a setting: write access does not block them, and they raise no
+notice. Entries set
 up before this option existed keep writing: nothing changes for them, and the same
 dialog switches write access off if you want that.
 

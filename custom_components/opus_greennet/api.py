@@ -56,6 +56,8 @@ CONNECT_TIMEOUT: Final = 10.0
 # After this many seconds without data it is reopened; the fresh device list
 # that every new stream starts with also resynchronises all state.
 STREAM_IDLE_TIMEOUT: Final = 900.0
+# Maximum length of a gateway message included in an error text.
+MAX_GATEWAY_MESSAGE_LENGTH: Final = 200
 # Upper bound for one streamed JSON document (the full device list of a large
 # installation is a few hundred kilobytes).
 MAX_DOCUMENT_SIZE: Final = 8 * 1024 * 1024
@@ -229,9 +231,20 @@ def _error_reason(data: JsonObject, status: int) -> str:
 
 
 def _gateway_message(data: JsonObject) -> str:
+    """Return ``header.message`` as one short, printable line.
+
+    The text is untrusted: it ends up in exceptions, log lines, translated
+    errors and the diagnostics. Characters that are not printable (line breaks,
+    escape and other control characters, Unicode line separators) become a
+    space, so the text cannot start a forged log line. Drop oversized messages
+    entirely: truncation could leave part of an identifier that later masking
+    can no longer recognise. Both callers still report the status.
+    """
     header = as_object(data.get("header")) or {}
     message = header.get("message")
-    return message if isinstance(message, str) else ""
+    if not isinstance(message, str) or len(message) > MAX_GATEWAY_MESSAGE_LENGTH:
+        return ""
+    return "".join(char if char.isprintable() else " " for char in message)
 
 
 def _http_error(text: str, http_status: int) -> OpusResponseError:
@@ -392,7 +405,9 @@ class PriorityLock:
             if future.done() and not future.cancelled():
                 # Ownership was handed over just before cancellation.
                 self.release()
-            else:
+            elif entry in self._waiters:
+                # ``release`` may already have dropped the cancelled entry
+                # before this task resumed; then there is nothing to remove.
                 self._waiters.remove(entry)
                 heapq.heapify(self._waiters)
             raise

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from .const import (
     BUTTON_KEYS,
+    D2_01_MAX_OUTPUT_CHANNEL,
     DEVICE_OPTIONS,
     DEVICE_SETTING_KEYS,
     DEVICE_SETTINGS,
@@ -136,7 +137,12 @@ def device_profile(document: WireMapping) -> DeviceProfile | None:
                 if maximum is None:
                     continue
                 if key == KEY_CHANNEL and direction in ("to", "both"):
-                    if float(maximum).is_integer():
+                    # Every channel becomes entities; a range beyond the EEP
+                    # (a faulty or forged profile) must not create thousands.
+                    if (
+                        float(maximum).is_integer()
+                        and maximum <= D2_01_MAX_OUTPUT_CHANNEL
+                    ):
                         channels = max(channels or 0, int(maximum) + 1)
                 elif direction in ("from", "both"):
                     maxima[key] = float(maximum)

@@ -35,6 +35,7 @@ custom_components/opus_greennet/
 └── translations/         # en, de
 tests/
 ├── conftest.py           # Shared fixtures (real HA core, fake gateway)
+├── diagnostics_doubles.py # Plain coordinator double for diagnostics tests
 ├── fake_gateway.py       # In-process OPUS gateway serving the REST API over HTTP
 ├── ha_helpers.py         # Config flow and waiting helpers
 ├── fixtures/             # Anonymized parameter catalogs and configurations read from a gateway (one device per actuator type; D2-01-03 once per gateway firmware)
@@ -62,7 +63,7 @@ pytest -v --cov --cov-report=json:coverage.json
 python script/check_coverage.py coverage.json
 ```
 
-The suite has 3,362 tests. They run against real Home Assistant core and an
+The suite has 3,393 tests. They run against real Home Assistant core and an
 in-process gateway that serves the REST API and its event stream over real HTTP
 (`tests/fake_gateway.py`).
 

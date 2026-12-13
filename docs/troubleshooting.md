@@ -36,15 +36,14 @@ ignored entry to see it again.
 
 ### "The gateway address is not in the local network"
 
-Entries that were set up with a public IP address before the gateway address
-had to be local keep working, but **Settings → System → Repairs** shows this
-notice for them, because the gateway speaks unencrypted HTTP and its login can
-be read on the way. Re-authentication and reconfiguration only accept a local
-address (error `host_not_local`). Choose **Reconfigure** in the integration's
-menu and enter the gateway's address in your local network, or reach the
-gateway through a VPN. The notice disappears when the integration is loaded
-again with a local address. Only IP addresses are checked when the integration
-loads; a host name is checked when you enter it.
+For gateways that use unencrypted HTTP, the integration checks the configured
+address during setup. If a host name is configured, it checks every address the
+name resolves to at that point. An entry with an address outside the local
+network still loads if it can connect, and **Settings → System → Repairs**
+shows this notice because the login can be read on the way. Choose
+**Reconfigure** in the integration's menu and enter the gateway's local
+address, or reach the gateway through a VPN. The notice disappears the next
+time the integration loads with a local address.
 
 ## Devices not appearing
 
@@ -96,7 +95,10 @@ loads; a host name is checked when you enter it.
 diagnostics** creates a redacted report: gateway status, devices, channel
 state, last update source and the latest command error. Addresses,
 credentials, identifiers and the gateway's HomeKit setup code (also as QR
-payload) are redacted. Attach it when you report a problem.
+payload) are redacted, and so is every field whose name contains *password*,
+*passwd*, *passphrase*, *secret*, *token*, *psk*, *credential*, *api key* or
+*private key*, also in gateway data the integration does not know yet. Share
+only the relevant part of the report when asking for help.
 
 The same facts are visible in Home Assistant without a download: the gateway
 device shows its serial number, and its diagnostic sensors show firmware, app
@@ -185,6 +187,12 @@ message=…`, with the same content as a `radio_journal` entry, and a device
 report that confirms a command writes `OPUS device … reported […]`. The
 journal in the diagnostics download is filled without debug logging; the log
 adds the exact time order with other messages.
+
+Gateway messages in the radio journal and command errors replace the gateway's
+EURID and known serial number with `<gateway-id>`. Setup warnings mask the
+configured EURID. If the gateway reports a different EURID, the error shows
+only its last four characters. Gateways before WebUI 2026 use the EURID as
+their default password.
 
 For persistent logging add to `configuration.yaml`:
 

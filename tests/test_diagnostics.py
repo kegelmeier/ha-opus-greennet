@@ -19,6 +19,7 @@ from custom_components.opus_greennet.enocean_device import (
     EnOceanChannel,
     EnOceanDevice,
 )
+from tests.diagnostics_doubles import diagnostics_coordinator
 from tests.fake_gateway import FakeGateway, device_object
 from tests.ha_helpers import setup_bridge, wait_until
 
@@ -83,7 +84,7 @@ async def test_diagnostics_redact_identifiers_inside_titles_and_raw_errors() -> 
             }
         ),
     )
-    coordinator = SimpleNamespace(
+    coordinator = diagnostics_coordinator(
         eag_id=gateway_id,
         available=True,
         devices={device_id: device},
@@ -128,7 +129,7 @@ async def test_friendly_names_do_not_rename_diagnostic_schema_fields(friendly_na
         last_command_error=f"{friendly_name} (aabb1122) on gateway AABB0011",
     )
     device.channels[0] = EnOceanChannel(channel_id=0, power=12.5, power_state="active")
-    coordinator = SimpleNamespace(
+    coordinator = diagnostics_coordinator(
         eag_id="AABB0011",
         available=True,
         devices={device.device_id: device},
@@ -254,7 +255,7 @@ async def test_rest_diagnostics_redact_gateway_errors_and_report_outage(
     result = await async_get_config_entry_diagnostics(hass, entry)
     assert result["gateway"]["available"] is False
     assert result["devices"][0]["last_command_error"] == (
-        f"status 409: {REDACTED} busy, base {REDACTED} on {REDACTED}"
+        f"status 409: {REDACTED} busy, base {REDACTED} on <gateway-id>"
     )
 
 
@@ -283,3 +284,36 @@ def test_the_certificate_fingerprint_of_a_new_generation_entry_is_redacted() -> 
     assert entry["generation"] == "webui2026"
     assert entry["port"] == 443
     assert fingerprint not in json.dumps(result).casefold()
+
+
+def test_keys_that_name_a_secret_are_redacted_whatever_surrounds_them() -> None:
+    """Gateway documents may grow fields; a secret must not need its exact key."""
+    secrets = {
+        "wifiPassword": "wifi-one",
+        "mqtt_secret": "mqtt-two",
+        "wpaPsk": "psk-three",
+        "authToken": "token-four",
+        "Admin-Passwd": "passwd-five",
+        "cloudCredentials": {"user": "u", "pass": "credential-six"},
+        "privateKey": "pem-seven",
+        "wlanPassphrase": "phrase-eight",
+        "serviceApiKey": "api-nine",
+    }
+    kept = {
+        "version": "OPUS-GW 2.4.1",
+        "functions": [{"key": "switch", "value": "on"}],
+        "keyOverrides": [],
+        "frequency": 868,
+    }
+    data = {"gateway": {"info": {**secrets, **kept}}}
+
+    result = _redact_diagnostics(data, set())
+
+    info = result["gateway"]["info"]  # type: ignore[index]
+    for key in secrets:
+        assert info[key] == REDACTED, key
+    for key, value in kept.items():
+        assert info[key] == value, key
+    text = json.dumps(result)
+    for value in ("wifi-one", "mqtt-two", "psk-three", "token-four", "credential-six"):
+        assert value not in text

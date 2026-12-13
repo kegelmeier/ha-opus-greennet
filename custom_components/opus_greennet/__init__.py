@@ -41,6 +41,7 @@ from .api import (
     OpusConnectionError,
     OpusGatewayClient,
 )
+from .config_flow import entry_title, former_entry_title
 from .const import (
     CONF_CERTIFICATE_FINGERPRINT,
     CONF_EAG_ID,
@@ -54,15 +55,20 @@ from .const import (
     SETTING_GUARD_STORE_KEY,
     SETTING_GUARD_STORE_VERSION,
     WEBUI_2026_PORT,
+    log_eurid,
 )
-from .coordinator import GatewayMismatchError, OpusGreenNetCoordinator
+from .coordinator import (
+    GatewayMismatchError,
+    OpusGreenNetCoordinator,
+    mask_gateway_identifiers,
+)
 from .discovery import (
     async_detect_webui_2026,
     async_local_networks,
     async_locate_gateway,
+    async_resolve_host,
     default_connection,
     is_local_address,
-    parse_host_literal,
 )
 from .entity import (
     async_delete_config_entry_issues,
@@ -222,19 +228,41 @@ async def _async_locate_legacy_gateway(
     eag_id = entry.data[CONF_EAG_ID]
     located = await async_locate_gateway(hass, eag_id)
     if located is None:
-        _LOGGER.info("OPUS gateway %s was not found in the local network", eag_id)
+        _LOGGER.info(
+            "OPUS gateway %s was not found in the local network", log_eurid(eag_id)
+        )
         return
     if located.verified:
-        _LOGGER.info("OPUS gateway %s found in the local network", eag_id)
+        _LOGGER.info("OPUS gateway %s found in the local network", log_eurid(eag_id))
     else:
         _LOGGER.info(
             "OPUS gateway %s probably found in the local network; it rejected "
             "the default credentials",
-            eag_id,
+            log_eurid(eag_id),
         )
     hass.config_entries.async_update_entry(
         entry, data={**entry.data, **default_connection(located.host, eag_id)}
     )
+
+
+async def async_migrate_entry(
+    hass: HomeAssistant, entry: OpusGreenNetConfigEntry
+) -> bool:
+    """Migrate an entry to the current version of the config flow."""
+    if entry.version > 1:
+        # Written by a newer release: leave it alone.
+        return False
+    if entry.minor_version < 2:
+        # Home Assistant logs the title on setup errors and shows it in repair
+        # notices; the EURID is the default password of earlier gateways. Only
+        # the title the integration gave the entry changes, a title the user
+        # chose stays.
+        eag_id = entry.data[CONF_EAG_ID]
+        title = entry.title
+        if title == former_entry_title(eag_id):
+            title = entry_title(eag_id)
+        hass.config_entries.async_update_entry(entry, title=title, minor_version=2)
+    return True
 
 
 async def async_setup_entry(
@@ -251,15 +279,21 @@ async def async_setup_entry(
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key="gateway_address_required"
         )
-    configured = parse_host_literal(entry.data[CONF_HOST])
     # An entry without a generation is a gateway of the earlier generation.
     generation = entry.data.get(CONF_GENERATION, GENERATION_LEGACY)
     # Only that generation sends its credentials unencrypted.
-    non_local = (
-        generation == GENERATION_LEGACY
-        and configured is not None
-        and not is_local_address(configured, await async_local_networks(hass))
-    )
+    non_local = False
+    if generation == GENERATION_LEGACY:
+        # A host name is judged like the config flow judges it: by every
+        # address it resolves to now. A name that does not resolve (or not in
+        # time, RESOLVE_HOST_SECONDS) raises no notice; the connection then
+        # fails on its own.
+        addresses = await async_resolve_host(hass, entry.data[CONF_HOST])
+        if addresses:
+            networks = await async_local_networks(hass)
+            non_local = not all(
+                is_local_address(address, networks) for address in addresses
+            )
     async_set_non_local_address_issue(hass, entry.entry_id, non_local=non_local)
     if non_local:
         # Existing entries keep working. The gateway speaks unencrypted HTTP,
@@ -339,11 +373,12 @@ async def async_setup_entry(
                 translation_key="webui_2026_login_required",
             ) from err
         # The translated ConfigEntryNotReady text is deliberately generic;
-        # the log keeps the precise cause.
+        # the log keeps the precise cause, without the gateway's identifiers.
+        cause = mask_gateway_identifiers(str(err), eag_id)
         _LOGGER.warning(
             "OPUS gateway %s is not ready, Home Assistant will retry: %s",
-            eag_id,
-            err,
+            log_eurid(eag_id),
+            cause,
         )
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
@@ -377,7 +412,7 @@ async def async_setup_entry(
         await coordinator.async_unload()
         raise
 
-    _LOGGER.info("Opus GreenNet Bridge setup complete: %s", eag_id)
+    _LOGGER.info("Opus GreenNet Bridge setup complete: %s", log_eurid(eag_id))
     return True
 
 

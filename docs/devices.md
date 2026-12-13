@@ -29,7 +29,9 @@ settings (*Read settings*, *Settings read*) always works. The same
 applies to the repeater mode, ViNET and the action
 `opus_greennet.set_device_configuration`. Entries set up before the option existed
 keep writing. While write access is off and one of these entities is enabled, a
-notice appears under *Settings → System → Repairs*.
+notice appears under *Settings → System → Repairs*. Command entities of a
+profile (actuator mode, setpoint, LED status) are commands, not settings: write
+access does not block them, and they raise no notice.
 
 | Device | Number entities | Select entities | Not offered |
 |--------|-----------------|-----------------|-------------|
@@ -178,7 +180,9 @@ without a radio telegram):
 
 - A profile that accepts `dimValue` makes a light, one that accepts `switch` a
   switch.
-- A `channel` key in the profile gives the channel count.
+- A `channel` key in the profile gives the channel count. A range beyond the
+  30 output channels of the EEP (channel 0 to 29) is ignored, and the actuator
+  gets one channel.
 - When no profile can be read, the EEP specification decides (see the table in
   the README). Devices paired later use a profile already read for the same
   EEPs, otherwise the table until the next reload. Diagnostics show the source

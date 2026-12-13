@@ -79,6 +79,49 @@ def test_decode_response_rejects(text: str, reason: str) -> None:
         decode_response(text)
 
 
+_GATEWAY_ERROR_TEXT = "no matching group\nplease retry\r\x1b[31m\x00\u2028tab\there"
+_OVERSIZED_ERROR_TEXT = _GATEWAY_ERROR_TEXT + "x" * 100_000
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        (
+            _GATEWAY_ERROR_TEXT,
+            "status 400: no matching group please retry  [31m  tab here",
+        ),
+        (_OVERSIZED_ERROR_TEXT, "status 400"),
+    ],
+    ids=["printable", "oversized"],
+)
+def test_decode_response_sanitizes_the_gateway_message(
+    message: str, expected: str
+) -> None:
+    text = json.dumps({"header": {"httpStatus": 400, "message": message}})
+    with pytest.raises(OpusResponseError) as raised:
+        decode_response(text)
+    assert raised.value.reason == expected
+    assert str(raised.value) == expected
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        (
+            _GATEWAY_ERROR_TEXT,
+            "status 500: no matching group please retry  [31m  tab here",
+        ),
+        (_OVERSIZED_ERROR_TEXT, "status 500"),
+    ],
+    ids=["printable", "oversized"],
+)
+def test_http_error_sanitizes_the_gateway_message(message: str, expected: str) -> None:
+    text = json.dumps({"header": {"httpStatus": 500, "message": message}})
+    error = api._http_error(text, 500)
+    assert error.reason == expected
+    assert (error.http_status, error.gateway_status) == (500, 500)
+
+
 def test_decode_response_without_required_status() -> None:
     assert decode_response('{"x": 1}', require_status=False) == {"x": 1}
 
@@ -217,6 +260,38 @@ async def test_priority_lock_cancel_after_handover_releases() -> None:
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+    assert not lock.locked()
+
+
+async def test_priority_lock_cancel_before_a_release_raises_cancelled() -> None:
+    """``release`` drops the cancelled waiter before that waiter resumes."""
+    lock = PriorityLock()
+    await lock.acquire()
+    task = asyncio.create_task(lock.acquire())
+    await asyncio.sleep(0)
+    task.cancel()
+    lock.release()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert lock.queue_depth == 0
+    assert not lock.locked()
+
+
+async def test_priority_lock_cancel_before_a_release_hands_over_to_the_next() -> None:
+    lock = PriorityLock()
+    await lock.acquire()
+    cancelled = asyncio.create_task(lock.acquire())
+    await asyncio.sleep(0)
+    waiting = asyncio.create_task(lock.acquire())
+    await asyncio.sleep(0)
+    cancelled.cancel()
+    lock.release()
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
+    await waiting
+    assert lock.locked()
+    assert lock.queue_depth == 0
+    lock.release()
     assert not lock.locked()
 
 
