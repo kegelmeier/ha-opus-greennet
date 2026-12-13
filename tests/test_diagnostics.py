@@ -283,3 +283,36 @@ def test_the_certificate_fingerprint_of_a_new_generation_entry_is_redacted() -> 
     assert entry["generation"] == "webui2026"
     assert entry["port"] == 443
     assert fingerprint not in json.dumps(result).casefold()
+
+
+def test_keys_that_name_a_secret_are_redacted_whatever_surrounds_them() -> None:
+    """Gateway documents may grow fields; a secret must not need its exact key."""
+    secrets = {
+        "wifiPassword": "wifi-one",
+        "mqtt_secret": "mqtt-two",
+        "wpaPsk": "psk-three",
+        "authToken": "token-four",
+        "Admin-Passwd": "passwd-five",
+        "cloudCredentials": {"user": "u", "pass": "credential-six"},
+        "privateKey": "pem-seven",
+        "wlanPassphrase": "phrase-eight",
+        "serviceApiKey": "api-nine",
+    }
+    kept = {
+        "version": "OPUS-GW 2.4.1",
+        "functions": [{"key": "switch", "value": "on"}],
+        "keyOverrides": [],
+        "frequency": 868,
+    }
+    data = {"gateway": {"info": {**secrets, **kept}}}
+
+    result = _redact_diagnostics(data, set())
+
+    info = result["gateway"]["info"]  # type: ignore[index]
+    for key in secrets:
+        assert info[key] == REDACTED, key
+    for key, value in kept.items():
+        assert info[key] == value, key
+    text = json.dumps(result)
+    for value in ("wifi-one", "mqtt-two", "psk-three", "token-four", "credential-six"):
+        assert value not in text

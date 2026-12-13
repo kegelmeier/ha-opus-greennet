@@ -52,6 +52,22 @@ TO_REDACT = {
     "token",
     "username",
 }
+# Keys that contain one of these parts are redacted too, whatever the gateway
+# puts around them (``wifiPassword``, ``mqtt_secret``, ``wpaPsk``, ``authToken``).
+# The gateway documents are untrusted and may grow fields; an exact list alone
+# would let a new secret through. ``key`` alone is no part: function lists use
+# it for the function name.
+SECRET_KEY_PARTS = (
+    "apikey",
+    "credential",
+    "passphrase",
+    "passwd",
+    "password",
+    "privatekey",
+    "psk",
+    "secret",
+    "token",
+)
 
 
 def _redact_diagnostics(
@@ -60,7 +76,10 @@ def _redact_diagnostics(
     """Redact both structured fields and identifiers embedded in gateway errors."""
 
     def sensitive_key(key: object) -> bool:
-        return re.sub(r"[^a-z0-9]", "", str(key).casefold()) in TO_REDACT
+        normalized = re.sub(r"[^a-z0-9]", "", str(key).casefold())
+        return normalized in TO_REDACT or any(
+            part in normalized for part in SECRET_KEY_PARTS
+        )
 
     def json_container(value: object) -> JsonObject | JsonList | None:
         if isinstance(value, str) and value.lstrip().startswith(("{", "[")):
