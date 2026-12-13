@@ -16,8 +16,10 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from custom_components.opus_greennet.api import (
+    GENERATION_WEBUI_2026,
     OpusAuthError,
     OpusConnectionError,
+    OpusResponseError,
     OpusTimeoutError,
 )
 from custom_components.opus_greennet.const import DOMAIN
@@ -255,6 +257,43 @@ async def test_setup_applies_documents_before_the_list_and_then_resolves(
 async def test_setup_fails_when_the_stream_ends_before_its_list(coord) -> None:
     coord.client.async_stream = _stream()
     with pytest.raises(OpusConnectionError, match="before its device list"):
+        await coord.async_setup()
+    await coord.async_unload()
+
+
+async def test_webui_gateway_can_run_without_an_uptime_endpoint(coord) -> None:
+    coord.client.generation = GENERATION_WEBUI_2026
+    coord.client.async_stream = _stream(DEVICES, hold=True)
+    coord.client.async_get.side_effect = [
+        {"systemInfo": {"eurid": "AABB0011"}},
+        OpusResponseError("status 404", status=404),
+        {"devices": []},
+    ]
+    try:
+        await coord.async_setup()
+        assert coord.available
+        assert coord.gateway_uptime is None
+        coord.client.async_get.reset_mock(side_effect=True)
+        coord.client.async_get.return_value = {"systemInfo": {"eurid": "AABB0011"}}
+        await coord._async_probe()
+        coord.client.async_get.assert_awaited_once_with("/system/info")
+        assert coord.available
+        assert coord.gateway_uptime is None
+
+        coord.client.async_get.return_value = {}
+        await coord._async_probe()
+        assert not coord.available
+    finally:
+        await coord.async_unload()
+
+
+async def test_webui_gateway_uptime_server_error_still_fails_setup(coord) -> None:
+    coord.client.generation = GENERATION_WEBUI_2026
+    coord.client.async_get.side_effect = [
+        {"systemInfo": {"eurid": "AABB0011"}},
+        OpusResponseError("status 500", status=500),
+    ]
+    with pytest.raises(OpusResponseError, match="status 500"):
         await coord.async_setup()
     await coord.async_unload()
 

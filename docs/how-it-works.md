@@ -197,6 +197,10 @@ gateway's basic authentication. Every answer is a JSON document with a
 `header.httpStatus`; the integration checks the HTTP status and the gateway
 status separately.
 
+WebUI 2026 adds the `/api/core` prefix to the routes below. If its uptime
+endpoint is unsupported, the integration checks gateway health through
+`/api/core/system/info`.
+
 ```
 GET  /system/info                      # Gateway identity (EURID) and version
 GET  /system/uptime                    # Health check
