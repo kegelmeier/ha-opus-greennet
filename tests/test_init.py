@@ -424,6 +424,11 @@ async def test_failed_platform_unload_keeps_coordinator_running() -> None:
             "GET /devices failed: Connection refused",
         ),
         (OpusResponseError("status 404: not found", 404), "status 404: not found"),
+        # A gateway text that names the gateway: the cause stays, the EURID not.
+        (
+            OpusResponseError(f"status 500: unit {EAG_ID.lower()} busy", 500),
+            "status 500: unit <gateway-id> busy",
+        ),
     ],
 )
 async def test_failed_setup_logs_the_underlying_cause(

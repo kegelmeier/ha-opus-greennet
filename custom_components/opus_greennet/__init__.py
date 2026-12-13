@@ -56,7 +56,11 @@ from .const import (
     WEBUI_2026_PORT,
     log_eurid,
 )
-from .coordinator import GatewayMismatchError, OpusGreenNetCoordinator
+from .coordinator import (
+    GatewayMismatchError,
+    OpusGreenNetCoordinator,
+    mask_gateway_identifiers,
+)
 from .discovery import (
     async_detect_webui_2026,
     async_local_networks,
@@ -342,11 +346,12 @@ async def async_setup_entry(
                 translation_key="webui_2026_login_required",
             ) from err
         # The translated ConfigEntryNotReady text is deliberately generic;
-        # the log keeps the precise cause.
+        # the log keeps the precise cause, without the gateway's identifiers.
+        cause = mask_gateway_identifiers(str(err), eag_id)
         _LOGGER.warning(
             "OPUS gateway %s is not ready, Home Assistant will retry: %s",
             log_eurid(eag_id),
-            err,
+            cause,
         )
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,

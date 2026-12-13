@@ -249,6 +249,22 @@ def _is_timed_parameter(function: WireFunction) -> bool:
     return number is not None and number > 0
 
 
+def mask_gateway_identifiers(text: str, *identifiers: object) -> str:
+    """Replace the gateway's EURID and serial number in a text.
+
+    Gateway texts reach the journal, the debug log, error messages in the UI
+    and the setup warning; neither identifier belongs in a log, report or
+    screenshot that is shared for support (the EURID is the default password
+    of gateways before WebUI 2026). Identifiers that are not text are skipped.
+    """
+    for identifier in identifiers:
+        if isinstance(identifier, str) and identifier:
+            text = re.sub(
+                re.escape(identifier), "<gateway-id>", text, flags=re.IGNORECASE
+            )
+    return text
+
+
 def request_error(key: str, device_id: str, reason: str = "") -> HomeAssistantError:
     """Create a translated request error without logging sensitive payloads."""
     return HomeAssistantError(
@@ -697,8 +713,11 @@ class OpusGreenNetCoordinator:
         info = as_object(document.get("systemInfo")) or {}
         eurid = info.get("eurid")
         if isinstance(eurid, str) and eurid.upper() != self.eag_id:
+            # The EURID of the other gateway is its default password as well:
+            # only its last characters go into the message (and the log).
             raise GatewayMismatchError(
-                f"The gateway at {self.client.host} reports EURID {eurid}"
+                f"The gateway at {self.client.host} reports another EURID "
+                f"(…{eurid[-4:]})"
             )
         self.gateway_info = info
         self.gateway_info_read_at = dt_util.utcnow().isoformat()
@@ -1890,13 +1909,19 @@ class OpusGreenNetCoordinator:
         """Translate a transport failure for one request."""
         if isinstance(err, OpusAuthError):
             self._handle_auth_failure()
-            return request_error("request_rejected", device_id, str(err))
+            return request_error(
+                "request_rejected", device_id, self.mask_gateway_identifiers(str(err))
+            )
         if isinstance(err, OpusTimeoutError):
             return request_error("request_timeout", device_id)
         if isinstance(err, OpusConnectionError):
             return request_error("gateway_unavailable", device_id)
         reason = err.reason if isinstance(err, OpusResponseError) else str(err)
-        return request_error("request_rejected", device_id, reason)
+        # The reason is shown in the UI and kept as the device's last command
+        # error (diagnostics): the gateway text may name the gateway.
+        return request_error(
+            "request_rejected", device_id, self.mask_gateway_identifiers(reason)
+        )
 
     def _check_request_valid(self, device_id: str, generation: tuple[int, int]) -> None:
         outage, device_generation = generation
@@ -1932,18 +1957,11 @@ class OpusGreenNetCoordinator:
         self._radio_journal.append(entry)
         return entry
 
-    def _mask_gateway_identifiers(self, text: str) -> str:
-        """Hide the gateway's EURID and serial number in a text.
-
-        Gateway texts reach the journal and the debug log verbatim; neither
-        identifier belongs in a log or report that is shared for support.
-        """
-        for identifier in (self.eag_id, self.gateway_info.get("serialNumber")):
-            if isinstance(identifier, str) and identifier:
-                text = re.sub(
-                    re.escape(identifier), "<gateway-id>", text, flags=re.IGNORECASE
-                )
-        return text
+    def mask_gateway_identifiers(self, text: str) -> str:
+        """Hide this gateway's EURID and serial number in a text."""
+        return mask_gateway_identifiers(
+            text, self.eag_id, self.gateway_info.get("serialNumber")
+        )
 
     def _journal_radio_request(
         self,
@@ -1986,12 +2004,12 @@ class OpusGreenNetCoordinator:
             outcome = "rejected"
             http_status = error.http_status
             gateway_status = error.gateway_status
-            message = self._mask_gateway_identifiers(error.reason)[:JOURNAL_TEXT_LENGTH]
+            message = self.mask_gateway_identifiers(error.reason)[:JOURNAL_TEXT_LENGTH]
         else:
             outcome = "error"
         if message is None and error is not None:
             message = (
-                self._mask_gateway_identifiers(str(error))[:JOURNAL_TEXT_LENGTH] or None
+                self.mask_gateway_identifiers(str(error))[:JOURNAL_TEXT_LENGTH] or None
             )
         duration_ms = round((monotonic() - started) * 1000, 1)
         waited_ms = round(waited * 1000, 1)
