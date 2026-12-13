@@ -362,16 +362,19 @@ async def test_device_discovered_later_resets_lookup_backoff(coord, dispatch) ->
 
 def test_outbound_command_is_applied_and_reconciled(coord, dispatch) -> None:
     device = _device(coord, "D2-01-02")
-    early, late = MagicMock(), MagicMock()
-    with patch(f"{MODULE}.async_call_later", side_effect=[early, late]) as call_later:
+    early, late, expiry = MagicMock(), MagicMock(), MagicMock()
+    with patch(
+        f"{MODULE}.async_call_later", side_effect=[early, late, expiry]
+    ) as call_later:
         coord._handle_telegram(
             _telegram([{"key": "switch", "value": "on"}], direction="to")
         )
     assert device.channels[0].is_on is True
     assert device.last_update_source == "telegram/to"
-    assert [call.args[1] for call in call_later.call_args_list] == list(
-        OUTBOUND_STATE_RECONCILIATION_DELAYS
-    )
+    assert [call.args[1] for call in call_later.call_args_list] == [
+        *OUTBOUND_STATE_RECONCILIATION_DELAYS,
+        30,
+    ]
     assert coord._pending_reconciliation_queries[("DEV1", 0)] == [early, late]
     assert coord._pending_reconciliation_fields[("DEV1", 0)] == {"switch"}
 
@@ -410,9 +413,9 @@ def test_outbound_command_keeps_only_target_state(coord, dispatch, call_later):
     device.update_from_telegram({"functions": [{"key": "localControl", "value": "on"}]})
     applied = []
     original = device.update_from_telegram
-    device.update_from_telegram = lambda data: (
+    device.update_from_telegram = lambda data, **kwargs: (
         applied.append(data["functions"]),
-        original(data),
+        original(data, **kwargs),
     )
     coord._handle_telegram(
         _telegram(
@@ -790,7 +793,9 @@ async def test_homekit_command_is_applied_then_verified(
     timers = []
     with patch(
         f"{MODULE}.async_call_later",
-        side_effect=lambda hass, delay, action: timers.append(action) or MagicMock(),
+        side_effect=lambda hass, delay, action: (
+            timers.append((delay, action)) or MagicMock()
+        ),
     ):
         await gateway.push(
             telegram(
@@ -801,16 +806,17 @@ async def test_homekit_command_is_applied_then_verified(
             )
         )
         await wait_until(lambda: hass.states.get(entity_id).state == "on")
-    assert len(timers) == len(OUTBOUND_STATE_RECONCILIATION_DELAYS)
-    timers[0](None)
+    assert [delay for delay, _ in timers] == [*OUTBOUND_STATE_RECONCILIATION_DELAYS, 30]
+    timers[0][1](None)
     await wait_until(
         lambda: (
             gateway.requests_to("PUT", "/devices/050BF714/state")
             == [{"state": {"functions": [{"key": "query", "value": "status"}]}}]
         )
     )
-    # The device's report confirms the command; the later check is dropped.
-    await gateway.push(telegram("050BF714", [{"key": "switch", "value": "on"}]))
+    # Without a device report the estimate falls back to the last known state.
+    timers[-1][1](None)
+    await wait_until(lambda: hass.states.get(entity_id).state == "off")
     coordinator = entry.runtime_data.coordinator
     assert ("050BF714", 0) not in coordinator._pending_reconciliation_queries
 

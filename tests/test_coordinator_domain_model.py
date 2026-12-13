@@ -42,6 +42,7 @@ RUNTIME_FIELDS = {
     "last_update_dispatched_monotonic",
     "last_command_error",
     "channels",
+    "_switch_estimates",
     # Gateway profile read at setup; dropped when the announced EEPs change.
     "profile",
     # Read time of the settings: a list moves it forward only, never back past

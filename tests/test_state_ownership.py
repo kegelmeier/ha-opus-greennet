@@ -32,6 +32,7 @@ from tests.test_coordinator_commands import (
     connected_coordinator as connected_coordinator,
 )
 from tests.test_coordinator_commands import radio as radio
+from tests.test_reconciliation_feedback import fire_timer
 from tests.test_reconciliation_feedback import timers as timers
 
 EAG_ID = "AABB0011"
@@ -660,6 +661,79 @@ async def test_other_channel_feedback_during_ack_keeps_own_estimate(
     assert entity.async_write_ha_state.call_count == 2
     sibling.async_write_ha_state.assert_called_once()
     assert query_delays(timers) == [5, 20]
+
+
+@pytest.mark.parametrize("initial", [False, None])
+async def test_unconfirmed_switch_estimate_expires(
+    coord, radio, timers, dispatched, initial, caplog
+):
+    device = add_device(coord, "D2-01-01", {0: {"is_on": initial}})
+    entity = add_entity(coord, dispatched, OpusGreenNetSwitch)
+
+    await entity.async_turn_on()
+    assert entity.is_on is True
+
+    assert [delay for delay, _, _ in timers] == [5, 20, 30]
+    await fire_timer(coord, timers[0])
+    radio.response = {"header": {"httpStatus": 504}}
+    await fire_timer(coord, timers[1])
+    assert entity.is_on is True
+    await fire_timer(coord, timers[2])
+
+    assert entity.is_on is initial
+    assert device.channels[0].is_on is initial
+    assert entity.async_write_ha_state.call_count == 3
+    assert "OPUS device DEV1 channel 0 did not confirm its switch state" in caplog.text
+    assert published_functions(radio) == [
+        [{"key": "switch", "value": "on"}],
+        [{"key": "query", "value": "status"}],
+        [{"key": "query", "value": "status"}],
+    ]
+    feedback(coord, [{"key": "switch", "value": "on"}])
+    assert entity.is_on is True
+
+
+async def test_repeated_switch_command_restarts_its_timeout(coord, timers, dispatched):
+    add_device(coord, "D2-01-01", {0: {"is_on": False}})
+    entity = add_entity(coord, dispatched, OpusGreenNetSwitch)
+
+    await entity.async_turn_on()
+    _, old_expiry, cancel = timers[-1]
+    await entity.async_turn_on()
+
+    assert cancel.called
+    old_expiry(None)
+    assert entity.is_on is True
+    await fire_timer(coord, timers[-1])
+    assert entity.is_on is False
+
+
+async def test_switch_feedback_cancels_only_its_own_timeout(coord, timers, dispatched):
+    add_device(coord, "D2-01-11", {0: {"is_on": False}, 1: {"is_on": False}})
+    first = add_entity(coord, dispatched, OpusGreenNetSwitch, 0)
+    second = add_entity(coord, dispatched, OpusGreenNetSwitch, 1)
+
+    await first.async_turn_on()
+    first_expiry = timers[-1]
+    await second.async_turn_on()
+    second_expiry = timers[-1]
+    feedback(coord, [{"key": "switch", "value": "on", "channel": 1}])
+
+    assert second_expiry[2].called
+    await fire_timer(coord, first_expiry)
+    assert first.is_on is False
+    assert second.is_on is True
+
+
+async def test_gateway_outage_clears_the_switch_estimate(coord, timers, dispatched):
+    add_device(coord, "D2-01-01", {0: {"is_on": False}})
+    entity = add_entity(coord, dispatched, OpusGreenNetSwitch)
+    await entity.async_turn_on()
+
+    coord._set_gateway_available(False)
+
+    assert entity.is_on is False
+    assert all(cancel.called for _, _, cancel in timers)
 
 
 async def test_cover_travel_estimate_suppresses_target_assignment(

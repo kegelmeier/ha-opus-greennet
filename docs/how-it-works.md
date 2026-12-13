@@ -145,6 +145,11 @@ Commands sent by another controller (HomeKit, the gateway's own logic) also
 appear on the event stream. They are shown immediately and verified the same
 way.
 
+If a `switch` command goes 30 seconds without a usable report for its channel,
+Home Assistant restores the last reported state and the integration logs a
+warning. A channel with no previous report returns to `unknown`. A later
+report updates the state as usual.
+
 If an action is not acknowledged within 10 seconds it fails, but the gateway
 may still execute it: check the physical state before repeating it. Commands
 and configuration writes are never retried automatically.
