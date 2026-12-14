@@ -70,6 +70,7 @@ from .discovery import (
     default_connection,
     is_local_address,
 )
+from .enocean_device import EnOceanDevice
 from .entity import (
     async_delete_config_entry_issues,
     async_set_non_local_address_issue,
@@ -101,6 +102,7 @@ SERVICE_GET_DEVICE_PARAMS = "get_device_parameters"
 SERVICE_GET_DEVICE_LINK_TABLES = "get_device_link_tables"
 SERVICE_RELOAD_ENTRY = "reload_entry"
 SERVICE_SET_COVER_POSITION = "set_cover_position"
+SERVICE_QUERY_DEVICE_STATUS = "query_device_status"
 ATTR_DEVICE_ID = "device_id"
 ATTR_POSITION = "position"
 ATTR_ANGLE = "angle"
@@ -120,6 +122,10 @@ SERVICE_DEVICE_SCHEMA = vol.Schema(
         vol.Required(ATTR_DEVICE_ID): cv.string,
         vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
     }
+)
+
+SERVICE_QUERY_DEVICE_STATUS_SCHEMA = SERVICE_DEVICE_SCHEMA.extend(
+    {vol.Optional(ATTR_CHANNEL, default=0): vol.All(vol.Coerce(int), vol.Range(min=0))}
 )
 
 SERVICE_SET_CONFIG_SCHEMA = vol.Schema(
@@ -209,14 +215,16 @@ def _coordinator_for_call(
 
 def _validate_service_device(
     coordinator: OpusGreenNetCoordinator, device_id: str
-) -> None:
-    """Validate that a requested device belongs to the selected gateway."""
-    if coordinator.get_device(device_id) is None:
+) -> EnOceanDevice:
+    """Return a device belonging to the selected gateway."""
+    device = coordinator.get_device(device_id)
+    if device is None:
         raise ServiceValidationError(
             translation_domain=DOMAIN,
             translation_key="device_not_found",
             translation_placeholders={"device_id": device_id},
         )
+    return device
 
 
 async def _async_locate_legacy_gateway(
@@ -530,17 +538,31 @@ def _register_services(hass: HomeAssistant) -> None:
         _validate_service_device(coordinator, device_id)
         return await coordinator.async_get_device_link_tables(device_id)
 
+    async def handle_query_device_status(call: ServiceCall) -> None:
+        coordinator = _coordinator_for_call(hass, call)
+        device_id = call.data[ATTR_DEVICE_ID]
+        device = _validate_service_device(coordinator, device_id)
+        channel = call.data[ATTR_CHANNEL]
+        if channel >= device.channel_count:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_device_channel",
+                translation_placeholders={
+                    "device_id": device_id,
+                    "channel": str(channel),
+                },
+            )
+        await coordinator.async_query_device_status(device_id, channel)
+
     async def handle_set_cover_position(call: ServiceCall) -> None:
         coordinator = _coordinator_for_call(hass, call)
         device_id = call.data[ATTR_DEVICE_ID]
-        _validate_service_device(coordinator, device_id)
-        device = coordinator.get_device(device_id)
+        device = _validate_service_device(coordinator, device_id)
         repositioning = REPOSITIONING_OPTIONS[call.data[ATTR_REPOSITIONING]]
         channel = call.data[ATTR_CHANNEL]
         angle = call.data.get(ATTR_ANGLE)
         if (
-            device is None
-            or not device.is_cover
+            not device.is_cover
             or channel >= device.channel_count
             or (
                 repositioning != REPOSITIONING_DIRECT
@@ -609,6 +631,12 @@ def _register_services(hass: HomeAssistant) -> None:
         handle_get_device_link_tables,
         schema=SERVICE_DEVICE_SCHEMA,
         supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_QUERY_DEVICE_STATUS,
+        handle_query_device_status,
+        schema=SERVICE_QUERY_DEVICE_STATUS_SCHEMA,
     )
     hass.services.async_register(
         DOMAIN,

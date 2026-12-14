@@ -80,6 +80,9 @@ shows up as a short outage at the same time every night.
   five minutes. The reported uptime then starts again and the telegram counter
   falls back to a small value. The health check and the
   reconnect schedule above cover this; the stream is reopened by itself.
+  A separate installation on firmware 1.21.31 reported a restart at about
+  03:32 CET in November and a device refresh lasting just over three minutes.
+  See [the field report](https://github.com/kegelmeier/ha-opus-greennet/issues/187).
 - **Assumption.** Earlier logs of the same gateway family (2023 to mid 2025)
   place the restart between 03:00 and 04:00 local time, about an hour earlier
   than the Home Assistant observation. The scheduler may now run in UTC
