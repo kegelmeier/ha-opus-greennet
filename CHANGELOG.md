@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.0b1] - 2026-12-14
+
+### Added
+
+- `opus_greennet.query_device_status` requests an update from an actuator, for example after stopping a blind at a wall switch. Select the output channel and gateway as needed. Home Assistant updates the entity when the device reports its state. (#187)
+
+### Changed
+
+- The README links directly to the existing blueprint imports. (#175)
+- The gateway restart documentation includes a field observation for firmware 1.21.31. (#62, #187)
+
 ## [1.2.0] - 2026-12-14
 
 This release adds on-demand settings reads, routing and repeater controls, and radio diagnostics. It also brings thermostat and dimmer support, blind controls, and fixes for credential handling and unconfirmed switch commands. Thanks to @fubu2k, @florian-hartung, and the beta testers.
