@@ -19,8 +19,8 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from custom_components.opus_greennet import _register_services
 from custom_components.opus_greennet.api import OpusTimeoutError
 from custom_components.opus_greennet.const import DOMAIN
-from tests.fake_gateway import FakeGateway, device_object
-from tests.ha_helpers import configure_bridge, wait_for_entity, wait_until
+from tests.fake_gateway import FakeGateway, device_object, telegram
+from tests.ha_helpers import configure_bridge, setup_bridge, wait_for_entity, wait_until
 
 DEVICE_ID = "AABB1122"
 CONFIGURATION_PATH = f"/devices/{DEVICE_ID}/configuration"
@@ -89,6 +89,7 @@ async def test_actions_are_registered_before_any_entry_loads(hass: HomeAssistant
         "get_device_configuration",
         "set_device_configuration",
         "get_device_parameters",
+        "query_device_status",
         "reload_entry",
     ):
         assert hass.services.has_service(DOMAIN, service)
@@ -125,6 +126,84 @@ async def test_get_and_set_configuration_and_parameters(
     assert answering_gateway.requests_to("PUT", CONFIGURATION_PATH) == [{"b": 2}]
 
 
+async def test_status_query_uses_the_selected_channel_and_waits_for_feedback(
+    hass: HomeAssistant, gateway: FakeGateway
+):
+    gateway.devices = [
+        device_object(
+            DEVICE_ID,
+            "D2-01-11",
+            states=[
+                {"key": "switch", "value": "off", "channel": 0},
+                {"key": "switch", "value": "off", "channel": 1},
+            ],
+        )
+    ]
+    await setup_bridge(hass, gateway)
+    channel_zero = await wait_for_entity(
+        hass, "switch", f"{gateway.eurid}_{DEVICE_ID}_ch0"
+    )
+    channel_one = await wait_for_entity(
+        hass, "switch", f"{gateway.eurid}_{DEVICE_ID}_ch1"
+    )
+
+    await hass.services.async_call(
+        DOMAIN,
+        "query_device_status",
+        {"device_id": DEVICE_ID, "channel": 1},
+        blocking=True,
+    )
+    assert gateway.requests_to("PUT", f"/devices/{DEVICE_ID}/state") == [
+        {
+            "state": {
+                "functions": [
+                    {"key": "channel", "value": "1"},
+                    {"key": "query", "value": "status"},
+                ]
+            }
+        }
+    ]
+    assert hass.states.get(channel_one).state == "off"
+    await gateway.push(
+        telegram(DEVICE_ID, [{"key": "switch", "value": "on", "channel": 1}])
+    )
+    await wait_until(lambda: hass.states.get(channel_one).state == "on")
+    assert hass.states.get(channel_zero).state == "off"
+
+
+async def test_status_query_rejects_an_invalid_channel(
+    hass: HomeAssistant, answering_gateway: FakeGateway
+):
+    await _setup_entry(hass, answering_gateway)
+    with pytest.raises(ServiceValidationError) as error:
+        await hass.services.async_call(
+            DOMAIN,
+            "query_device_status",
+            {"device_id": DEVICE_ID, "channel": 1},
+            blocking=True,
+        )
+    assert error.value.translation_key == "invalid_device_channel"
+    assert answering_gateway.requests_to("PUT", f"/devices/{DEVICE_ID}/state") == []
+
+
+async def test_status_query_uses_the_selected_gateway(
+    hass: HomeAssistant, answering_gateway: FakeGateway, second_gateway: FakeGateway
+):
+    await _setup_entry(hass, answering_gateway)
+    entry = await _setup_entry(hass, second_gateway)
+    await hass.services.async_call(
+        DOMAIN,
+        "query_device_status",
+        {"device_id": DEVICE_ID, "config_entry_id": entry.entry_id},
+        blocking=True,
+    )
+    path = f"/devices/{DEVICE_ID}/state"
+    assert answering_gateway.requests_to("PUT", path) == []
+    assert second_gateway.requests_to("PUT", path) == [
+        {"state": {"functions": [{"key": "query", "value": "status"}]}}
+    ]
+
+
 async def test_unknown_device_is_a_validation_error_without_request(
     hass: HomeAssistant, answering_gateway: FakeGateway
 ):
@@ -132,6 +211,7 @@ async def test_unknown_device_is_a_validation_error_without_request(
     for service, data in (
         ("get_device_configuration", {"device_id": "DEADBEEF"}),
         ("get_device_parameters", {"device_id": "DEADBEEF"}),
+        ("query_device_status", {"device_id": "DEADBEEF"}),
         ("set_device_configuration", {"device_id": "DEADBEEF", "configuration": {}}),
     ):
         with pytest.raises(ServiceValidationError) as error:
@@ -140,7 +220,8 @@ async def test_unknown_device_is_a_validation_error_without_request(
                 service,
                 data,
                 blocking=True,
-                return_response=service != "set_device_configuration",
+                return_response=service
+                in {"get_device_configuration", "get_device_parameters"},
             )
         assert error.value.translation_key == "device_not_found"
         assert error.value.translation_placeholders == {"device_id": "DEADBEEF"}

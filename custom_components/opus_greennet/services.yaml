@@ -54,6 +54,27 @@ get_device_parameters:
         config_entry:
           integration: opus_greennet
 
+query_device_status:
+  fields:
+    device_id:
+      required: true
+      example: "AABBCCDD"
+      selector:
+        text:
+    channel:
+      required: false
+      default: 0
+      selector:
+        number:
+          min: 0
+          step: 1
+          mode: box
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: opus_greennet
+
 reload_entry:
   fields:
     config_entry_id:

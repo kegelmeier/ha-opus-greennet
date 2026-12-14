@@ -38,7 +38,7 @@ Works with both OPUS gateways, the black **OPUS greenNet gateway** and the newer
 - **Recovers on its own** after network outages or gateway restarts and
   resynchronises every device.
 - **Diagnostics** with redacted downloads, plus actions for device
-  configuration (ReCom).
+  configuration (ReCom) and [on-demand status queries](docs/examples.md#request-a-device-status-update).
 - **UI setup** with re-authentication and reconfiguration; English and German.
 
 ## Supported devices
@@ -313,6 +313,9 @@ could offer:
   gateway after a confirmation, and clears the actuator's link to it.
 
 ## Documentation
+
+Looking for an automation you can import? Browse the
+[blueprints](docs/examples.md#blueprints) for rockers, window handles and water leak warnings.
 
 | Page | Contents |
 |------|----------|

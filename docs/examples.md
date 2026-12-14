@@ -72,6 +72,22 @@ automation:
           entity_id: light.hall
 ```
 
+### Request a device status update
+
+Use this action after a wall switch stops a blind, or when you want to ask an
+actuator for its current state without moving it.
+
+```yaml
+action: opus_greennet.query_device_status
+data:
+  device_id: AABB1122
+```
+
+Add `channel` to select an output on a multi-channel actuator (numbered from
+0), and select `config_entry_id` if you have multiple gateways. The action
+finishes when the gateway acknowledges the request. If the device replies, its
+state arrives through the event stream and updates the Home Assistant entities.
+
 ### Move a blind to a position, with and without a reference run
 
 `position` uses the Home Assistant scale (100 = open, 0 = closed). A direct

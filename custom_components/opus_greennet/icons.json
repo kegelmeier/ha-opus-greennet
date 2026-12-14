@@ -266,6 +266,9 @@
     "get_device_parameters": {
       "service": "mdi:tune-variant"
     },
+    "query_device_status": {
+      "service": "mdi:refresh"
+    },
     "reload_entry": {
       "service": "mdi:reload"
     },

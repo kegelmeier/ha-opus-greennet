@@ -818,6 +818,9 @@
     "gateway_unavailable": {
       "message": "The OPUS gateway is unavailable. Check its network connection and try again."
     },
+    "invalid_device_channel": {
+      "message": "Device {device_id} has no output channel {channel}."
+    },
     "invalid_configuration": {
       "message": "The configuration for {device_id} was not sent to the gateway: {reason}."
     },
@@ -930,6 +933,24 @@
         }
       },
       "name": "Get device parameters"
+    },
+    "query_device_status": {
+      "description": "Queries an EnOcean device for its current state. The gateway acknowledges the request, and the device can report its state separately on the event stream.",
+      "fields": {
+        "channel": {
+          "description": "Zero-based output channel. Leave empty for channel 0.",
+          "name": "Channel"
+        },
+        "config_entry_id": {
+          "description": "Gateway to use. Select one when more than one gateway is loaded.",
+          "name": "Gateway"
+        },
+        "device_id": {
+          "description": "EURID of the EnOcean device.",
+          "name": "Device ID"
+        }
+      },
+      "name": "Query device status"
     },
     "reload_entry": {
       "description": "Reloads one gateway, or every loaded Opus GreenNet gateway when none is selected.",
