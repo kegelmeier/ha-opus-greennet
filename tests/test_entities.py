@@ -101,6 +101,7 @@ def _two_channel_dimmer() -> EnOceanDevice:
 def _coordinator() -> MagicMock:
     coordinator = MagicMock()
     coordinator.available = True
+    coordinator.device_deleted_on_gateway.return_value = False
     coordinator.async_turn_on = AsyncMock()
     coordinator.async_turn_off = AsyncMock()
     coordinator.async_set_cover_position = AsyncMock()

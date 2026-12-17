@@ -104,6 +104,7 @@ async def test_stream_diagnostics_count_attempts_and_connects(
         "attempts": 1,
         "connects": 1,
         "reconnects": 0,
+        "limit_rejections": 0,
     }
 
     # The gateway ends the stream: the reader opens a second one.
@@ -183,6 +184,7 @@ async def test_download_contains_the_stream_block_and_stays_redacted(
         "attempts",
         "connects",
         "reconnects",
+        "limit_rejections",
         "radio_queue_depth",
     }
     assert stream["connected"] is True

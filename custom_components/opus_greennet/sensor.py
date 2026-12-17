@@ -46,12 +46,14 @@ from .coordinator import (
     SIGNAL_DEVICE_STATE_UPDATE,
     SIGNAL_GATEWAY_INFO_UPDATE,
     SIGNAL_GATEWAY_UPTIME_UPDATE,
+    SIGNAL_LEARN_MODE_UPDATE,
     CoverRun,
     OpusGreenNetCoordinator,
 )
 from .enocean_device import EnOceanChannel, EnOceanDevice
 from .entity import OpusGreenNetEntity, migrate_legacy_entity_suffix
 from .number import DEVICE_TIMES, PRESENCE_SETTINGS, DeviceTime
+from .protocol import learn_mode_supported
 from .readings import CHANNEL_READINGS, READINGS, ReadingSpec
 from .select import DEVICE_SELECTS, DeviceSelect, option_slug
 
@@ -134,6 +136,8 @@ async def async_setup_entry(
             OpusGreenNetGatewayProcessesSensor(coordinator, eag_id),
         ]
     )
+    if learn_mode_supported(coordinator.gateway_info.get("version")):
+        async_add_entities([OpusGreenNetLearnModeEndSensor(coordinator, eag_id)])
 
     @callback
     def async_add_sensors(device: EnOceanDevice) -> None:
@@ -810,9 +814,11 @@ class OpusGreenNetRemanStateSensor(OpusGreenNetBaseSensor):
     The gateway reaches a device for its settings through remote management
     and keeps the outcome of its last attempt, for example *No response* or
     *Wrong secure code*. The sensor explains why *Read settings* fails for a
-    device. It changes only when the gateway lists the device again and
-    requests nothing from the gateway or the device. Disabled by default: it
-    matters only when settings cannot be read.
+    device. Its state changes only when the gateway lists the device again.
+    The end of a session, which the gateway reports once, is shown in the
+    attributes: result and signal strength. Nothing is requested from the
+    gateway or the device for it. Disabled by default: it matters only when
+    settings cannot be read.
     """
 
     _attr_device_class = SensorDeviceClass.ENUM
@@ -836,6 +842,18 @@ class OpusGreenNetRemanStateSensor(OpusGreenNetBaseSensor):
     def native_value(self) -> str | None:
         """Return the state, unknown while the gateway lists none."""
         return self._device.reman_state
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object] | None:
+        """Describe the last session end the gateway reported, if any."""
+        session = self._device.reman_session
+        if session is None:
+            return None
+        return {
+            "last_session_result": session.result,
+            "last_session_dbm": session.dbm,
+            "last_session_end": session.ended_at,
+        }
 
 
 class OpusGreenNetSettingsReadSensor(OpusGreenNetBaseSensor):
@@ -1548,3 +1566,46 @@ class OpusGreenNetGatewayProcessesSensor(SensorEntity):
     @callback
     def _handle_update(self) -> None:
         self.async_write_ha_state()
+
+
+class OpusGreenNetLearnModeEndSensor(SensorEntity):
+    """When the learn mode of the gateway ends (diagnostic, gateway device).
+
+    Set when the gateway confirms ``learnMode``: 180 seconds after that answer,
+    and Home Assistant shows the time left until then. Cleared at that moment,
+    when the gateway confirms ``normalMode`` and after a restart. Only offered
+    from gateway firmware 1.21 on; nothing is polled.
+    """
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = "learn_mode_end"
+
+    def __init__(self, coordinator: OpusGreenNetCoordinator, eag_id: str) -> None:
+        """Initialize the sensor."""
+        self._coordinator = coordinator
+        self._eag_id = eag_id
+        self._attr_unique_id = f"{eag_id}_learn_mode_end"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, eag_id)})
+
+    @property
+    def available(self) -> bool:
+        """Return whether the gateway is reachable."""
+        return self._coordinator.available
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return when learn mode ends, or None while it is not known to be on."""
+        return self._coordinator.learn_mode_ends_at
+
+    async def async_added_to_hass(self) -> None:
+        """Show every change of the learn mode and of the availability."""
+        await super().async_added_to_hass()
+        for signal in (SIGNAL_LEARN_MODE_UPDATE, SIGNAL_AVAILABILITY_UPDATE):
+            self.async_on_remove(
+                async_dispatcher_connect(
+                    self.hass, f"{signal}_{self._eag_id}", self.async_write_ha_state
+                )
+            )

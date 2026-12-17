@@ -59,7 +59,8 @@ class FakeGateway:
     """Serve the endpoints the integration uses and record every request.
 
     Behaviour is configured through attributes: ``devices``, ``uptime``,
-    ``status`` (per path, a forced HTTP status), ``delays`` (per path, seconds
+    ``status`` (per path, a forced HTTP status), ``error_codes`` (per path,
+    the ``header.code`` of that forced answer), ``delays`` (per path, seconds
     before answering), ``responses`` (per path, a JSON body override),
     ``http_status`` (per path, the HTTP status line of an otherwise unchanged
     answer, so it can differ from ``header.httpStatus`` in the body),
@@ -77,7 +78,9 @@ class FakeGateway:
     string of every stream request) and ``drop_connection`` (paths whose request
     the gateway reads and records, then answers by closing the connection
     without a response, like a gateway that goes down right after taking a
-    command).
+    command). ``receive_mode`` is the receive mode of ``/system/receiveMode``
+    (REST API 4.1) and ``receive_mode_queries`` the query string of every
+    request to it.
     """
 
     def __init__(self, eurid: str = EURID, password: str = PASSWORD) -> None:
@@ -92,6 +95,7 @@ class FakeGateway:
         self.system_info: dict[str, Any] = {}
         self.accept_auth = True
         self.status: dict[str, int] = {}
+        self.error_codes: dict[str, object] = {}
         self.delays: dict[str, float] = {}
         self.responses: dict[str, Any] = {}
         self.http_status: dict[str, int] = {}
@@ -105,6 +109,8 @@ class FakeGateway:
         self.stream_framing = "legacy"
         self.reject_status = 400
         self.stream_queries: list[str] = []
+        self.receive_mode = "normalMode"
+        self.receive_mode_queries: list[str] = []
         self.snapshot_delay = 0.0
         # Real gateways stream the device list without ``configuration``
         # (phase 21 hardware diagnostics); GET /devices carries it.
@@ -216,6 +222,8 @@ class FakeGateway:
         path = f"/{request.match_info['path']}"
         body = await request.json() if request.can_read_body else None
         self.requests.append((request.method, path, body))
+        if path == "/system/receiveMode":
+            self.receive_mode_queries.append(request.query_string)
         if path in self.drop_connection and request.transport is not None:
             request.transport.close()
             return web.Response(status=500)
@@ -228,10 +236,10 @@ class FakeGateway:
         if (delay := self.delays.get(path)) is not None:
             await asyncio.sleep(delay)
         if (status := self.status.get(path)) is not None:
-            return web.json_response(
-                {"header": {"httpStatus": status, "message": "forced failure"}},
-                status=status,
-            )
+            header: dict[str, Any] = {"httpStatus": status, "message": "forced failure"}
+            if path in self.error_codes:
+                header["code"] = self.error_codes[path]
+            return web.json_response({"header": header}, status=status)
         if path == "/devices/stream":
             if self._stopping:
                 return web.Response(status=503)
@@ -278,6 +286,17 @@ class FakeGateway:
             }
         if path == "/devices":
             return self.devices_document()
+        if path == "/system/receiveMode":
+            # REST API 4.1: the body has no envelope; only these two values.
+            if method == "POST":
+                mode = (body or {}).get("receiveMode")
+                if mode not in ("learnMode", "normalMode"):
+                    return {"header": {"httpStatus": 400, "code": 2005}}
+                self.receive_mode = mode
+            return {
+                "header": {**ok, "content": "receiveMode"},
+                "receiveMode": self.receive_mode,
+            }
         parts = path.strip("/").split("/")
         if len(parts) >= 2 and parts[0] == "devices":
             device = next((d for d in self.devices if d["deviceId"] == parts[1]), None)

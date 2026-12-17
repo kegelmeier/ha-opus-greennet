@@ -27,7 +27,7 @@ custom_components/opus_greennet/
 ├── light.py, switch.py, cover.py, climate.py, lock.py
 ├── sensor.py, binary_sensor.py, binary_sensor_descriptions.py
 ├── event.py              # Rocker switches and actuator buttons
-├── button.py             # Reference-run buttons for D2-05 blinds
+├── button.py             # Reference-run, read-settings and gateway learn-mode buttons
 ├── number.py             # Time and threshold settings (blinds, dimmers, switches)
 ├── select.py             # Selectable settings of D2-01 switches
 ├── services.yaml         # Action definitions
@@ -63,7 +63,7 @@ pytest -v --cov --cov-report=json:coverage.json
 python script/check_coverage.py coverage.json
 ```
 
-The suite has 3,422 tests. They run against real Home Assistant core and an
+The suite has 3,473 tests. They run against real Home Assistant core and an
 in-process gateway that serves the REST API and its event stream over real HTTP
 (`tests/fake_gateway.py`).
 
