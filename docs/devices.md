@@ -685,6 +685,18 @@ battery percentage is invented when the gateway publishes none.
   sensor unchanged (unknown until a known value was listed). The names are
   those of gateway firmware 1.21.30. The meaning of each state is derived from
   its name and was not checked on hardware.
+  The gateway also reports the end of every remote management session once
+  (a telegram with `rorg` C5, REST API documentation 1.0, section 5.7). The
+  sensor shows it in its attributes: `last_session_result` (*Succeeded*,
+  *Failed* or *Aborted* for `status` 0, 1 or 2; aborted means the device did
+  not answer in time), `last_session_dbm` (the signal of the link check at the
+  start; a reported 0 means there was none or the device did not answer and is
+  left empty) and `last_session_end`. This is how a settings read or write over the radio
+  ended, for example one whose answer was unclear; it is not repeated. The
+  state of the device, its signal strength and last-seen time stay as they
+  are. The attributes are kept in memory only (empty after a reload or
+  restart). That format is documented for gateway firmware 2.1.002 and newer;
+  firmware 1.21.x was not checked.
 - Actuators whose device list contains a link table also have a diagnostic
   **Wall switch links** sensor (disabled by default): the number of wall
   switches the actuator listens to. The sensor appears as soon as the gateway

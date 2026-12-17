@@ -107,7 +107,7 @@ from .const import (
     log_eurid,
 )
 from .discovery import async_gateway_address
-from .enocean_device import DeviceProfile, EnOceanDevice
+from .enocean_device import DeviceProfile, EnOceanDevice, RemanSession
 from .wire import (
     JsonObject,
     WireFunction,
@@ -1606,6 +1606,9 @@ class OpusGreenNetCoordinator:
         direction = telegram.get("direction")
         if not isinstance(device_id, str) or direction not in ("from", "to"):
             return
+        if (session_end := protocol.reman_session_end(telegram)) is not None:
+            self._apply_reman_session_end(device_id, session_end)
+            return
         is_outbound = direction == "to"
         if is_outbound and self._command_waiters.get(device_id):
             return
@@ -1683,6 +1686,38 @@ class OpusGreenNetCoordinator:
                 self._schedule_reconciliation_queries(
                     device_id, channel_id, fields=fields
                 )
+
+    def _apply_reman_session_end(
+        self, device_id: str, session_end: protocol.RemanSessionEnd
+    ) -> None:
+        """Record how a remote management session with a device ended.
+
+        The gateway reports the end once per session. It tells how a settings
+        read or write over the radio ended, for example one whose HTTP answer
+        was unclear; it is no state of the device, so channels, signal and
+        last-seen time stay as they are and nothing is sent again. A device
+        this integration does not know is not looked up for it.
+        """
+        device = self.devices.get(device_id)
+        if device is None:
+            return
+        outcome = session_end.result or "unknown"
+        self._journal(device_id, "reman_session", outcome=outcome, dbm=session_end.dbm)
+        _LOGGER.debug(
+            "OPUS remote management session for %s ended: %s (dbm %s)",
+            device_id,
+            outcome,
+            session_end.dbm,
+        )
+        if session_end.result is None:
+            # An unknown status says nothing; the known result stays.
+            return
+        device.reman_session = RemanSession(
+            result=session_end.result,
+            dbm=session_end.dbm,
+            ended_at=dt_util.utcnow(),
+        )
+        self._dispatch_state(device)
 
     def _is_own_echo(
         self, device_id: str, functions: Sequence[WireFunction], now: float

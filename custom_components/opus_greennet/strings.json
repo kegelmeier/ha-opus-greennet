@@ -432,6 +432,22 @@
           "invalid_product_id": "Invalid product ID",
           "unlock_failed": "Unlock failed",
           "wrong_secure_code": "Wrong secure code"
+        },
+        "state_attributes": {
+          "last_session_result": {
+            "name": "Last session",
+            "state": {
+              "succeeded": "Succeeded",
+              "failed": "Failed",
+              "aborted": "Aborted"
+            }
+          },
+          "last_session_dbm": {
+            "name": "Last session signal strength"
+          },
+          "last_session_end": {
+            "name": "Last session ended"
+          }
         }
       },
       "device_id": {

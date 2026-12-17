@@ -162,6 +162,10 @@ Useful fields:
     the request was in flight, so it may still have been sent) or `error`.
   - A `feedback` entry is written when a device reported a field that one of
     our commands was still waiting for (`fields`, `channel`).
+  - A `reman_session` entry is written when the gateway reported the end of a
+    remote management session with the device: `outcome` is `succeeded`,
+    `failed`, `aborted` or `unknown` (a status the integration does not know),
+    `dbm` the reported signal strength (empty when the gateway reported 0).
 
   `ok` only means that the gateway accepted the request; it is neither the
   stored value nor the device's state. A configuration write has two entries:

@@ -432,6 +432,22 @@
           "invalid_product_id": "Ungültige Produkt-ID",
           "unlock_failed": "Entsperren fehlgeschlagen",
           "wrong_secure_code": "Falscher Sicherheitscode"
+        },
+        "state_attributes": {
+          "last_session_result": {
+            "name": "Letzte Sitzung",
+            "state": {
+              "succeeded": "Erfolgreich",
+              "failed": "Fehlgeschlagen",
+              "aborted": "Abgebrochen"
+            }
+          },
+          "last_session_dbm": {
+            "name": "Signalstärke der letzten Sitzung"
+          },
+          "last_session_end": {
+            "name": "Ende der letzten Sitzung"
+          }
         }
       },
       "device_id": {
