@@ -836,6 +836,24 @@
     "request_rejected": {
       "message": "The gateway rejected the request for {device_id}: {reason}"
     },
+    "gateway_error_no_answer": {
+      "message": "The device {device_id} did not answer the gateway's radio request ({reason}). Its outcome is unknown; check the device before trying again."
+    },
+    "gateway_error_invalid_answer": {
+      "message": "The gateway got an invalid answer from {device_id} ({reason}). Its outcome is unknown; check the device before trying again."
+    },
+    "gateway_error_weak_signal": {
+      "message": "The gateway received {device_id} with too weak a signal ({reason}). Its outcome is unknown; check the device before trying again."
+    },
+    "gateway_error_read_only": {
+      "message": "The gateway rejected the request for {device_id}: the device or channel is read-only ({reason})."
+    },
+    "gateway_error_invalid_value": {
+      "message": "The gateway rejected the request for {device_id}: a value is invalid, too long or out of range ({reason})."
+    },
+    "gateway_error_unknown_parameter": {
+      "message": "The gateway rejected the request for {device_id}: the parameter is unknown ({reason})."
+    },
     "request_timeout": {
       "message": "The gateway did not acknowledge the request for {device_id}. Its outcome is unknown; check the device before trying again."
     },
