@@ -13,9 +13,11 @@ from homeassistant.const import (
     CONF_PASSWORD,
     CONF_PORT,
     CONF_USERNAME,
+    EVENT_HOMEASSISTANT_STOP,
     Platform,
 )
 from homeassistant.core import (
+    Event,
     HomeAssistant,
     ServiceCall,
     ServiceResponse,
@@ -408,6 +410,20 @@ async def async_setup_entry(
     except BaseException:
         await coordinator.async_unload()
         raise
+
+    if generation != GENERATION_LEGACY:
+        # Every login stays on the gateway as a session for 30 days unless it
+        # is ended. The callbacks run after async_unload_entry stopped the
+        # coordinator; Home Assistant does not unload entries when it stops.
+        # The logout is sent at most once, so a plain listener is enough (a
+        # one-time listener cannot be removed again after it fired).
+        async def _async_logout_on_stop(_event: Event) -> None:
+            await client.async_logout()
+
+        entry.async_on_unload(client.async_logout)
+        entry.async_on_unload(
+            hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, _async_logout_on_stop)
+        )
 
     try:
         version = coordinator.gateway_info.get("version")
