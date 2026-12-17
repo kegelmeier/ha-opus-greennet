@@ -538,7 +538,13 @@ async def async_remove_config_entry_device(
         return False
     # Registry-only stale devices can also be removed when this entry is unloaded.
     if entry.state is ConfigEntryState.LOADED:
-        entry.runtime_data.coordinator.async_forget_device(child_ids[0])
+        coordinator = entry.runtime_data.coordinator
+        # Read before forgetting: forgetting clears the gateway's deletion mark.
+        deleted_on_gateway = coordinator.device_deleted_on_gateway(child_ids[0])
+        coordinator.async_forget_device(child_ids[0])
+        if deleted_on_gateway:
+            # The gateway already deleted it; there is nothing left to offer.
+            return True
         # Deleting it on the gateway is only offered; it needs a confirmation.
         async_offer_gateway_removal(
             hass,

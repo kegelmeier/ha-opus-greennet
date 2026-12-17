@@ -827,9 +827,11 @@ way; remove the integration entry instead.
   automatically, because the gateway cannot confirm that a device is gone.
 - When the gateway reports that a device was deleted there (firmware 2.1.002
   or newer), its entities become unavailable and **Settings → Repairs** shows
-  a notice. Nothing is removed in Home Assistant until you choose **Delete**.
-  If the gateway lists the device again with the same ID, it becomes
-  available again and the notice disappears.
+  a notice. Nothing is removed in Home Assistant until you choose **Delete**;
+  the notice then disappears, and no offer to delete the device on the gateway
+  follows, because the gateway already deleted it. If the gateway lists the
+  device again with the same ID, it becomes available again and the notice
+  disappears.
 - When replacing a device, first remove the old one in the OPUS app, then
   delete it in Home Assistant. Automations that reference the old entities are
   not migrated.

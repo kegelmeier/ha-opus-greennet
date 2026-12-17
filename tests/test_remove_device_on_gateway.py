@@ -22,7 +22,7 @@ from custom_components.opus_greennet import async_remove_config_entry_device
 from custom_components.opus_greennet.const import CONF_ALLOW_SETTING_WRITES, DOMAIN
 from custom_components.opus_greennet.repairs import ISSUE_REMOVE_DEVICE
 from tests.fake_gateway import FakeGateway, device_object
-from tests.ha_helpers import setup_bridge, wait_for_entity
+from tests.ha_helpers import setup_bridge, wait_for_entity, wait_until
 
 PATH = "/devices/OLD"
 
@@ -184,6 +184,37 @@ async def test_no_offer_without_write_access(
     )
     assert await async_remove_config_entry_device(hass, entry, child)
     assert ir.async_get(hass).async_get_issue(DOMAIN, _issue_id(entry.entry_id)) is None
+    assert _deletes(gateway) == []
+
+
+async def test_no_offer_for_a_device_the_gateway_already_deleted(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """A device the gateway reported as deleted is not offered for deletion."""
+    gateway.devices = [
+        device_object("OLD", "D1-4B-05", states=[{"key": "humidity", "value": 50}])
+    ]
+    entry = await setup_bridge(hass, gateway)
+    await wait_for_entity(hass, "sensor", "AABB0011_OLD_humidity")
+    coordinator = entry.runtime_data.coordinator
+    await gateway.push(
+        {
+            "header": {"content": "device"},
+            "device": device_object("OLD", "D1-4B-05", deleted=True),
+        }
+    )
+    await wait_until(lambda: coordinator.device_deleted_on_gateway("OLD"))
+    registry = dr.async_get(hass)
+    child = registry.async_get_device_by_identifier(
+        (DOMAIN, "AABB0011_OLD"), entry.entry_id
+    )
+    assert await async_remove_config_entry_device(hass, entry, child)
+    registry.async_remove_device(child.id)
+    await hass.async_block_till_done()
+
+    # Write access is on, but there is nothing left to delete on the gateway.
+    assert ir.async_get(hass).async_get_issue(DOMAIN, _issue_id(entry.entry_id)) is None
+    assert not coordinator.device_deleted_on_gateway("OLD")
     assert _deletes(gateway) == []
 
 
