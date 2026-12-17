@@ -1164,6 +1164,28 @@
           "not_loaded": "Der Integrationseintrag dieses Gateways ist nicht geladen. Lade ihn und versuche es erneut."
         }
       }
+    },
+    "remove_device": {
+      "title": "{name} auch am Gateway löschen?",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "{name} am Gateway löschen",
+            "description": "{name} ({device_id}) wurde aus Home Assistant entfernt. Am Gateway ist das Gerät weiter gespeichert, deshalb taucht es nach dem nächsten Neuladen der Integration wieder auf.\n\nWähle Absenden, um es auch am Gateway zu löschen. Das Gateway löscht das Gerät mit Zuständen und Konfiguration und versucht, es aus den Linktabellen seiner Aktoren auszutragen. Das lässt sich nicht rückgängig machen: Wer das Gerät wieder nutzen will, muss es neu am Gateway anlegen.\n\nSoll das Gerät am Gateway bleiben, ignoriere diesen Hinweis. Er verschwindet mit dem nächsten Neustart von Home Assistant."
+          },
+          "force": {
+            "title": "{name} gehört zu einem Host-Gerät",
+            "description": "Das Gateway hat {name} ({device_id}) nicht gelöscht: Es gehört zu einem Host-Gerät, das aus mehreren Geräten besteht.\n\nWenn du fortfährst, löscht das Gateway auch das Host-Gerät und alle seine übrigen Geräte. Das lässt sich nicht rückgängig machen.\n\nWähle Absenden nur, wenn das gewollt ist. Sonst schließe diesen Dialog; es wird nichts weiter gesendet."
+          }
+        },
+        "abort": {
+          "not_loaded": "Die Integration ist nicht geladen. Es wurde nichts an das Gateway gesendet.",
+          "write_access_disabled": "Der Schreibzugriff ist nicht aktiviert. Es wurde nichts an das Gateway gesendet.",
+          "device_read_only": "Das Gateway hat das Gerät nicht gelöscht, weil es schreibgeschützt ist. Lösche es in der Weboberfläche des Gateways, wenn das gewollt ist.",
+          "removal_failed": "Das Gateway hat das Gerät nicht gelöscht: {error}",
+          "removal_outcome_unknown": "Ob das Gateway das Gerät gelöscht hat, ist unbekannt: {error}\n\nPrüfe die Geräteliste in der Weboberfläche des Gateways, bevor du es erneut versuchst."
+        }
+      }
     }
   },
   "selector": {

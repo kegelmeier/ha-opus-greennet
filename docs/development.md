@@ -21,7 +21,7 @@ custom_components/opus_greennet/
 ├── readings.py           # Read-only readings of profiles without a dedicated model (from the gateway catalog)
 ├── wire.py               # Typed JSON boundary helpers
 ├── write_access.py       # Opt-in for writing device settings (option, notice in Repairs)
-├── repairs.py            # Repair flows (taking over a device the gateway found)
+├── repairs.py            # Repair flows (taking over a device the gateway found; deleting a removed device on the gateway after confirmation)
 ├── enocean_device.py     # Device and channel data model
 ├── entity.py             # Shared entity and device-registry behaviour
 ├── diagnostics.py        # Redacted diagnostics

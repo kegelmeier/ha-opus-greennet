@@ -804,8 +804,23 @@ Open **Settings → Devices & services → Opus GreenNet Bridge → Devices**, s
 the device and choose **Delete**. The gateway itself cannot be removed this
 way; remove the integration entry instead.
 
-- This removes only the Home Assistant device and its entities. Nothing is
-  unpaired or deleted on the gateway (see the [roadmap](../README.md#roadmap)).
+- This removes the Home Assistant device and its entities. Nothing is sent to
+  the gateway at this point.
+- With write access enabled, a notice under **Settings → Repairs** then offers
+  to delete the device on the gateway as well (gateway REST API 5.4,
+  `DELETE /devices/{id}`). Only after **Submit** is the request sent, once; it
+  is never repeated. The gateway deletes the device with its states and
+  configuration and tries to remove it from the link tables of its actuators.
+  Ignore the notice to keep the device on the gateway; it disappears with the
+  next restart.
+  - A read-only device (gateway code 3804) is not deleted; the notice says so.
+  - A device that belongs to a host device (code 3808) is not deleted either.
+    A second question explains that the host device and all of its other
+    devices are deleted as well; only after that confirmation is the request
+    sent with `forceDelete=true`.
+  - Without an answer (timeout, lost connection, gateway error) the outcome is
+    unknown. Check the device list in the gateway's web interface before trying
+    again.
 - If the gateway still lists the device, it comes back after a reload or
   reconnection, unless the gateway reports it as not operable (see
   [Newly found devices](#newly-found-devices)). Quiet devices are never deleted

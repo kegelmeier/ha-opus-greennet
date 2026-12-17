@@ -343,9 +343,9 @@ buttons only work while write access to device settings is enabled (see
 [Devices](docs/devices.md#gateway-learn-mode)). Older firmware gets none of
 these entities.
 
-Otherwise new devices are taught in with the OPUS app, and deleting a device in
-Home Assistant does not remove it from the gateway. The EnOcean over IP REST API
-standard has no endpoints for this. The gateway advertises additional methods,
+Otherwise new devices are taught in with the OPUS app. Deleting a device in
+Home Assistant removes it from the gateway only after a confirmation (see below).
+The EnOcean over IP REST API standard has no endpoints for this. The gateway advertises additional methods,
 and OPUS's own web tools use vendor extensions of the local REST API. The next
 step is to record what the OPUS app sends to the gateway when it teaches in and
 removes a device. If that turns out to be local and repeatable, the integration
@@ -353,8 +353,10 @@ could offer:
 
 - **Add device:** manual entry of EURID and EEP for sensors and wall
   switches.
-- **Remove device:** the existing **Delete** also removes the device from the
-  gateway after a confirmation, and clears the actuator's link to it.
+- **Remove device:** available. With write access enabled, the existing
+  **Delete** offers under **Repairs** to delete the device on the gateway as
+  well (gateway REST API 5.4, `DELETE /api/core/devices/{id}`); see
+  [Removing or replacing a device](docs/devices.md#removing-or-replacing-a-device).
 
 ## Documentation
 
