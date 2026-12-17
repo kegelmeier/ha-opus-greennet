@@ -697,6 +697,13 @@ battery percentage is invented when the gateway publishes none.
   writes link tables.
 - Climate activity uses actuator feedback where available; enabling a heating
   zone does not by itself mean it is heating.
+- The setpoint range of a heating zone is the range of its gateway profile.
+  If the gateway information (`/system/info`, read every 30 minutes) reports
+  `temperatureSetpointLowerLimit` or `temperatureSetpointUpperLimit`, the range
+  is narrowed to these limits, never widened. The gateway leaves a limit out
+  when none is set, so a missing limit means none on that side, also when it
+  was lifted since the last read; a lower limit above the upper one is
+  ignored. The limits are documented for gateway firmware 2.1.002 or later.
 
 ## Removing or replacing a device
 
@@ -709,6 +716,11 @@ way; remove the integration entry instead.
 - If the gateway still lists the device, it comes back after a reload or
   reconnection. Quiet devices are never deleted automatically, because the
   gateway cannot confirm that a device is gone.
+- When the gateway reports that a device was deleted there (firmware 2.1.002
+  or newer), its entities become unavailable and **Settings → Repairs** shows
+  a notice. Nothing is removed in Home Assistant until you choose **Delete**.
+  If the gateway lists the device again with the same ID, it becomes
+  available again and the notice disappears.
 - When replacing a device, first remove the old one in the OPUS app, then
   delete it in Home Assistant. Automations that reference the old entities are
   not migrated.

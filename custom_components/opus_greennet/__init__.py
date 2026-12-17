@@ -23,6 +23,7 @@ from homeassistant.core import (
 )
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
+    ConfigEntryError,
     ConfigEntryNotReady,
     ServiceValidationError,
 )
@@ -40,6 +41,7 @@ from .api import (
     OpusAuthError,
     OpusConnectionError,
     OpusGatewayClient,
+    OpusPermissionError,
 )
 from .config_flow import entry_title, former_entry_title
 from .const import (
@@ -359,6 +361,15 @@ async def async_setup_entry(
         await coordinator.async_unload()
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key="invalid_auth"
+        ) from err
+    except OpusPermissionError as err:
+        # Logged in, but the user's role is not allowed (REST API 2.4): a new
+        # login does not help and retrying only opens more gateway sessions.
+        await coordinator.async_unload()
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="insufficient_role",
+            translation_placeholders={"role": err.role or "-"},
         ) from err
     except GatewayMismatchError as err:
         await coordinator.async_unload()
