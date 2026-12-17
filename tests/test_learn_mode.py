@@ -11,6 +11,7 @@ All tests run against the fake gateway; nothing reaches hardware.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -21,13 +22,17 @@ from homeassistant.const import STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util import dt as dt_util
 
 from custom_components.opus_greennet.const import CONF_ALLOW_SETTING_WRITES, DOMAIN
-from custom_components.opus_greennet.coordinator import LEARN_MODE_DURATION
+from custom_components.opus_greennet.coordinator import (
+    LEARN_MODE_DURATION,
+    SIGNAL_LEARN_MODE_UPDATE,
+)
 from custom_components.opus_greennet.protocol import learn_mode_supported
 from tests.fake_gateway import EURID, FakeGateway
-from tests.ha_helpers import setup_bridge, wait_for_entity
+from tests.ha_helpers import setup_bridge, wait_for_entity, wait_until
 
 PATH = "/system/receiveMode"
 START = f"{EURID}_learn_mode_start"
@@ -283,3 +288,69 @@ async def test_a_rejected_login_is_reported_and_not_repeated(
     # The rejected login asks for new credentials; no end is shown.
     coordinator = hass.config_entries.async_entries(DOMAIN)[0].runtime_data.coordinator
     assert coordinator.learn_mode_ends_at is None
+
+
+# ── late answers ───────────────────────────────────────────────────────────
+
+
+def _hold_start(gateway: FakeGateway) -> asyncio.Event:
+    """Keep the gateway's answer to a learnMode request until the event is set."""
+    release = asyncio.Event()
+
+    async def hold(method: str, path: str, body: Any) -> None:
+        if path == PATH and body == {"receiveMode": "learnMode"}:
+            await release.wait()
+
+    gateway.on_request = hold
+    return release
+
+
+async def test_a_start_answer_after_the_stop_answer_does_not_show_learn_mode(
+    hass: HomeAssistant, gateway: FakeGateway, timers: list
+) -> None:
+    """Start and stop run in parallel; the older answer changes nothing shown."""
+    entities = await _setup(hass, gateway)
+    coordinator = hass.config_entries.async_entries(DOMAIN)[0].runtime_data.coordinator
+    release = _hold_start(gateway)
+
+    start = asyncio.ensure_future(_press(hass, entities["start"]))
+    await wait_until(lambda: len(gateway.requests_to("POST", PATH)) == 1)
+    # Stop is sent at once and answered first.
+    await _press(hass, entities["stop"])
+    release.set()
+    await start
+    await hass.async_block_till_done()
+
+    assert gateway.requests_to("POST", PATH) == [
+        {"receiveMode": "learnMode"},
+        {"receiveMode": "normalMode"},
+    ]
+    assert coordinator.learn_mode_ends_at is None
+    assert timers == []
+    assert hass.states.get(entities["ends"]).state == STATE_UNKNOWN
+
+
+async def test_an_answer_after_unloading_sets_no_timer_and_sends_no_signal(
+    hass: HomeAssistant, gateway: FakeGateway, timers: list
+) -> None:
+    entities = await _setup(hass, gateway)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    coordinator = entry.runtime_data.coordinator
+    release = _hold_start(gateway)
+    signals: list[None] = []
+    unsubscribe = async_dispatcher_connect(
+        hass, f"{SIGNAL_LEARN_MODE_UPDATE}_{EURID}", lambda: signals.append(None)
+    )
+
+    start = asyncio.ensure_future(_press(hass, entities["start"]))
+    await wait_until(lambda: len(gateway.requests_to("POST", PATH)) == 1)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    release.set()
+    await start
+    await hass.async_block_till_done()
+    unsubscribe()
+
+    assert len(gateway.requests_to("POST", PATH)) == 1
+    assert coordinator.learn_mode_ends_at is None
+    assert timers == []
+    assert signals == []

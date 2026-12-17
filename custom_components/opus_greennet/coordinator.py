@@ -615,6 +615,10 @@ class OpusGreenNetCoordinator:
         # while it is not known to be on. Shown only, never sent anywhere.
         self.learn_mode_ends_at: datetime | None = None
         self._learn_mode_timer: Callable[[], None] | None = None
+        # Incremented before every learn mode request: start and stop may run
+        # in parallel, and only the answer to the newest request changes what
+        # is shown (an older answer arriving later is dropped).
+        self._learn_mode_generation = 0
         self._refresh_task: asyncio.Task[None] | None = None
         # When ``gateway_info`` was last read from the gateway (ISO, UTC).
         self.gateway_info_read_at: str | None = None
@@ -2826,7 +2830,8 @@ class OpusGreenNetCoordinator:
         answer changes what is shown: ``learnMode`` shows the end 180 seconds
         from now, ``normalMode`` clears it. Without such an answer the shown
         state stays and the outcome is reported as unclear; learn mode ends by
-        itself anyway.
+        itself anyway. The answer to an older request (a newer press was sent
+        meanwhile) and any answer after unloading change nothing shown.
         """
         if not protocol.learn_mode_supported(self.gateway_info.get("version")):
             raise ServiceValidationError(
@@ -2838,6 +2843,8 @@ class OpusGreenNetCoordinator:
                 translation_key="learn_mode_write_access_disabled",
             )
         wanted = "learnMode" if active else "normalMode"
+        self._learn_mode_generation += 1
+        generation = self._learn_mode_generation
         try:
             document = await self.client.async_post(
                 RECEIVE_MODE_PATH, {"receiveMode": wanted}
@@ -2858,6 +2865,8 @@ class OpusGreenNetCoordinator:
                     "reason": self.mask_gateway_identifiers(reason)
                 },
             ) from err
+        if self._unloaded or generation != self._learn_mode_generation:
+            return
         reported = document.get("receiveMode")
         if reported == "learnMode":
             self._show_learn_mode(dt_util.utcnow() + LEARN_MODE_DURATION)
