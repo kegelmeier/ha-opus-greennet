@@ -429,6 +429,14 @@ ERROR_CODE_NONE: Final = "noError"
 # Climate function keys
 KEY_TEMPERATURE: Final = "temperature"
 KEY_TEMPERATURE_SETPOINT: Final = "temperatureSetpoint"
+# Setpoint limits of the gateway in ``/system/info`` (REST API 4.1, 6.3); a
+# missing field means the gateway sets no limit on that side.
+GATEWAY_SETPOINT_LOWER_LIMIT: Final = "temperatureSetpointLowerLimit"
+GATEWAY_SETPOINT_UPPER_LIMIT: Final = "temperatureSetpointUpperLimit"
+GATEWAY_SETPOINT_LIMITS: Final = (
+    GATEWAY_SETPOINT_LOWER_LIMIT,
+    GATEWAY_SETPOINT_UPPER_LIMIT,
+)
 KEY_HEATER_MODE: Final = "heaterMode"
 KEY_HUMIDITY: Final = "humidity"
 KEY_WINDOW_OPEN: Final = "windowOpen"

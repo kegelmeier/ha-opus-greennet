@@ -69,7 +69,7 @@ software, logs and recorded device lists of a gateway with firmware 1.21.30
 
 | Method and path | Use | Notes |
 |-----------------|-----|-------|
-| `GET /system/info` | Config flow, setup, refresh every 30 min (with the device list; versions, `receiveCounter`, `averageDbm`) | `systemInfo.eurid` = EAG identifier; also version, serial number, base ID and the HomeKit setup code (redacted in diagnostics) **[HW]** |
+| `GET /system/info` | Config flow, setup, refresh every 30 min (with the device list; versions, `receiveCounter`, `averageDbm`) | `systemInfo.eurid` = EAG identifier; also version, serial number, base ID and the HomeKit setup code (redacted in diagnostics) **[HW]**. `systemInfo.temperatureSetpointLowerLimit` / `…UpperLimit` (numbers, left out when not set; REST API 4.1, firmware 2.1.002 or later) narrow the setpoint range of the heating zones; a refresh without a limit lifts it **[Ref][Code][Test]** |
 | `GET /system/uptime` | Setup, health check every 60 s | `systemUptimeResponse.uptime` in seconds; a decrease means a gateway restart **[HW][Code][Test]** |
 | `GET /devices` | Setup, device list refresh every 30 min | Same device objects as the stream snapshot **[HW]** |
 | `GET /devices/stream` | Event stream | See §3 **[HW]** |

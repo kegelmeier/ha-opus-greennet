@@ -697,6 +697,13 @@ battery percentage is invented when the gateway publishes none.
   writes link tables.
 - Climate activity uses actuator feedback where available; enabling a heating
   zone does not by itself mean it is heating.
+- The setpoint range of a heating zone is the range of its gateway profile.
+  If the gateway information (`/system/info`, read every 30 minutes) reports
+  `temperatureSetpointLowerLimit` or `temperatureSetpointUpperLimit`, the range
+  is narrowed to these limits, never widened. The gateway leaves a limit out
+  when none is set, so a missing limit means none on that side, also when it
+  was lifted since the last read; a lower limit above the upper one is
+  ignored. The limits are documented for gateway firmware 2.1.002 or later.
 
 ## Removing or replacing a device
 
