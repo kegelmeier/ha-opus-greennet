@@ -827,6 +827,12 @@ class OpusGatewayClient:
         """
         return await self._async_request("POST", path, body, timeout)
 
+    async def async_delete(
+        self, path: str, *, timeout: float = REQUEST_TIMEOUT
+    ) -> JsonObject:
+        """DELETE a resource without a body; sent once, never repeated."""
+        return await self._async_request("DELETE", path, None, timeout)
+
     async def _async_request(
         self,
         method: str,

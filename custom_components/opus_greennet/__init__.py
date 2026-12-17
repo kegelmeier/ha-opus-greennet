@@ -82,6 +82,7 @@ from .entity import (
     async_set_non_local_address_issue,
 )
 from .protocol import firmware_major_version
+from .repairs import async_offer_gateway_removal
 from .wire import json_body_problem
 from .write_access import async_setup_write_access_notice, setting_writes_allowed
 
@@ -541,7 +542,20 @@ async def async_remove_config_entry_device(
         return False
     # Registry-only stale devices can also be removed when this entry is unloaded.
     if entry.state is ConfigEntryState.LOADED:
-        entry.runtime_data.coordinator.async_forget_device(child_ids[0])
+        coordinator = entry.runtime_data.coordinator
+        # Read before forgetting: forgetting clears the gateway's deletion mark.
+        deleted_on_gateway = coordinator.device_deleted_on_gateway(child_ids[0])
+        coordinator.async_forget_device(child_ids[0])
+        if deleted_on_gateway:
+            # The gateway already deleted it; there is nothing left to offer.
+            return True
+        # Deleting it on the gateway is only offered; it needs a confirmation.
+        async_offer_gateway_removal(
+            hass,
+            entry,
+            child_ids[0],
+            device_entry.name_by_user or device_entry.name or child_ids[0],
+        )
     return True
 
 

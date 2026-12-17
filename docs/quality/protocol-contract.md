@@ -90,6 +90,7 @@ software, logs and recorded device lists of a gateway with firmware 1.21.30
 | `GET /devices/{id}/keyOverrides` | Service (read only, on request) | Object per measurement with `factor`, `offset`, `decimalPlaces`, `unit` (REST API 1.0, section 5.5, firmware 2.1.002 or later). Only these four fields with a value of the documented type are passed on; an invalid field is left out, a missing block reads as no corrections. Queued like a radio request with the ReCom timeout, because the documentation does not say whether the gateway asks the device. Firmware 1.21.30 answers HTTP 400 with code 2000 (unknown path) **[HW]**, so the action is refused before any request unless `systemInfo.version` names firmware 2.1.002 or newer (first three dotted numbers; no version, older or unknown means refused) **[Code][Test]**. `PUT` replaces the whole list and is not used **[Ref][Code][Test]** |
 | `POST /system/receiveMode` | Buttons *Start learn mode* / *Stop learn mode*, firmware 1.21 or newer only, with write access | Body `{"receiveMode": "learnMode"}` or `"normalMode"` (no envelope, exact spelling), no `baseId`; the answer reports the mode now in force; learn mode ends after 180 s (REST API 4.1). Sent once, never repeated; only the answer to the newest request changes what is shown, and an answer arriving after unloading changes nothing **[Code][Test]**. On 1.21.30 `learnMode` and `normalMode` were each answered with HTTP 200 and the new mode, and `GET` read the same mode back; the end after 180 s was not observed **[HW]** |
 | `GET /devices/{id}/linkTables` | Service (ReCom, read only) | Same structure as the `linkTables` block of the device object plus `lastUpdateTime`; `outbound` names the gateway itself **[HW]** |
+| `DELETE /devices/{id}` | Separate opt-in after local removal | Warn about host deletion including all associated devices before the first confirmation. A 3804 stops the flow. Only a 3808 and a second confirmation permit `forceDelete=true` (REST API §5.4) **[Code][Test]** |
 | `POST /devices` | Add by IoT label with write access on WebUI 2026 | Send once after checking a complete device list for the normalized ID, including devices awaiting adoption (REST API §5.4) **[Code][Test]** |
 | `POST /devices/{id}` | Taking over a found device (Repairs, with write access and after the user submits the form) | Body `{"device": {"operable": true, "friendlyId": "<name>"}}` and nothing else (REST API 5.4: any other field is code 2005); sent once, never repeated; the `device` object of the answer is applied like a list entry **[Ref][Code][Test]**; on firmware 1.21.x **[Assumption]** |
 
@@ -420,7 +421,10 @@ No credentials, device addresses or serial numbers belong in this document.
   `singleLine`), `duplicates` (`true`, `false`), `levelOfDetail` (`full`,
   `high`, `medium`, `low`, `minimal`), `id`; for `/devices` `category`. Further
   names in the same class: `refresh`, `status`, `forceDelete`, `baseId`, `eep`,
-  `variation`, `version`, `organisation`. **[GW]**
+  `variation`, `version`, `organisation`. **[GW]** The integration sends
+  `forceDelete=true` only on `DELETE /devices/{id}`, after the gateway refused
+  the deletion with code 3808 and the user confirmed a second time (gateway
+  REST API 5.4). **[Code][Test]**
 - The help text of the gateway lists `duplicates` as `false`/`true` without a
   default. The code reads it with the default `false`
   (`getParameterBooleanValue("duplicates", false, ...)` in `DevicesHandler`).
@@ -578,7 +582,6 @@ earlier firmware the same routes without the prefix are avoided as well
 | Network and radio writes of the Base API | Restart the gateway, the WLAN interface or services |
 | `PUT /api/core/devices/discover` | Starts a device search |
 
-Further documented writes (deleting a device,
-`learnIn`, measurement corrections, writing link tables) are not used either.
+Further documented writes (`learnIn`, measurement corrections, writing link tables) are not used either.
 `GET /api/base/system/release/status` returns only a result code, not a
 version, so it is no basis for a firmware check. **[Ref][Code]**

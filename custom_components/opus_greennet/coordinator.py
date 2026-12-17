@@ -2871,6 +2871,29 @@ class OpusGreenNetCoordinator:
                 translation_placeholders={"device_id": device_id},
             )
 
+    async def async_delete_gateway_device(
+        self, device_id: str, *, force: bool = False
+    ) -> None:
+        """Delete a device on the gateway (REST API 5.4).
+
+        One ``DELETE /devices/{id}`` without a body, sent once and never
+        repeated, whatever the outcome. ``force`` adds ``forceDelete=true``,
+        which the caller only sets after the user confirmed that the host device
+        and its other devices are deleted as well (answer 3808).
+        """
+        self._require_write_access(device_id)
+        path = OpusGatewayClient.device_path(device_id)
+        if force:
+            path = f"{path}?forceDelete=true"
+        await self._async_radio_request(
+            device_id,
+            lambda: self.client.async_delete(path),
+            priority=PRIORITY_COMMAND,
+            kind="device_delete",
+            before_send=lambda: self._require_write_access(device_id),
+            values={"forceDelete": True} if force else None,
+        )
+
     async def _async_inventory_contains(self, device_id: str) -> bool:
         """Check the complete list, including devices awaiting adoption."""
         try:

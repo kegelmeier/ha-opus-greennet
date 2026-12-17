@@ -1186,6 +1186,37 @@
           "not_loaded": "Der Integrationseintrag dieses Gateways ist nicht geladen. Lade ihn und versuche es erneut."
         }
       }
+    },
+    "remove_device": {
+      "title": "{name} auch am Gateway löschen?",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "{name} am Gateway löschen",
+            "description": "{name} ({device_id}) wurde aus Home Assistant entfernt. Wenn du das Gerät auf dem Gateway behältst, erscheint es beim nächsten Laden wieder.\n\nBeim Löschen eines Host-Geräts löscht das Gateway auch alle zugehörigen Geräte ohne weitere Rückfrage. Zustände, Konfiguration und Kalender gehen dauerhaft verloren.\n\nSchließe den Dialog, um die Geräte auf dem Gateway zu behalten.",
+            "data": {
+              "confirm_delete": "Dieses Gerät und gegebenenfalls alle zugehörigen Geräte dauerhaft vom Gateway löschen"
+            }
+          },
+          "force": {
+            "title": "{name} gehört zu einem Host-Gerät",
+            "description": "Das Gateway hat {name} ({device_id}) nicht gelöscht: Es gehört zu einem Host-Gerät, das aus mehreren Geräten besteht.\n\nWenn du fortfährst, löscht das Gateway auch das Host-Gerät und alle seine übrigen Geräte. Das lässt sich nicht rückgängig machen.\n\nWähle Absenden nur, wenn das gewollt ist. Sonst schließe diesen Dialog; es wird nichts weiter gesendet.",
+            "data": {
+              "confirm_delete": "Das Host-Gerät und alle zugehörigen Geräte dauerhaft löschen"
+            }
+          }
+        },
+        "abort": {
+          "not_loaded": "Die Integration ist nicht geladen. Es wurde nichts an das Gateway gesendet.",
+          "write_access_disabled": "Der Schreibzugriff ist nicht aktiviert. Es wurde nichts an das Gateway gesendet.",
+          "device_read_only": "Das Gateway hat das Gerät nicht gelöscht, weil es schreibgeschützt ist. Lösche es in der Weboberfläche des Gateways, wenn das gewollt ist.",
+          "removal_failed": "Das Gateway hat das Gerät nicht gelöscht: {error}",
+          "removal_outcome_unknown": "Ob das Gateway das Gerät gelöscht hat, ist unbekannt: {error}\n\nPrüfe die Geräteliste in der Weboberfläche des Gateways, bevor du es erneut versuchst."
+        },
+        "error": {
+          "confirmation_required": "Bestätige die Löschung oder schließe den Dialog."
+        }
+      }
     }
   },
   "selector": {

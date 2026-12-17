@@ -1186,6 +1186,37 @@
           "not_loaded": "The integration entry of this gateway is not loaded. Load it and try again."
         }
       }
+    },
+    "remove_device": {
+      "title": "Delete {name} on the gateway as well?",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Delete {name} on the gateway",
+            "description": "{name} ({device_id}) was removed from Home Assistant. If you keep it on the gateway, it will return on reload.\n\nDeleting a host device also deletes all its associated devices without another prompt. Their states, configuration and calendars are permanently lost.\n\nClose this dialog to keep the devices on the gateway.",
+            "data": {
+              "confirm_delete": "Permanently delete this device and any associated devices from the gateway"
+            }
+          },
+          "force": {
+            "title": "{name} belongs to a host device",
+            "description": "The gateway did not delete {name} ({device_id}): it is part of a host device that consists of several devices.\n\nIf you continue, the gateway also deletes the host device and all of its other devices. This cannot be undone.\n\nSelect Submit only if this is intended. Otherwise close this dialog; nothing more is sent.",
+            "data": {
+              "confirm_delete": "Permanently delete the host and all its associated devices"
+            }
+          }
+        },
+        "abort": {
+          "not_loaded": "The integration is not loaded. Nothing was sent to the gateway.",
+          "write_access_disabled": "Write access is not enabled. Nothing was sent to the gateway.",
+          "device_read_only": "The gateway did not delete the device because it is read-only. Delete it in the gateway's web interface if this is intended.",
+          "removal_failed": "The gateway did not delete the device: {error}",
+          "removal_outcome_unknown": "It is unknown whether the gateway deleted the device: {error}\n\nCheck the device list in the gateway's web interface before trying again."
+        },
+        "error": {
+          "confirmation_required": "Confirm deletion or close the dialog to keep the devices."
+        }
+      }
     }
   },
   "selector": {

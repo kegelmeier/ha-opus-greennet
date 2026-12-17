@@ -808,17 +808,36 @@ Open **Settings → Devices & services → Opus GreenNet Bridge → Devices**, s
 the device and choose **Delete**. The gateway itself cannot be removed this
 way; remove the integration entry instead.
 
-- This removes only the Home Assistant device and its entities. Nothing is
-  unpaired or deleted on the gateway (see the [roadmap](../README.md#roadmap)).
+- This removes the Home Assistant device and its entities. Nothing is sent to
+  the gateway at this point.
+- With write access enabled, a notice under **Settings → Repairs** then offers
+  to delete the device on the gateway as well (gateway REST API 5.4,
+  `DELETE /devices/{id}`). **Deleting a host also deletes its associated
+  devices without a second prompt.** Their states, configuration and calendars
+  are permanently lost. Check the confirmation box and choose **Submit** only
+  if you intend to delete them all. The request is sent once. The gateway
+  also tries to remove the device from the link tables of its actuators.
+  Ignore the notice to keep the device on the gateway; it disappears with the
+  next restart.
+  - A read-only device (gateway code 3804) is not deleted; the notice says so.
+  - A device that belongs to a host device (code 3808) is not deleted either.
+    A second question explains that the host device and all of its other
+    devices are deleted as well; only after that confirmation is the request
+    sent with `forceDelete=true`.
+  - Without an answer (timeout, lost connection, gateway error) the outcome is
+    unknown. Check the device list in the gateway's web interface before trying
+    again.
 - If the gateway still lists the device, it comes back after a reload or
   reconnection, unless the gateway reports it as not operable (see
   [Newly found devices](#newly-found-devices)). Quiet devices are never deleted
   automatically, because the gateway cannot confirm that a device is gone.
 - When the gateway reports that a device was deleted there (firmware 2.1.002
   or newer), its entities become unavailable and **Settings → Repairs** shows
-  a notice. Nothing is removed in Home Assistant until you choose **Delete**.
-  If the gateway lists the device again with the same ID, it becomes
-  available again and the notice disappears.
+  a notice. Nothing is removed in Home Assistant until you choose **Delete**;
+  the notice then disappears, and no offer to delete the device on the gateway
+  follows, because the gateway already deleted it. If the gateway lists the
+  device again with the same ID, it becomes available again and the notice
+  disappears.
 - When replacing a device, first remove the old one in the OPUS app, then
   delete it in Home Assistant. Automations that reference the old entities are
   not migrated.
