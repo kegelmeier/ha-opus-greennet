@@ -295,6 +295,7 @@ written by the integration on hardware so far**: try a single device first.
 | ViNET Router (switches) | Select | ✅ *on* on 28 of 28 switches of a second installation (the gateway reported *on*); whether routing takes place was not verified |
 | ViNET routing (blinds) | Action `set_device_configuration` | ✅ 0.3 s accepted and read back by 22 of 24 blinds of a second installation; two did not answer radio configuration requests at first |
 | Link tables (wall switch links) | Action, sensor, diagnostics | read only, read on hardware |
+| Measurement corrections (factor, offset, decimal places, unit) | Action `get_device_measurement_corrections` | read only; gateway firmware 2.1.002 or later only (1.21.30 does not know the endpoint), not yet read on such a gateway |
 
 
 ### Adding and removing devices

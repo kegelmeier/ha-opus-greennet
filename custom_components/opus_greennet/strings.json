@@ -824,6 +824,9 @@
     "invalid_configuration": {
       "message": "The configuration for {device_id} was not sent to the gateway: {reason}."
     },
+    "key_overrides_not_supported": {
+      "message": "Measurement corrections can only be read from gateway firmware 2.1.002 on."
+    },
     "invalid_auth": {
       "message": "The OPUS gateway rejected the configured credentials."
     },
@@ -919,6 +922,20 @@
         }
       },
       "name": "Get device link tables"
+    },
+    "get_device_measurement_corrections": {
+      "description": "Reads the measurement corrections stored on the gateway for an EnOcean device: factor, offset, decimal places and unit of each measurement. Read only.",
+      "fields": {
+        "config_entry_id": {
+          "description": "Gateway to use. Select one when more than one gateway is loaded.",
+          "name": "Gateway"
+        },
+        "device_id": {
+          "description": "EURID of the EnOcean device.",
+          "name": "Device ID"
+        }
+      },
+      "name": "Get measurement corrections"
     },
     "get_device_parameters": {
       "description": "Retrieves DDF parameters for an EnOcean device through the ReCom API.",
