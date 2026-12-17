@@ -63,6 +63,7 @@ from .api import (
     OpusGatewayClient,
     OpusPermissionError,
     OpusResponseError,
+    OpusStreamLimitError,
     OpusTimeoutError,
     PriorityLock,
     gateway_uptime_value,
@@ -169,6 +170,10 @@ STREAM_BACKOFF_INITIAL = 1.0
 STREAM_BACKOFF_MAX = 60.0
 STREAM_BACKOFF_JITTER = 0.25
 STREAM_MIN_HEALTHY_SECONDS = 10.0
+# A stream refused because too many are open (409/8700) waits as long as the
+# backoff allows at once: the other streams rarely close within seconds, and
+# every early attempt is one more stream request.
+STREAM_LIMIT_FAILURES = 6
 # Setup opens the event stream and waits for its first device list instead of
 # reading GET /devices first (phase R5, plan section 7.2, findings B-8/E7).
 # The list is the first document the gateway writes; it is as large as the
@@ -584,6 +589,8 @@ class OpusGreenNetCoordinator:
         # Opened stream requests and streams that delivered a document since
         # this coordinator was created (diagnostics only; a reload resets them).
         self.stream_attempts = 0
+        self.stream_limit_rejections = 0
+        self._stream_limited = False
         self.stream_connects = 0
         # Resolved by the stream with its first device list during setup, or
         # failed with the error of the first stream attempt (phase R5).
@@ -891,6 +898,7 @@ class OpusGreenNetCoordinator:
             "attempts": self.stream_attempts,
             "connects": self.stream_connects,
             "reconnects": max(self.stream_connects - 1, 0),
+            "limit_rejections": self.stream_limit_rejections,
             "radio_queue_depth": self._radio_queue.queue_depth,
         }
 
@@ -923,6 +931,7 @@ class OpusGreenNetCoordinator:
                         if connected_at is None:
                             connected_at = monotonic()
                             self._stream_connected = True
+                            self._stream_limited = False
                             self.stream_connects += 1
                             _LOGGER.debug(
                                 "OPUS event stream connected for %s",
@@ -955,6 +964,20 @@ class OpusGreenNetCoordinator:
                             err.role or "-",
                         )
                 return
+            except OpusStreamLimitError as err:
+                self.stream_limit_rejections += 1
+                if not self._stream_limited:
+                    self._stream_limited = True
+                    _LOGGER.warning(
+                        "OPUS gateway %s refused the event stream because too "
+                        "many streams are open (code 8700); retrying in at "
+                        "least %s s. Other clients of the gateway may hold "
+                        "its streams",
+                        log_eurid(self.eag_id),
+                        STREAM_BACKOFF_MAX,
+                    )
+                failures = max(failures, STREAM_LIMIT_FAILURES)
+                self._resolve_first_device_list(err)
             except OpusApiError as err:
                 _LOGGER.debug(
                     "OPUS event stream for %s failed: %s", log_eurid(self.eag_id), err

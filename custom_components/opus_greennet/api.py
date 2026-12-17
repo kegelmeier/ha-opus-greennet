@@ -98,6 +98,14 @@ _LINE_FRAMING_QUERY: Final = "delimited=newLine"
 # it may answer 400, 404 or 500 alike. Rejected credentials (401/403) and rate
 # limiting (429) say nothing about the parameter and never fall back.
 _NO_FALLBACK_STATUSES: Final = frozenset({429})
+# Too many event streams open at once: HTTP 409 with ``header.code`` 8700
+# (Gateway REST API 1.0, section 5.7, firmware 2.1.002 and later). Another
+# stream request, line framed or plain, would only meet the same limit.
+STREAM_LIMIT_STATUS: Final = 409
+STREAM_LIMIT_CODE: Final = 8700
+# Longest digit string read as a gateway code. Python refuses to convert very
+# long ones (ValueError); the codes in the gateway documentation are short.
+_MAX_CODE_DIGITS: Final = 9
 
 # Queue priorities: lower values are dispatched first. User-initiated control
 # commands must never wait behind status queries, and delayed (background)
@@ -204,6 +212,10 @@ class OpusSetupRequiredError(OpusResponseError):
     The user is set up in the gateway's WebUI; new credentials do not help
     before that.
     """
+
+
+class OpusStreamLimitError(OpusResponseError):
+    """The gateway refused the event stream: too many streams are open."""
 
 
 class _NotRepeated(aiohttp.ClientError):
@@ -327,6 +339,42 @@ def _gateway_message(data: JsonObject) -> str:
     if not isinstance(message, str) or len(message) > MAX_GATEWAY_MESSAGE_LENGTH:
         return ""
     return "".join(char if char.isprintable() else " " for char in message)
+
+
+def _header_code(text: str) -> int | None:
+    """Return ``header.code`` of a gateway document, or None.
+
+    An int or a string of at most ``_MAX_CODE_DIGITS`` digits is accepted;
+    anything else (no document, no header, a boolean, a fraction, an overlong
+    string) is no code.
+    """
+    try:
+        data = as_object(parse_json(text)) if text.strip() else None
+    except ValueError:
+        return None
+    header = as_object(data.get("header")) if data is not None else None
+    code = header.get("code") if header is not None else None
+    if isinstance(code, int) and not isinstance(code, bool):
+        return code
+    if (
+        isinstance(code, str)
+        and len(code) <= _MAX_CODE_DIGITS
+        and code.isascii()
+        and code.isdigit()
+    ):
+        return int(code)
+    return None
+
+
+async def _is_stream_limit(response: aiohttp.ClientResponse) -> bool:
+    """Return whether a stream answer reports too many open streams (8700)."""
+    if response.status != STREAM_LIMIT_STATUS:
+        return False
+    try:
+        text = await _read_bounded_text(response)
+    except OpusResponseError:
+        return False
+    return _header_code(text) == STREAM_LIMIT_CODE
 
 
 def _http_error(text: str, http_status: int) -> OpusResponseError:
@@ -766,11 +814,12 @@ class OpusGatewayClient:
         The stream is first requested with ``delimited=newLine`` (one document
         per line, hardware-verified on 1.21.30). Firmware that ignores the
         parameter answers in the legacy format, which the same splitter cuts.
-        Any other status than 200 (except rejected credentials and 429) gets
-        one plain request in the same attempt; the plain stream is remembered
-        until ``reset_stream_framing`` only once it delivered a document, so a
-        gateway that was merely failing is offered line framing again next
-        time. Timeouts and connection errors never switch the framing.
+        Any other status than 200 (except rejected credentials, 429 and the
+        stream limit 409/8700) gets one plain request in the same attempt; the
+        plain stream is remembered until ``reset_stream_framing`` only once it
+        delivered a document, so a gateway that was merely failing is offered
+        line framing again next time. Timeouts and connection errors never
+        switch the framing.
 
         Closing the generator (``aclose``) releases the HTTP response at once.
         """
@@ -820,6 +869,15 @@ class OpusGatewayClient:
                 ssl=tls,
             ) as response:
                 self._check_auth(response)
+                if await _is_stream_limit(response):
+                    # Checked before the fallback: a plain request would be
+                    # one more stream the gateway has no room for.
+                    raise OpusStreamLimitError(
+                        f"status {STREAM_LIMIT_STATUS}: too many event streams "
+                        f"(code {STREAM_LIMIT_CODE})",
+                        STREAM_LIMIT_STATUS,
+                        http_status=STREAM_LIMIT_STATUS,
+                    )
                 if (
                     line_framing
                     and response.status != 200

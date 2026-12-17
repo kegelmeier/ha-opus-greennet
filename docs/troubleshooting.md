@@ -135,6 +135,10 @@ Useful fields:
   - `connects` and `reconnects`: streams that delivered a document, and those
     after the first one. Many attempts with few connects point to a
     gateway or network that is often unreachable.
+  - `limit_rejections`: stream requests the gateway refused because too many
+    streams were open (HTTP 409, code 8700). The integration then waits about
+    a minute before the next attempt and logs one warning. Other clients of
+    the gateway may hold the streams.
   - `radio_queue_depth`: requests waiting for the gateway's radio queue at the
     moment of the download. Values above 0 for long are worth reporting.
   The counters start at 0 whenever the integration is reloaded.
