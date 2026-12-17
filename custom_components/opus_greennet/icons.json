@@ -120,6 +120,9 @@
       "gateway_uptime": {
         "default": "mdi:timer-outline"
       },
+      "learn_mode_end": {
+        "default": "mdi:timer-sand"
+      },
       "wall_switch_links": {
         "default": "mdi:link-variant"
       },
@@ -253,6 +256,12 @@
       },
       "read_settings": {
         "default": "mdi:refresh"
+      },
+      "learn_mode_start": {
+        "default": "mdi:plus-network-outline"
+      },
+      "learn_mode_stop": {
+        "default": "mdi:close-network-outline"
       }
     }
   },
@@ -262,6 +271,9 @@
     },
     "get_device_link_tables": {
       "service": "mdi:link-variant"
+    },
+    "get_device_measurement_corrections": {
+      "service": "mdi:tune-vertical"
     },
     "get_device_parameters": {
       "service": "mdi:tune-variant"

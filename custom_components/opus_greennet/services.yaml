@@ -41,6 +41,19 @@ get_device_link_tables:
         config_entry:
           integration: opus_greennet
 
+get_device_measurement_corrections:
+  fields:
+    device_id:
+      required: true
+      example: "AABBCCDD"
+      selector:
+        text:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: opus_greennet
+
 get_device_parameters:
   fields:
     device_id:

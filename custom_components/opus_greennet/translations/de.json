@@ -64,7 +64,9 @@
       "invalid_host": "Gib nur die IP-Adresse oder den Hostnamen des Gateways ein, ohne http://, Port oder Pfad.",
       "host_not_local": "Gib eine Adresse in deinem lokalen Netzwerk ein (privat, Link-Local, VPN oder das Netzwerk, in dem Home Assistant ist). Das Gateway spricht nur unverschlüsseltes HTTP, daher werden öffentliche Adressen nicht unterstützt. Wenn ein Hostname nicht klappt, gib die IPv4-Adresse des Gateways ein.",
       "invalid_auth": "Das Gateway hat Benutzername oder Passwort abgelehnt.",
+      "insufficient_role": "Das Gateway hat die Anmeldung angenommen, aber die Rolle dieses Benutzers (gemeldete Rolle: {role}) darf die API nicht nutzen. Melde dich mit einem Benutzer mit der Rolle admin an.",
       "unsupported_gateway": "Das Gerät unter dieser Adresse hat nicht wie ein OPUS-Gateway geantwortet.",
+      "setup_required": "Auf dem Gateway ist noch kein Benutzer eingerichtet. Richte ihn zuerst im WebUI des Gateways ein und versuche es dann erneut.",
       "wrong_gateway": "Diese Adresse gehört zu einem anderen Gateway als {eag_id}.",
       "unknown": "Unerwarteter Fehler"
     },
@@ -74,6 +76,47 @@
       "reconfigure_successful": "Die Verbindung zum Gateway wurde aktualisiert.",
       "not_ipv4_address": "Es werden nur Gateways mit einer IPv4-Adresse unterstützt.",
       "not_local_address": "Die angekündigte Adresse liegt nicht im lokalen Netzwerk und wird ignoriert."
+    }
+  },
+  "config_subentries": {
+    "device": {
+      "initiate_flow": {
+        "user": "Gerät hinzufügen"
+      },
+      "entry_type": "Gerät",
+      "step": {
+        "user": {
+          "title": "Gerät per IoT-Label hinzufügen",
+          "description": "Das Gateway legt das Gerät anhand des Labels auf dem Gerät oder der Verpackung an. Das Label wird einmal an das Gateway gesendet und nicht in Home Assistant gespeichert.",
+          "data": {
+            "iot_label": "IoT-Label",
+            "friendly_id": "Name"
+          },
+          "data_description": {
+            "iot_label": "Der Text des QR-Codes. Er muss die Geräte-ID (30S) und die Produkt-ID (1P) enthalten.",
+            "friendly_id": "1 bis 60 Zeichen: Buchstaben a–z und A–Z, Ziffern, _ und -. Keine Leerzeichen."
+          }
+        }
+      },
+      "error": {
+        "invalid_iot_label": "Gib das Label als eine Zeile ohne Leerzeichen ein.",
+        "device_already_known": "Das Gateway kennt dieses Gerät bereits. Ein erneutes Hinzufügen würde das vorhandene Gerät ändern.",
+        "invalid_friendly_id": "Verwende 1 bis 60 Zeichen: Buchstaben a–z und A–Z, Ziffern, _ und -.",
+        "iot_label_unreadable": "Das Gateway kann dieses Label nicht lesen.",
+        "iot_label_no_device_id": "Das Label enthält keine Geräte-ID (30S).",
+        "iot_label_no_product_id": "Das Label enthält keine Produkt-ID (1P).",
+        "unknown_product": "Das Gateway kennt das Produkt dieses Labels nicht.",
+        "friendly_id_taken": "Ein anderes Gerät trägt diesen Namen schon. Groß- und Kleinschreibung zählen dabei nicht.",
+        "add_device_rejected": "Das Gateway hat das Gerät abgelehnt (Status {status}, Code {code}).",
+        "add_device_result_unknown": "Das Gateway hat nicht geantwortet. Vielleicht hat es das Gerät trotzdem angelegt: Prüfe die Geräteliste in der Weboberfläche des Gateways, bevor du es erneut versuchst.",
+        "invalid_auth": "Das Gateway hat die Zugangsdaten abgelehnt.",
+        "login_expired": "Das Gateway verlangt eine neue Anmeldung und hat das Gerät nicht angelegt. Versuche es erneut."
+      },
+      "abort": {
+        "device_added": "Das Gateway hat das Gerät {friendly_id} angelegt. Es erscheint in Home Assistant, sobald das Gateway es meldet.",
+        "entry_not_loaded": "Das Gateway ist nicht verbunden. Versuche es erneut, sobald es verbunden ist.",
+        "write_access_disabled": "Ein Gerät hinzuzufügen schreibt auf das Gateway. Aktiviere zuerst den Schreibzugriff unter Konfigurieren."
+      }
     }
   },
   "options": {
@@ -278,6 +321,9 @@
       "gateway_uptime": {
         "name": "Betriebszeit"
       },
+      "learn_mode_end": {
+        "name": "Lernmodus endet"
+      },
       "gateway_eurid": {
         "name": "EURID"
       },
@@ -430,6 +476,22 @@
           "invalid_product_id": "Ungültige Produkt-ID",
           "unlock_failed": "Entsperren fehlgeschlagen",
           "wrong_secure_code": "Falscher Sicherheitscode"
+        },
+        "state_attributes": {
+          "last_session_result": {
+            "name": "Letzte Sitzung",
+            "state": {
+              "succeeded": "Erfolgreich",
+              "failed": "Fehlgeschlagen",
+              "aborted": "Abgebrochen"
+            }
+          },
+          "last_session_dbm": {
+            "name": "Signalstärke der letzten Sitzung"
+          },
+          "last_session_end": {
+            "name": "Ende der letzten Sitzung"
+          }
         }
       },
       "device_id": {
@@ -644,6 +706,12 @@
       },
       "read_settings": {
         "name": "Einstellungen lesen"
+      },
+      "learn_mode_start": {
+        "name": "Lernmodus starten"
+      },
+      "learn_mode_stop": {
+        "name": "Lernmodus beenden"
       }
     },
     "event": {
@@ -824,6 +892,12 @@
     "invalid_configuration": {
       "message": "Die Konfiguration für {device_id} wurde nicht an das Gateway gesendet: {reason}."
     },
+    "insufficient_role": {
+      "message": "Das OPUS-Gateway hat die Anmeldung angenommen, aber die Rolle des Benutzers (gemeldete Rolle: {role}) darf die API nicht nutzen. Melde dich erneut mit einem Benutzer mit der Rolle admin an."
+    },
+    "key_overrides_not_supported": {
+      "message": "Messwert-Korrekturen lassen sich erst ab Gateway-Firmware 2.1.002 lesen."
+    },
     "invalid_auth": {
       "message": "Das OPUS-Gateway hat die konfigurierten Zugangsdaten abgelehnt."
     },
@@ -835,6 +909,24 @@
     },
     "request_rejected": {
       "message": "Das Gateway hat die Anfrage für {device_id} abgelehnt: {reason}"
+    },
+    "gateway_error_no_answer": {
+      "message": "Das Gerät {device_id} hat auf die Funkanfrage des Gateways nicht geantwortet ({reason}). Der Ausgang ist unbekannt; prüfe das Gerät, bevor du es erneut versuchst."
+    },
+    "gateway_error_invalid_answer": {
+      "message": "Das Gateway hat von {device_id} eine ungültige Antwort erhalten ({reason}). Der Ausgang ist unbekannt; prüfe das Gerät, bevor du es erneut versuchst."
+    },
+    "gateway_error_weak_signal": {
+      "message": "Das Gateway hat {device_id} mit zu schwachem Signal empfangen ({reason}). Der Ausgang ist unbekannt; prüfe das Gerät, bevor du es erneut versuchst."
+    },
+    "gateway_error_read_only": {
+      "message": "Das Gateway hat die Anfrage für {device_id} abgelehnt: Das Gerät oder der Kanal ist schreibgeschützt ({reason})."
+    },
+    "gateway_error_invalid_value": {
+      "message": "Das Gateway hat die Anfrage für {device_id} abgelehnt: Ein Wert ist ungültig, zu lang oder außerhalb des erlaubten Bereichs ({reason})."
+    },
+    "gateway_error_unknown_parameter": {
+      "message": "Das Gateway hat die Anfrage für {device_id} abgelehnt: Der Parameter ist unbekannt ({reason})."
     },
     "request_timeout": {
       "message": "Das Gateway hat die Anfrage für {device_id} nicht bestätigt. Der Ausgang ist unbekannt; prüfe das Gerät, bevor du es erneut versuchst."
@@ -884,6 +976,18 @@
     "write_access_disabled": {
       "message": "{device_id}: Nicht geschrieben. Der Schreibzugriff auf Geräteeinstellungen ist nicht aktiviert. Aktiviere ihn unter Einstellungen → Geräte & Dienste → Opus GreenNet → Konfigurieren."
     },
+    "learn_mode_not_supported": {
+      "message": "Der Lernmodus ist erst ab Gateway-Firmware 1.21 verfügbar."
+    },
+    "learn_mode_write_access_disabled": {
+      "message": "Lernmodus nicht geändert. Der Schreibzugriff auf Geräteeinstellungen ist nicht aktiviert. Aktiviere ihn unter Einstellungen → Geräte & Dienste → Opus GreenNet → Konfigurieren."
+    },
+    "learn_mode_rejected": {
+      "message": "Das Gateway hat den Lernmodus nicht geändert: {reason}"
+    },
+    "learn_mode_unclear": {
+      "message": "Das Gateway hat den Lernmodus nicht bestätigt. Ob er aktiv ist, ist unbekannt; er endet spätestens nach 180 Sekunden von selbst. Es wurde nichts erneut gesendet."
+    },
     "setting_conflict_upper_limit_below_lower_limit": {
       "message": "{device_id}: Nicht geschrieben. Das obere Dimmlimit wäre kleiner als das untere Dimmlimit. Ändere zuerst die andere Einstellung, oder lies die Einstellungen neu, falls ein angezeigter Wert veraltet ist."
     },
@@ -919,6 +1023,20 @@
         }
       },
       "name": "Linktabellen eines Geräts abrufen"
+    },
+    "get_device_measurement_corrections": {
+      "description": "Liest die am Gateway gespeicherten Messwert-Korrekturen eines EnOcean-Geräts: Faktor, Offset, Nachkommastellen und Einheit je Messwert. Nur lesend.",
+      "fields": {
+        "config_entry_id": {
+          "description": "Zu verwendendes Gateway. Auswahl erforderlich, wenn mehrere Gateways geladen sind.",
+          "name": "Gateway"
+        },
+        "device_id": {
+          "description": "EURID des EnOcean-Geräts.",
+          "name": "Geräte-ID"
+        }
+      },
+      "name": "Messwert-Korrekturen abrufen"
     },
     "get_device_parameters": {
       "description": "Ruft DDF-Parameter eines EnOcean-Geräts über die ReCom-API ab.",
@@ -1016,6 +1134,10 @@
       "title": "Die Gateway-Adresse liegt nicht im lokalen Netzwerk",
       "description": "Die Adresse dieses Gateways liegt außerhalb des lokalen Netzwerks. Das Gateway spricht nur unverschlüsseltes HTTP, deshalb kann seine Anmeldung auf dem Weg mitgelesen werden. Die Integration funktioniert weiter, aber erneute Anmeldung und Neukonfiguration akzeptieren nur noch eine lokale Adresse.\n\nÖffne die Integration Opus GreenNet Bridge, wähle im Menü Neu konfigurieren und trage die Adresse des Gateways in deinem lokalen Netzwerk ein, oder erreiche das Gateway über ein VPN. Der Hinweis verschwindet, wenn die Integration mit einer lokalen Adresse erneut geladen wird."
     },
+    "legacy_port_sunset": {
+      "title": "Das Gateway antwortet bald nicht mehr auf seinem HTTP-Port",
+      "description": "Dieses Gateway meldet Firmware 2.x, die Integration verbindet sich aber noch unverschlüsselt per HTTP über den alten Port (standardmäßig 8080). Ein kommendes Firmware-Update entfernt diesen Port, danach verliert die Integration die Verbindung. Automatisch wird nichts umgestellt.\n\nÖffne die Integration Opus GreenNet Bridge, wähle im Menü Neu konfigurieren und gib Port 443 sowie Benutzer und Passwort der Weboberfläche des Gateways (WebUI 2026) ein. Alle Geräte und Entitäten bleiben erhalten. Der Hinweis verschwindet, wenn die Integration per HTTPS erneut geladen wird."
+    },
     "duplicate_beta_entity": {
       "title": "Doppelte Entität {removed_entity_id} wurde entfernt",
       "fix_flow": {
@@ -1030,6 +1152,57 @@
     "write_access_off": {
       "title": "Schreibzugriff auf Geräteeinstellungen ist nicht aktiviert",
       "description": "Eine Entität, die eine Geräteeinstellung von {name} ändert, ist aktiviert, der Schreibzugriff aber nicht. Änderungen werden abgelehnt, bis du den Schreibzugriff aktivierst: Öffne Einstellungen → Geräte & Dienste → Opus GreenNet, wähle Konfigurieren und bestätige den Warnhinweis.\n\nDer Schreibzugriff ermöglicht das direkte Schreiben der Gerätekonfiguration auf den Aktor. Fehlerhafte Einstellungen können zu Fehlfunktionen, Geräteausfällen oder Schäden an angeschlossenen Geräten führen. Der Hinweis verschwindet, wenn der Schreibzugriff aktiviert oder die Entität wieder deaktiviert wird."
+    },
+    "device_deleted_on_gateway": {
+      "title": "Gerät am Gateway gelöscht: {device_name}",
+      "description": "Das Gateway meldet, dass das Gerät {device_name} ({device_id}) gelöscht wurde. Seine Entitäten bleiben nicht verfügbar; Namen, Entitäts-IDs und Einstellungen bleiben erhalten.\n\nWird das Gerät mit derselben ID wieder am Gateway angelegt, ist es wieder verfügbar und dieser Hinweis verschwindet. Brauchst du es nicht mehr, öffne das Gerät in Home Assistant und wähle Löschen. Das entfernt es nur aus Home Assistant und sendet nichts an das Gateway."
+    },
+    "new_device": {
+      "title": "Neues Gerät {name} ({device_id}) gefunden",
+      "fix_flow": {
+        "step": {
+          "adopt": {
+            "title": "{name} ({device_id}) übernehmen",
+            "description": "Das Gateway hat das Gerät {device_id} gefunden, aber noch nicht übernommen. Deshalb zeigt Home Assistant es nicht an. Beim Übernehmen wird es am Gateway betriebsbereit, wie in der Weboberfläche des Gateways, und erscheint in Home Assistant.\n\nGib den Namen ein, unter dem das Gateway das Gerät speichert, und wähle Absenden. Die Anfrage wird einmal gesendet und nicht wiederholt. Wenn das Gerät nicht dazugehören soll, ignoriere diesen Hinweis.",
+            "data": {
+              "friendly_id": "Name am Gateway"
+            },
+            "data_description": {
+              "friendly_id": "1 bis 60 Zeichen: Buchstaben a-z und A-Z, Ziffern, _ und -. Kein anderes Gerät am Gateway darf den Namen schon tragen."
+            }
+          }
+        },
+        "error": {
+          "invalid_friendly_id": "Verwende 1 bis 60 Zeichen: Buchstaben a-z und A-Z, Ziffern, _ und -."
+        },
+        "abort": {
+          "adoption_failed": "Das Gerät wurde nicht übernommen: {error}",
+          "adoption_outcome_unknown": "Das Gateway hat die Übernahme nicht bestätigt; sie kann trotzdem stattgefunden haben: {error}\n\nPrüfe die Geräteliste in der Weboberfläche des Gateways, bevor du erneut absendest. Wurde das Gerät übernommen, verschwindet der Hinweis mit der nächsten Geräteliste.",
+          "not_loaded": "Der Integrationseintrag dieses Gateways ist nicht geladen. Lade ihn und versuche es erneut."
+        }
+      }
+    },
+    "remove_device": {
+      "title": "{name} auch am Gateway löschen?",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "{name} am Gateway löschen",
+            "description": "{name} ({device_id}) wurde aus Home Assistant entfernt. Am Gateway ist das Gerät weiter gespeichert, deshalb taucht es nach dem nächsten Neuladen der Integration wieder auf.\n\nWähle Absenden, um es auch am Gateway zu löschen. Das Gateway löscht das Gerät mit Zuständen und Konfiguration und versucht, es aus den Linktabellen seiner Aktoren auszutragen. Das lässt sich nicht rückgängig machen: Wer das Gerät wieder nutzen will, muss es neu am Gateway anlegen.\n\nSoll das Gerät am Gateway bleiben, ignoriere diesen Hinweis. Er verschwindet mit dem nächsten Neustart von Home Assistant."
+          },
+          "force": {
+            "title": "{name} gehört zu einem Host-Gerät",
+            "description": "Das Gateway hat {name} ({device_id}) nicht gelöscht: Es gehört zu einem Host-Gerät, das aus mehreren Geräten besteht.\n\nWenn du fortfährst, löscht das Gateway auch das Host-Gerät und alle seine übrigen Geräte. Das lässt sich nicht rückgängig machen.\n\nWähle Absenden nur, wenn das gewollt ist. Sonst schließe diesen Dialog; es wird nichts weiter gesendet."
+          }
+        },
+        "abort": {
+          "not_loaded": "Die Integration ist nicht geladen. Es wurde nichts an das Gateway gesendet.",
+          "write_access_disabled": "Der Schreibzugriff ist nicht aktiviert. Es wurde nichts an das Gateway gesendet.",
+          "device_read_only": "Das Gateway hat das Gerät nicht gelöscht, weil es schreibgeschützt ist. Lösche es in der Weboberfläche des Gateways, wenn das gewollt ist.",
+          "removal_failed": "Das Gateway hat das Gerät nicht gelöscht: {error}",
+          "removal_outcome_unknown": "Ob das Gateway das Gerät gelöscht hat, ist unbekannt: {error}\n\nPrüfe die Geräteliste in der Weboberfläche des Gateways, bevor du es erneut versuchst."
+        }
+      }
     }
   },
   "selector": {

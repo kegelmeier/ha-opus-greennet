@@ -13,9 +13,11 @@ from homeassistant.const import (
     CONF_PASSWORD,
     CONF_PORT,
     CONF_USERNAME,
+    EVENT_HOMEASSISTANT_STOP,
     Platform,
 )
 from homeassistant.core import (
+    Event,
     HomeAssistant,
     ServiceCall,
     ServiceResponse,
@@ -23,6 +25,7 @@ from homeassistant.core import (
 )
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
+    ConfigEntryError,
     ConfigEntryNotReady,
     ServiceValidationError,
 )
@@ -40,6 +43,7 @@ from .api import (
     OpusAuthError,
     OpusConnectionError,
     OpusGatewayClient,
+    OpusPermissionError,
 )
 from .config_flow import entry_title, former_entry_title
 from .const import (
@@ -73,8 +77,11 @@ from .discovery import (
 from .enocean_device import EnOceanDevice
 from .entity import (
     async_delete_config_entry_issues,
+    async_set_legacy_port_sunset_issue,
     async_set_non_local_address_issue,
 )
+from .protocol import firmware_major_version
+from .repairs import async_offer_gateway_removal
 from .wire import json_body_problem
 from .write_access import async_setup_write_access_notice, setting_writes_allowed
 
@@ -100,6 +107,7 @@ SERVICE_GET_DEVICE_CONFIG = "get_device_configuration"
 SERVICE_SET_DEVICE_CONFIG = "set_device_configuration"
 SERVICE_GET_DEVICE_PARAMS = "get_device_parameters"
 SERVICE_GET_DEVICE_LINK_TABLES = "get_device_link_tables"
+SERVICE_GET_DEVICE_KEY_OVERRIDES = "get_device_measurement_corrections"
 SERVICE_RELOAD_ENTRY = "reload_entry"
 SERVICE_SET_COVER_POSITION = "set_cover_position"
 SERVICE_QUERY_DEVICE_STATUS = "query_device_status"
@@ -305,6 +313,10 @@ async def async_setup_entry(
                 is_local_address(address, networks) for address in addresses
             )
     async_set_non_local_address_issue(hass, entry.entry_id, non_local=non_local)
+    if generation != GENERATION_LEGACY:
+        # An entry switched to HTTPS no longer needs the old port, even while
+        # its gateway cannot be reached yet.
+        async_set_legacy_port_sunset_issue(hass, entry.entry_id, active=False)
     if non_local:
         # Existing entries keep working. The gateway speaks unencrypted HTTP,
         # so credentials sent to a non-local address can be read on the way.
@@ -331,6 +343,20 @@ async def async_setup_entry(
             fingerprint=entry.data.get(CONF_CERTIFICATE_FINGERPRINT),
         )
 
+        # Every login stays on the gateway as a session for 30 days unless it
+        # is ended. The callbacks run after async_unload_entry stopped the
+        # coordinator, and also when this setup fails after a login (each
+        # retry logs in anew); Home Assistant does not unload entries when it
+        # stops. The logout is sent at most once, so a plain listener is
+        # enough (a one-time listener cannot be removed after it fired).
+        async def _async_logout_on_stop(_event: Event) -> None:
+            await client.async_logout()
+
+        entry.async_on_unload(client.async_logout)
+        entry.async_on_unload(
+            hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, _async_logout_on_stop)
+        )
+
     async def _newer_generation_answers() -> bool:
         return (
             await async_detect_webui_2026(
@@ -348,6 +374,7 @@ async def async_setup_entry(
             _newer_generation_answers if generation == GENERATION_LEGACY else None
         ),
         write_access_allowed=lambda: setting_writes_allowed(entry),
+        config_entry_id=entry.entry_id,
     )
 
     try:
@@ -359,6 +386,15 @@ async def async_setup_entry(
         await coordinator.async_unload()
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key="invalid_auth"
+        ) from err
+    except OpusPermissionError as err:
+        # Logged in, but the user's role is not allowed (REST API 2.4): a new
+        # login does not help and retrying only opens more gateway sessions.
+        await coordinator.async_unload()
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="insufficient_role",
+            translation_placeholders={"role": err.role or "-"},
         ) from err
     except GatewayMismatchError as err:
         await coordinator.async_unload()
@@ -400,6 +436,14 @@ async def async_setup_entry(
 
     try:
         version = coordinator.gateway_info.get("version")
+        if generation == GENERATION_LEGACY:
+            # Firmware 2.x still answers on the old HTTP port, but a coming
+            # firmware update removes it. The entry is not changed here.
+            async_set_legacy_port_sunset_issue(
+                hass,
+                entry.entry_id,
+                active=firmware_major_version(version) == 2,
+            )
         serial = coordinator.gateway_info.get("serialNumber")
         device_registry = dr.async_get(hass)
         gateway_device = device_registry.async_get_or_create(
@@ -494,7 +538,20 @@ async def async_remove_config_entry_device(
         return False
     # Registry-only stale devices can also be removed when this entry is unloaded.
     if entry.state is ConfigEntryState.LOADED:
-        entry.runtime_data.coordinator.async_forget_device(child_ids[0])
+        coordinator = entry.runtime_data.coordinator
+        # Read before forgetting: forgetting clears the gateway's deletion mark.
+        deleted_on_gateway = coordinator.device_deleted_on_gateway(child_ids[0])
+        coordinator.async_forget_device(child_ids[0])
+        if deleted_on_gateway:
+            # The gateway already deleted it; there is nothing left to offer.
+            return True
+        # Deleting it on the gateway is only offered; it needs a confirmation.
+        async_offer_gateway_removal(
+            hass,
+            entry,
+            child_ids[0],
+            device_entry.name_by_user or device_entry.name or child_ids[0],
+        )
     return True
 
 
@@ -537,6 +594,12 @@ def _register_services(hass: HomeAssistant) -> None:
         device_id = call.data[ATTR_DEVICE_ID]
         _validate_service_device(coordinator, device_id)
         return await coordinator.async_get_device_link_tables(device_id)
+
+    async def handle_get_device_key_overrides(call: ServiceCall) -> ServiceResponse:
+        coordinator = _coordinator_for_call(hass, call)
+        device_id = call.data[ATTR_DEVICE_ID]
+        _validate_service_device(coordinator, device_id)
+        return await coordinator.async_get_device_key_overrides(device_id)
 
     async def handle_query_device_status(call: ServiceCall) -> None:
         coordinator = _coordinator_for_call(hass, call)
@@ -629,6 +692,14 @@ def _register_services(hass: HomeAssistant) -> None:
         DOMAIN,
         SERVICE_GET_DEVICE_LINK_TABLES,
         handle_get_device_link_tables,
+        schema=SERVICE_DEVICE_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        SERVICE_GET_DEVICE_KEY_OVERRIDES,
+        handle_get_device_key_overrides,
         schema=SERVICE_DEVICE_SCHEMA,
         supports_response=SupportsResponse.ONLY,
     )
