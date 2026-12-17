@@ -337,6 +337,16 @@ GATEWAY_ERROR_KEYS: Final = MappingProxyType(
         4010: "gateway_error_unknown_parameter",
     }
 )
+# The gateway reports the end of every remote management session (link tables,
+# configuration, repeater) once, also after a failure or abort, as a received
+# telegram without functions: ``telegramInfo.rorg`` C5, ``status`` 0
+# (succeeded), 1 (failed) or 2 (aborted, the device did not answer in time),
+# ``dbm`` the signal of the link check at the start, 0 when there was none or
+# the device did not answer. REST API documentation 1.0, section 5.7.
+REMAN_SESSION_RORG: Final = "C5"
+REMAN_SESSION_RESULTS: Final = MappingProxyType(
+    {0: "succeeded", 1: "failed", 2: "aborted"}
+)
 # Radio link quality by signal strength (dBm): above GOOD is good, down to
 # POOR (inclusive) sufficient, below it poor (a repeater is recommended).
 SIGNAL_GOOD_DBM: Final = -75

@@ -275,6 +275,20 @@ class LinkTables:
     outbound: tuple[LinkedDevice, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class RemanSession:
+    """How the last remote management session with a device ended.
+
+    Reported once by the gateway when the session ends. ``result`` is
+    ``succeeded``, ``failed`` or ``aborted``; ``dbm`` is None when the gateway
+    measured no signal. It describes the exchange, not the device's state.
+    """
+
+    result: str
+    dbm: int | None
+    ended_at: datetime
+
+
 @dataclass
 class EnOceanDevice:
     """Represents an EnOcean device from the gateway."""
@@ -294,6 +308,9 @@ class EnOceanDevice:
     # Remote management state of the device as an option key of REMAN_STATES;
     # None while the gateway lists none or a value that is not known.
     reman_state: str | None = None
+    # End of the last remote management session the gateway reported in this
+    # run; None until one was seen. Runtime state: a device list keeps it.
+    reman_session: RemanSession | None = None
     # When the settings shown for the device were last read from it: the time of
     # the gateway's cached configuration, or of the last "Read settings".
     settings_read_at: datetime | None = None

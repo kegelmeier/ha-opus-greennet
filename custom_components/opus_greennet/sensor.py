@@ -810,9 +810,11 @@ class OpusGreenNetRemanStateSensor(OpusGreenNetBaseSensor):
     The gateway reaches a device for its settings through remote management
     and keeps the outcome of its last attempt, for example *No response* or
     *Wrong secure code*. The sensor explains why *Read settings* fails for a
-    device. It changes only when the gateway lists the device again and
-    requests nothing from the gateway or the device. Disabled by default: it
-    matters only when settings cannot be read.
+    device. Its state changes only when the gateway lists the device again.
+    The end of a session, which the gateway reports once, is shown in the
+    attributes: result and signal strength. Nothing is requested from the
+    gateway or the device for it. Disabled by default: it matters only when
+    settings cannot be read.
     """
 
     _attr_device_class = SensorDeviceClass.ENUM
@@ -836,6 +838,18 @@ class OpusGreenNetRemanStateSensor(OpusGreenNetBaseSensor):
     def native_value(self) -> str | None:
         """Return the state, unknown while the gateway lists none."""
         return self._device.reman_state
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object] | None:
+        """Describe the last session end the gateway reported, if any."""
+        session = self._device.reman_session
+        if session is None:
+            return None
+        return {
+            "last_session_result": session.result,
+            "last_session_dbm": session.dbm,
+            "last_session_end": session.ended_at,
+        }
 
 
 class OpusGreenNetSettingsReadSensor(OpusGreenNetBaseSensor):

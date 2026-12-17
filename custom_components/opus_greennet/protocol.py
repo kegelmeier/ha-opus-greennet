@@ -8,6 +8,7 @@ and the fields a command or a report refers to.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from types import MappingProxyType
 from typing import TYPE_CHECKING
@@ -35,6 +36,8 @@ from .const import (
     KEY_VERTICAL_MOVEMENT_TIME,
     KNOWN_STATE_KEYS,
     LOCKING_MODES,
+    REMAN_SESSION_RESULTS,
+    REMAN_SESSION_RORG,
     REMAN_STATES,
     REPEATER_EEPS,
     RWM_EEP,
@@ -500,6 +503,47 @@ def reman_state(data: WireMapping) -> str | None:
     """
     value = data.get("remanState")
     return REMAN_STATES.get(value) if isinstance(value, str) else None
+
+
+@dataclass(frozen=True, slots=True)
+class RemanSessionEnd:
+    """The end of a remote management session as one telegram reports it.
+
+    ``result`` is None for a status this integration does not know; ``dbm`` is
+    None when the gateway reported 0 (no value) or no number.
+    """
+
+    result: str | None
+    dbm: int | None
+
+
+def reman_session_end(telegram: WireMapping) -> RemanSessionEnd | None:
+    """Return the session end a telegram reports, or None for other telegrams.
+
+    Only a received (``from``) telegram with ``telegramInfo.rorg`` C5 marks it
+    (REST API documentation 1.0, section 5.7). The status and the signal are
+    gateway data: a value that is not one of the documented numbers is
+    unknown, never guessed.
+    """
+    info = as_object(telegram.get("telegramInfo"))
+    if (
+        telegram.get("direction") != "from"
+        or info is None
+        or info.get("rorg") != REMAN_SESSION_RORG
+    ):
+        return None
+    status = info.get("status")
+    number = (
+        None
+        if isinstance(status, bool) or not isinstance(status, int | str)
+        else EnOceanDevice._parse_integer(status)
+    )
+    dbm = info.get("dbm")
+    signal = None if isinstance(dbm, bool) else EnOceanDevice._parse_integer(dbm)
+    return RemanSessionEnd(
+        result=None if number is None else REMAN_SESSION_RESULTS.get(number),
+        dbm=signal or None,
+    )
 
 
 def configuration_read_time(data: WireMapping) -> datetime | None:
