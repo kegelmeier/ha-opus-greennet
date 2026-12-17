@@ -12,6 +12,7 @@ profiles see [Supported devices](../README.md#supported-devices).
 - [Water sensors (F6-05-01)](#water-sensors-f6-05-01)
 - [Single input contacts (D5-00-01)](#single-input-contacts-d5-00-01)
 - [Sensor values](#sensor-values)
+- [Newly found devices](#newly-found-devices)
 - [Removing or replacing a device](#removing-or-replacing-a-device)
 - [Actions](#actions)
 
@@ -705,6 +706,18 @@ battery percentage is invented when the gateway publishes none.
   was lifted since the last read; a lower limit above the upper one is
   ignored. The limits are documented for gateway firmware 2.1.002 or later.
 
+## Newly found devices
+
+The gateway's device list can also hold devices it has found but that were not
+yet taken over in its web interface. The gateway marks them with
+`operable: false`. Home Assistant does not create them. Once the device is taken
+over on the gateway, the next device list adds it without a restart.
+
+- A device Home Assistant already has is never removed, even if the gateway
+  later reports it as not operable.
+- Gateways that do not report the field behave as before: every listed device
+  is created.
+
 ## Removing or replacing a device
 
 Open **Settings → Devices & services → Opus GreenNet Bridge → Devices**, select
@@ -714,8 +727,9 @@ way; remove the integration entry instead.
 - This removes only the Home Assistant device and its entities. Nothing is
   unpaired or deleted on the gateway (see the [roadmap](../README.md#roadmap)).
 - If the gateway still lists the device, it comes back after a reload or
-  reconnection. Quiet devices are never deleted automatically, because the
-  gateway cannot confirm that a device is gone.
+  reconnection, unless the gateway reports it as not operable (see
+  [Newly found devices](#newly-found-devices)). Quiet devices are never deleted
+  automatically, because the gateway cannot confirm that a device is gone.
 - When the gateway reports that a device was deleted there (firmware 2.1.002
   or newer), its entities become unavailable and **Settings → Repairs** shows
   a notice. Nothing is removed in Home Assistant until you choose **Delete**.

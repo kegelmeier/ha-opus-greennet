@@ -41,6 +41,7 @@ from typing import Any, Final
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
@@ -1283,8 +1284,18 @@ class OpusGreenNetCoordinator:
                 return
             self._clear_device_deleted(device_id)
             _LOGGER.info("Device %s is listed by the gateway again", device_id)
-        self._unknown_devices.pop(device_id, None)
         existing = self.devices.get(device_id)
+        if (
+            existing is None
+            and data.get("operable") is False
+            and not self._is_registered_device(device_id)
+        ):
+            # Found by the gateway but not yet taken over in its web interface
+            # (REST API 5.3, 5.4): no new device in Home Assistant. A missing
+            # field keeps today's behaviour; a registered device stays.
+            _LOGGER.debug("Skipping OPUS device %s: not operable yet", device_id)
+            return
+        self._unknown_devices.pop(device_id, None)
         listed = EnOceanDevice(
             device_id=device_id,
             friendly_id=protocol.metadata_text(data.get("friendlyId")) or device_id,
@@ -1408,6 +1419,15 @@ class OpusGreenNetCoordinator:
 
     def _deleted_issue_id(self, device_id: str) -> str:
         return f"{ISSUE_DEVICE_DELETED}_{self.eag_id}_{device_id}"
+
+    def _is_registered_device(self, device_id: str) -> bool:
+        """Return whether Home Assistant already has this child device."""
+        return (
+            dr.async_get(self.hass).async_get_device(
+                identifiers={(DOMAIN, f"{self.eag_id}_{device_id}")}
+            )
+            is not None
+        )
 
     @callback
     def _note_position_origin(
