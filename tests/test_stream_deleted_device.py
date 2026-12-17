@@ -1,0 +1,206 @@
+"""Stream documents for devices that were deleted at the gateway.
+
+The gateway reports a deleted device as a ``device`` document with
+``"deleted": true`` (Gateway REST API, section 5.7). Such a document carries
+no current state: the device becomes unavailable and a repair notice explains
+why, while registry entries, unique IDs and entity IDs stay. Only the existing
+"Delete device" removes them.
+"""
+
+from __future__ import annotations
+
+from time import monotonic
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
+
+from custom_components.opus_greennet.const import DOMAIN
+from custom_components.opus_greennet.coordinator import (
+    ISSUE_DEVICE_DELETED,
+    OpusGreenNetCoordinator,
+)
+from tests.fake_gateway import FakeGateway, device_object
+from tests.ha_helpers import setup_bridge, wait_for_entity, wait_until
+
+SWITCH = "050BF714"
+OTHER = "050BF715"
+ISSUE_ID = f"{ISSUE_DEVICE_DELETED}_AABB0011_{SWITCH}"
+
+
+@pytest.fixture(autouse=True)
+def fast_retries():
+    with patch(
+        "custom_components.opus_greennet.coordinator.STREAM_BACKOFF_MAX",
+        0.02,
+    ):
+        yield
+
+
+def _switch(value: str, device_id: str = SWITCH, **fields: Any) -> dict[str, Any]:
+    return device_object(
+        device_id, "D2-01-01", states=[{"key": "switch", "value": value}], **fields
+    )
+
+
+def _document(device: dict[str, Any]) -> dict[str, Any]:
+    return {"header": {"content": "device"}, "device": device}
+
+
+def _coordinator(entry: ConfigEntry) -> OpusGreenNetCoordinator:
+    return entry.runtime_data.coordinator
+
+
+async def _setup(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> tuple[ConfigEntry, str, str]:
+    gateway.devices = [_switch("off"), _switch("off", OTHER)]
+    entry = await setup_bridge(hass, gateway)
+    entity_id = await wait_for_entity(hass, "switch", f"AABB0011_{SWITCH}")
+    other_id = await wait_for_entity(hass, "switch", f"AABB0011_{OTHER}")
+    assert hass.states.get(entity_id).state == "off"
+    return entry, entity_id, other_id
+
+
+async def test_deleted_device_becomes_unavailable_and_keeps_registry(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    entry, entity_id, other_id = await _setup(hass, gateway)
+    entity_registry = er.async_get(hass)
+    device_registry = dr.async_get(hass)
+    before = entity_registry.async_get(entity_id)
+    child = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"AABB0011_{SWITCH}"), entry.entry_id
+    )
+    assert child is not None
+
+    await gateway.push(_document(_switch("on", deleted=True)))
+    await wait_until(lambda: hass.states.get(entity_id).state == "unavailable")
+
+    # The deleted document's state ("on") was not applied.
+    coordinator = _coordinator(entry)
+    assert coordinator.devices[SWITCH].channels[0].is_on is False
+    assert coordinator.device_deleted_on_gateway(SWITCH)
+    # Registry entries, unique ID and entity ID stay.
+    after = entity_registry.async_get(entity_id)
+    assert after is not None
+    assert after.unique_id == before.unique_id
+    assert after.entity_id == before.entity_id
+    assert device_registry.async_get(child.id) is not None
+    # Other devices and the gateway are not affected.
+    assert coordinator.available
+    assert hass.states.get(other_id).state == "off"
+    # A notice explains the deletion.
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID)
+    assert issue is not None
+    assert issue.translation_key == ISSUE_DEVICE_DELETED
+    assert issue.translation_placeholders == {
+        "device_name": f"Device {SWITCH}",
+        "device_id": SWITCH,
+    }
+    assert not issue.is_persistent
+
+
+@pytest.mark.parametrize("fields", [{}, {"deleted": False}])
+async def test_device_document_without_deleted_flag_applies_state(
+    hass: HomeAssistant, gateway: FakeGateway, fields: dict[str, Any]
+) -> None:
+    entry, entity_id, _ = await _setup(hass, gateway)
+
+    await gateway.push(_document(_switch("on", **fields)))
+    await wait_until(lambda: hass.states.get(entity_id).state == "on")
+
+    assert not _coordinator(entry).device_deleted_on_gateway(SWITCH)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID) is None
+
+
+async def test_recreated_device_becomes_available_again(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    entry, entity_id, _ = await _setup(hass, gateway)
+    unique_id = er.async_get(hass).async_get(entity_id).unique_id
+    await gateway.push(_document(_switch("off", deleted=True)))
+    await wait_until(lambda: hass.states.get(entity_id).state == "unavailable")
+
+    # The gateway creates the same device ID again.
+    await gateway.push(_document(_switch("on")))
+    await wait_until(lambda: hass.states.get(entity_id).state == "on")
+
+    assert not _coordinator(entry).device_deleted_on_gateway(SWITCH)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID) is None
+    entry_after = er.async_get(hass).async_get(entity_id)
+    assert entry_after is not None
+    assert entry_after.unique_id == unique_id
+
+
+async def test_older_device_list_does_not_revive_a_deleted_device(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    entry, entity_id, _ = await _setup(hass, gateway)
+    coordinator = _coordinator(entry)
+    requested_before = monotonic()
+    await gateway.push(_document(_switch("off", deleted=True)))
+    await wait_until(lambda: hass.states.get(entity_id).state == "unavailable")
+
+    # A periodic refresh requested before the deletion arrives afterwards.
+    coordinator._apply_device_list(  # noqa: SLF001
+        {"devices": [_switch("on")]},
+        authoritative=False,
+        requested_at=requested_before,
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "unavailable"
+    assert coordinator.device_deleted_on_gateway(SWITCH)
+
+    # A list requested after the deletion is current again.
+    coordinator._apply_device_list(  # noqa: SLF001
+        {"devices": [_switch("off")]},
+        authoritative=False,
+        requested_at=monotonic(),
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "off"
+    assert not coordinator.device_deleted_on_gateway(SWITCH)
+
+
+async def test_deleted_document_for_an_unknown_device_is_ignored(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    entry, _, _ = await _setup(hass, gateway)
+
+    await gateway.push(_document(_switch("on", "0A0A0A0A", deleted=True)))
+    await hass.async_block_till_done()
+
+    coordinator = _coordinator(entry)
+    assert "0A0A0A0A" not in coordinator.devices
+    assert not coordinator.device_deleted_on_gateway("0A0A0A0A")
+    assert not [
+        issue_id
+        for domain, issue_id in ir.async_get(hass).issues
+        if domain == DOMAIN and issue_id.startswith(ISSUE_DEVICE_DELETED)
+    ]
+
+
+async def test_forget_and_unload_clear_the_notice(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    entry, entity_id, other_id = await _setup(hass, gateway)
+    other_issue = f"{ISSUE_DEVICE_DELETED}_AABB0011_{OTHER}"
+    await gateway.push(_document(_switch("off", deleted=True)))
+    await gateway.push(_document(_switch("off", OTHER, deleted=True)))
+    await wait_until(lambda: hass.states.get(other_id).state == "unavailable")
+    issues = ir.async_get(hass)
+    assert issues.async_get_issue(DOMAIN, ISSUE_ID) is not None
+
+    # "Delete device" forgets the child and its notice.
+    _coordinator(entry).async_forget_device(SWITCH)
+    assert issues.async_get_issue(DOMAIN, ISSUE_ID) is None
+    assert issues.async_get_issue(DOMAIN, other_issue) is not None
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert issues.async_get_issue(DOMAIN, other_issue) is None
