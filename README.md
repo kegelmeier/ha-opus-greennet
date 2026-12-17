@@ -30,6 +30,7 @@ Works with both OPUS gateways, the black **OPUS greenNet gateway** and the newer
   commands from the OPUS app or HomeKit. No cloud, no MQTT broker.
 - **Automatic discovery** of the gateway in the local network and of all
   devices paired with it; newly paired devices appear without a restart.
+  Devices the gateway has only found but not yet taken over are left out.
   Upgrades from the MQTT versions find the gateway on their own.
 - **Lights, switches, blinds, heating areas, sensors and window handles**, with
   per-button rocker events for automations.
