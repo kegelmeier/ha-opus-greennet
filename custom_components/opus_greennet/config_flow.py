@@ -32,7 +32,9 @@ from .api import (
     OpusAuthError,
     OpusCertificateError,
     OpusConnectionError,
+    OpusPermissionError,
     OpusResponseError,
+    OpusSetupRequiredError,
 )
 from .const import (
     CONF_ALLOW_SETTING_WRITES,
@@ -176,6 +178,9 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
     _trusted_fingerprint: str | None = None
     _connection_step: str = ""
     _pending_input: dict[str, Any] | None = None
+    # The role a WebUI 2026 gateway named at the login, shown with the
+    # ``insufficient_role`` error only; "-" when it named none.
+    _role: str = "-"
 
     async def _async_validate(
         self,
@@ -280,12 +285,19 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         }
         try:
             eag_id = await async_read_gateway_id(self.hass, {**user_input, **extra})
+        except OpusPermissionError as err:
+            # The login worked; the role lacks the permission (REST API 2.4).
+            self._role = err.role or "-"
+            errors["base"] = "insufficient_role"
         except OpusCertificateError:
             errors["base"] = "cannot_connect"
         except OpusAuthError:
             errors["base"] = "invalid_auth"
         except OpusConnectionError:
             errors["base"] = "cannot_connect"
+        except OpusSetupRequiredError:
+            # HTTP 409 on the login: the gateway has no user yet.
+            errors["base"] = "setup_required"
         except OpusResponseError:
             errors["base"] = "unsupported_gateway"
         except Exception:
@@ -349,6 +361,7 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="user",
             data_schema=_connection_schema({**defaults, **(user_input or {})}),
             errors=errors,
+            description_placeholders={"role": self._role},
         )
 
     def _known_entry_data(self, host: str) -> Mapping[str, Any] | None:
@@ -499,7 +512,7 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id=step_id,
             data_schema=_connection_schema(defaults),
             errors=errors,
-            description_placeholders={"eag_id": eag_id},
+            description_placeholders={"eag_id": eag_id, "role": self._role},
         )
 
     async def _async_review_certificate(self) -> ConfigFlowResult:

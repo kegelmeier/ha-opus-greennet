@@ -22,6 +22,8 @@ from .const import (
     ERROR_CODE_EEPS,
     ERROR_CODE_NONE,
     GATEWAY_DIMMER_EEPS,
+    GATEWAY_SETPOINT_LOWER_LIMIT,
+    GATEWAY_SETPOINT_UPPER_LIMIT,
     HEAT_AREA_3_EEPS,
     ILLUMINATION_EEPS,
     ILLUMINATION_MAX_LUX,
@@ -697,6 +699,28 @@ class EnOceanDevice:
         if self.is_heat_area_3:
             return (5.0, 30.0)
         return (0.0, 40.0)
+
+    def gateway_setpoint_limits(
+        self, gateway_info: Mapping[str, object]
+    ) -> tuple[float, float]:
+        """Return the setpoint range narrowed by the limits of the gateway.
+
+        The gateway information (``/system/info``) may report a lower and an
+        upper setpoint limit. A missing or unreadable field means no limit on
+        that side. A limit never widens the profile range; a lower limit above
+        the upper one, or limits that leave no setpoint in the profile range,
+        are ignored as a whole.
+        """
+        minimum, maximum = self.setpoint_limits
+        lower = self._parse_number(gateway_info.get(GATEWAY_SETPOINT_LOWER_LIMIT))
+        upper = self._parse_number(gateway_info.get(GATEWAY_SETPOINT_UPPER_LIMIT))
+        if lower is not None and upper is not None and lower > upper:
+            return minimum, maximum
+        low = minimum if lower is None else max(minimum, lower)
+        high = maximum if upper is None else min(maximum, upper)
+        if low > high:
+            return minimum, maximum
+        return low, high
 
     @property
     def is_heat_area_3(self) -> bool:
