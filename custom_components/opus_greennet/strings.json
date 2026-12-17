@@ -64,7 +64,9 @@
       "invalid_host": "Enter only the gateway's IP address or host name, without http://, port or path.",
       "host_not_local": "Enter an address in your local network (private, link-local, VPN or the network Home Assistant is in). The gateway only speaks unencrypted HTTP, so public addresses are not supported. If a host name fails, enter the gateway's IPv4 address.",
       "invalid_auth": "The gateway rejected the username or password.",
+      "insufficient_role": "The gateway accepted the login, but this user's role (reported role: {role}) may not use the API. Sign in with a user that has the admin role.",
       "unsupported_gateway": "The device at this address did not answer like an OPUS gateway.",
+      "setup_required": "The gateway has no user yet. Set up the user in the gateway's WebUI first, then try again.",
       "wrong_gateway": "This address belongs to a different gateway than {eag_id}.",
       "unknown": "Unexpected error"
     },
@@ -430,6 +432,22 @@
           "invalid_product_id": "Invalid product ID",
           "unlock_failed": "Unlock failed",
           "wrong_secure_code": "Wrong secure code"
+        },
+        "state_attributes": {
+          "last_session_result": {
+            "name": "Last session",
+            "state": {
+              "succeeded": "Succeeded",
+              "failed": "Failed",
+              "aborted": "Aborted"
+            }
+          },
+          "last_session_dbm": {
+            "name": "Last session signal strength"
+          },
+          "last_session_end": {
+            "name": "Last session ended"
+          }
         }
       },
       "device_id": {
@@ -824,6 +842,9 @@
     "invalid_configuration": {
       "message": "The configuration for {device_id} was not sent to the gateway: {reason}."
     },
+    "insufficient_role": {
+      "message": "The OPUS gateway accepted the login, but the user's role (reported role: {role}) may not use the API. Sign in again with a user that has the admin role."
+    },
     "invalid_auth": {
       "message": "The OPUS gateway rejected the configured credentials."
     },
@@ -835,6 +856,24 @@
     },
     "request_rejected": {
       "message": "The gateway rejected the request for {device_id}: {reason}"
+    },
+    "gateway_error_no_answer": {
+      "message": "The device {device_id} did not answer the gateway's radio request ({reason}). Its outcome is unknown; check the device before trying again."
+    },
+    "gateway_error_invalid_answer": {
+      "message": "The gateway got an invalid answer from {device_id} ({reason}). Its outcome is unknown; check the device before trying again."
+    },
+    "gateway_error_weak_signal": {
+      "message": "The gateway received {device_id} with too weak a signal ({reason}). Its outcome is unknown; check the device before trying again."
+    },
+    "gateway_error_read_only": {
+      "message": "The gateway rejected the request for {device_id}: the device or channel is read-only ({reason})."
+    },
+    "gateway_error_invalid_value": {
+      "message": "The gateway rejected the request for {device_id}: a value is invalid, too long or out of range ({reason})."
+    },
+    "gateway_error_unknown_parameter": {
+      "message": "The gateway rejected the request for {device_id}: the parameter is unknown ({reason})."
     },
     "request_timeout": {
       "message": "The gateway did not acknowledge the request for {device_id}. Its outcome is unknown; check the device before trying again."
@@ -1016,6 +1055,10 @@
       "title": "The gateway address is not in the local network",
       "description": "The address of this gateway is outside the local network. The gateway only speaks unencrypted HTTP, so its login can be read on the way. The integration keeps working, but re-authentication and reconfiguration only accept a local address.\n\nOpen the Opus GreenNet Bridge integration, choose Reconfigure from its menu and enter the gateway's address in your local network, or reach the gateway through a VPN. The notice disappears when the integration is loaded again with a local address."
     },
+    "legacy_port_sunset": {
+      "title": "The gateway will soon stop answering on its HTTP port",
+      "description": "This gateway reports firmware 2.x, but the integration still connects to it over unencrypted HTTP on its old port (8080 by default). A coming firmware update removes that port, and the integration then loses the connection. Nothing is changed automatically.\n\nOpen the Opus GreenNet Bridge integration, choose Reconfigure from its menu, enter port 443 and a user and password of the gateway's web interface (WebUI 2026). All devices and entities are kept. The notice disappears when the integration is loaded again over HTTPS."
+    },
     "duplicate_beta_entity": {
       "title": "Duplicate entity {removed_entity_id} was removed",
       "fix_flow": {
@@ -1030,6 +1073,10 @@
     "write_access_off": {
       "title": "Write access to device settings is not enabled",
       "description": "An entity that changes a device setting of {name} is enabled, but write access is not. Changes are refused until you enable write access: open Settings → Devices & services → Opus GreenNet, choose Configure and confirm the warning.\n\nWrite access allows device configuration to be written directly to the actuator. Incorrect settings may cause malfunctions, device failure, or damage to connected equipment. The notice disappears when write access is enabled or the entity is disabled again."
+    },
+    "device_deleted_on_gateway": {
+      "title": "Device deleted at the gateway: {device_name}",
+      "description": "The gateway reports that device {device_name} ({device_id}) was deleted. Its entities stay unavailable; their names, entity IDs and settings are kept.\n\nIf the device is added to the gateway again with the same ID, it becomes available again and this notice disappears. If you no longer need it, open the device in Home Assistant and choose Delete. This only removes it from Home Assistant and sends nothing to the gateway."
     }
   },
   "selector": {
