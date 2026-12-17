@@ -211,6 +211,7 @@ GET  /system/uptime                    # Health check
 POST /system/receiveMode               # Start or stop learn mode
 POST /devices                          # Add by IoT label (WebUI 2026)
 POST /devices/{deviceId}               # Take over a discovered device
+DELETE /devices/{deviceId}             # Separate confirmation in Repairs
 GET  /devices                          # Device list with current state
 GET  /devices/stream                   # Event stream: device list, then telegrams
 GET  /devices/{deviceId}               # One device (late discovery)
