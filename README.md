@@ -342,18 +342,12 @@ buttons only work while write access to device settings is enabled (see
 [Devices](docs/devices.md#gateway-learn-mode)). Older firmware gets none of
 these entities.
 
-Otherwise new devices are taught in with the OPUS app, and deleting a device in
-Home Assistant does not remove it from the gateway. The EnOcean over IP REST API
-standard has no endpoints for this. The gateway advertises additional methods,
-and OPUS's own web tools use vendor extensions of the local REST API. The next
-step is to record what the OPUS app sends to the gateway when it teaches in and
-removes a device. If that turns out to be local and repeatable, the integration
-could offer:
+With write access enabled, use **Repairs** to take over devices found by
+the gateway. WebUI 2026 also supports [adding a device by its IoT label](docs/devices.md#adding-a-device-by-its-iot-label).
+The integration checks the gateway inventory before submitting a label.
 
-- **Add device:** manual entry of EURID and EEP for sensors and wall
-  switches.
-- **Remove device:** the existing **Delete** also removes the device from the
-  gateway after a confirmation, and clears the actuator's link to it.
+Removing a device in Home Assistant is local. Use the gateway interface
+to remove it permanently.
 
 ## Documentation
 
