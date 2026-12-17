@@ -697,7 +697,7 @@ LEARN_MODE_MIN_FIRMWARE = (1, 21, 0)
 # The first three dot-separated numbers of the version text, wherever they
 # start: a gateway reports for example "OPUS-IQ-DOT v1.21.30_2025-07-31T10:52:05Z"
 # (firmware 1.21.30, read 2026-12-17).
-_FIRMWARE_VERSION = re.compile(r"(?<![\d.])(\d+)\.(\d+)\.(\d+)")
+_LEARN_MODE_FIRMWARE_VERSION = re.compile(r"(?<![\d.])(\d+)\.(\d+)\.(\d+)")
 
 
 def learn_mode_supported(version: object) -> bool:
@@ -709,7 +709,7 @@ def learn_mode_supported(version: object) -> bool:
     """
     if not isinstance(version, str):
         return False
-    match = _FIRMWARE_VERSION.search(version)
+    match = _LEARN_MODE_FIRMWARE_VERSION.search(version)
     if match is None:
         return False
     found = tuple(int(part) for part in match.groups())
