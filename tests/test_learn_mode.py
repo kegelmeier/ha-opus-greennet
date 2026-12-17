@@ -30,7 +30,10 @@ from custom_components.opus_greennet.coordinator import (
     LEARN_MODE_DURATION,
     SIGNAL_LEARN_MODE_UPDATE,
 )
-from custom_components.opus_greennet.protocol import learn_mode_supported
+from custom_components.opus_greennet.protocol import (
+    firmware_major_version,
+    learn_mode_supported,
+)
 from tests.fake_gateway import EURID, FakeGateway
 from tests.ha_helpers import setup_bridge, wait_for_entity, wait_until
 
@@ -97,6 +100,17 @@ def timers(monkeypatch: pytest.MonkeyPatch) -> list[tuple[float, Callable[..., A
 )
 def test_learn_mode_needs_firmware_1_21(version: object, supported: bool) -> None:
     assert learn_mode_supported(version) is supported
+
+
+def test_learn_mode_check_keeps_the_major_version_rule() -> None:
+    """Both version checks keep their own pattern.
+
+    The learn mode needs three numbers, the major version only two: a
+    two-part version such as "v2.0" still counts as firmware 2.
+    """
+    assert learn_mode_supported("OPUS-GW v2.0") is False
+    assert firmware_major_version("OPUS-GW v2.0") == 2
+    assert firmware_major_version("OPUS-IQ-DOT v1.21.30_2025-07-31T10:52:05Z") == 1
 
 
 async def test_older_firmware_gets_no_learn_mode_entities(
