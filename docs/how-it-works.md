@@ -92,11 +92,13 @@ shows up as a short outage at the same time every night.
 
 ### Stream format and fallback
 
-The stream is requested with `delimited=newLine` (one JSON document per line).
-This was verified on a gateway with firmware 1.21.30; the other stream
-parameters (`direction`, `output`, `levelOfDetail`) are deliberately not
-requested. Firmware that ignores the parameter answers in the older multi-line
-format, which the same reader handles. If the gateway answers the request
+The stream is requested with `delimited=newLine&output=singleLine` (one JSON
+document per line). The gateway REST API documentation (section 5.7, firmware
+2.1.002 and later) pairs these two parameters; without `output` the gateway
+default is `output=formatted`. Line framing was verified on a gateway with
+firmware 1.21.30; `direction` and `levelOfDetail` are deliberately not
+requested. Firmware that ignores the parameters answers in the older multi-line
+or pretty-printed format, which the same reader handles. If the gateway answers the request
 with any other status than 200 (except rejected credentials and 429), the
 integration asks once more without the parameter. Once that plain stream
 delivers, the choice is remembered until the gateway restarts, when line
@@ -243,7 +245,7 @@ variants of older firmware, is in
 [`docs/quality/protocol-contract.md`](quality/protocol-contract.md).
 
 Query parameter names of the gateway (from the software of firmware 1.21.30;
-the integration sends only `delimited=newLine`, see
+the integration sends only `delimited=newLine` and `output=singleLine`, see
 [Stream format and fallback](#stream-format-and-fallback)):
 
 | Parameter | Seen on | Values or use |
@@ -261,3 +263,44 @@ The gateway code knows further names (`refresh`, `status`, `forceDelete`,
 not use them, except `forceDelete=true` on `DELETE /devices/{id}` after a
 second confirmation (gateway REST API 5.4, see
 [Removing or replacing a device](devices.md#removing-or-replacing-a-device)). Not every combination was tried on a gateway.
+
+### Vendor documentation
+
+The manufacturer publishes the WebUI 2026 manual and a REST API description
+[online](https://enocean-gateway.eu/images/documents/Documentation/de/index.html).
+The REST description applies to gateway firmware 2.1.002 or later; on older
+firmware (including 1.21.30 to 1.21.34) status codes, field names and single
+paths may differ, so the integration keeps relying on what was observed there.
+Details, with the source of each statement, are in
+[§14 of the protocol contract](quality/protocol-contract.md#14-vendor-documentation-webui-2026).
+
+- **Login.** `POST /auth/login` returns a role and a token that is valid for
+  30 days and extended by use. The documented login errors are 400 (password
+  missing), 401 (wrong user or password), 409 (gateway not set up), 429 (too
+  many attempts, with a waiting time) and 503 (gateway starting); a 403 on an
+  API call means the user's role lacks the right. A login answered 401 or 403,
+  and a 403 on an API call, make Home Assistant ask you to sign in again; a
+  401 on an API call only drops the token, and the next request logs in
+  again. The other login errors fail that attempt without their own handling
+  yet, and no request is repeated.
+- **Roles.** The REST description guarantees all calls only for `admin`. The
+  WebUI manual allows the Core API, which is all the integration uses, for
+  Installateur and Administrator.
+- **Ports 8080 and 8099.** Before WebUI 2026 the Core API (8080) and the Base
+  API (8099) answered over plain HTTP. With WebUI 2026 both run behind the web
+  interface on port 443. The old ports stay open for a transition period, can
+  be switched under Admin → APIs, and are removed with the next update; no
+  version or date is given. An entry that still uses port 8080 keeps doing so
+  until the port stops answering, then checks for a WebUI 2026 gateway at the
+  same address and asks you to sign in. Nothing is switched over on its own.
+- **Open ports.** The manual lists 443 (web interface), 80 (certificate
+  information page), 8086 (InfluxDB, behind the login), 1883 and 9001 (MQTT),
+  22222 (host maintenance) and the SimpleAPI port while it is switched on.
+  Home Assistant needs only TCP 443 (or the entered port), or the HTTP port of
+  an earlier gateway, plus mDNS (UDP 5353) for discovery. An entry still on
+  port 8080 also checks 443 when it looks for a WebUI 2026 gateway.
+- **Never called.** The integration does not send calls that restart or reset
+  the gateway, change its radio base ID, read every device again over the
+  radio (`refresh=true`), start a device search or change gateway processes,
+  settings, network or radio. A `GET` on the reboot path restarts the gateway
+  as well. The full list is in §14.6 of the protocol contract.

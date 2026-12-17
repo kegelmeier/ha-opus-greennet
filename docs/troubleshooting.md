@@ -45,6 +45,18 @@ shows this notice because the login can be read on the way. Choose
 address, or reach the gateway through a VPN. The notice disappears the next
 time the integration loads with a local address.
 
+### "The gateway will soon stop answering on its HTTP port"
+
+An entry that connects over unencrypted HTTP (port 8080 by default) shows this
+notice under **Settings → System → Repairs** when the gateway reports firmware
+2.x in its firmware version (`systemInfo.version`; the app and API versions do
+not count). A coming firmware update removes the old port, and the entry would
+then lose its connection. The integration changes nothing on its own. Set up a
+user in the gateway's web interface, then choose **Reconfigure** in the
+integration's menu and enter port 443 with that user and password. Devices and
+entities are kept. The notice disappears as soon as the integration loads over
+HTTPS, even before the gateway answers there.
+
 ## Devices not appearing
 
 1. Check that the integration entry is loaded and the gateway is available.
@@ -135,6 +147,10 @@ Useful fields:
   - `connects` and `reconnects`: streams that delivered a document, and those
     after the first one. Many attempts with few connects point to a
     gateway or network that is often unreachable.
+  - `limit_rejections`: stream requests the gateway refused because too many
+    streams were open (HTTP 409, code 8700). The integration then waits about
+    a minute before the next attempt and logs one warning. Other clients of
+    the gateway may hold the streams.
   - `radio_queue_depth`: requests waiting for the gateway's radio queue at the
     moment of the download. Values above 0 for long are worth reporting.
   The counters start at 0 whenever the integration is reloaded.
@@ -158,6 +174,10 @@ Useful fields:
     the request was in flight, so it may still have been sent) or `error`.
   - A `feedback` entry is written when a device reported a field that one of
     our commands was still waiting for (`fields`, `channel`).
+  - A `reman_session` entry is written when the gateway reported the end of a
+    remote management session with the device: `outcome` is `succeeded`,
+    `failed`, `aborted` or `unknown` (a status the integration does not know),
+    `dbm` the reported signal strength (empty when the gateway reported 0).
 
   `ok` only means that the gateway accepted the request; it is neither the
   stored value nor the device's state. A configuration write has two entries:

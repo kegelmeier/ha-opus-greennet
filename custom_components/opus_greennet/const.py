@@ -39,6 +39,12 @@ CONF_GENERATION: Final = "generation"
 # before the option existed has none and keeps writing.
 CONF_ALLOW_SETTING_WRITES: Final = "allow_setting_writes"
 ISSUE_WRITE_ACCESS_OFF: Final = "write_access_off"
+# Repair issue for a device the gateway found but has not taken over yet
+# (``operable: false``, REST API 5.3); its fix flow takes it over (5.4).
+ISSUE_NEW_DEVICE: Final = "new_device"
+# Keys of a repair issue's data.
+ISSUE_DATA_CONFIG_ENTRY_ID: Final = "config_entry_id"
+ISSUE_DATA_DEVICE_ID: Final = "device_id"
 CONF_CERTIFICATE_FINGERPRINT: Final = "certificate_fingerprint"
 WEBUI_2026_PORT: Final = 443
 
@@ -320,6 +326,33 @@ REMAN_STATES: Final = MappingProxyType(
         "WrongSecureCode": "wrong_secure_code",
     }
 )
+# Documented ``header.code`` values of a rejected request (gateway REST API
+# documentation, sections 3.4 and 5.6), mapped to their translated message.
+# They only choose the text: the request stays rejected and is not sent again.
+# Any other code keeps the general "request_rejected" message.
+GATEWAY_ERROR_KEYS: Final = MappingProxyType(
+    {
+        4001: "gateway_error_no_answer",
+        4000: "gateway_error_invalid_answer",
+        4002: "gateway_error_weak_signal",
+        3804: "gateway_error_read_only",
+        3126: "gateway_error_invalid_value",
+        3128: "gateway_error_invalid_value",
+        4011: "gateway_error_invalid_value",
+        4012: "gateway_error_invalid_value",
+        4010: "gateway_error_unknown_parameter",
+    }
+)
+# The gateway reports the end of every remote management session (link tables,
+# configuration, repeater) once, also after a failure or abort, as a received
+# telegram without functions: ``telegramInfo.rorg`` C5, ``status`` 0
+# (succeeded), 1 (failed) or 2 (aborted, the device did not answer in time),
+# ``dbm`` the signal of the link check at the start, 0 when there was none or
+# the device did not answer. REST API documentation 1.0, section 5.7.
+REMAN_SESSION_RORG: Final = "C5"
+REMAN_SESSION_RESULTS: Final = MappingProxyType(
+    {0: "succeeded", 1: "failed", 2: "aborted"}
+)
 # Radio link quality by signal strength (dBm): above GOOD is good, down to
 # POOR (inclusive) sufficient, below it poor (a repeater is recommended).
 SIGNAL_GOOD_DBM: Final = -75
@@ -412,6 +445,14 @@ ERROR_CODE_NONE: Final = "noError"
 # Climate function keys
 KEY_TEMPERATURE: Final = "temperature"
 KEY_TEMPERATURE_SETPOINT: Final = "temperatureSetpoint"
+# Setpoint limits of the gateway in ``/system/info`` (REST API 4.1, 6.3); a
+# missing field means the gateway sets no limit on that side.
+GATEWAY_SETPOINT_LOWER_LIMIT: Final = "temperatureSetpointLowerLimit"
+GATEWAY_SETPOINT_UPPER_LIMIT: Final = "temperatureSetpointUpperLimit"
+GATEWAY_SETPOINT_LIMITS: Final = (
+    GATEWAY_SETPOINT_LOWER_LIMIT,
+    GATEWAY_SETPOINT_UPPER_LIMIT,
+)
 KEY_HEATER_MODE: Final = "heaterMode"
 KEY_HUMIDITY: Final = "humidity"
 KEY_WINDOW_OPEN: Final = "windowOpen"

@@ -413,6 +413,8 @@ GATEWAY_LEVEL_ENTITY_CLASSES = frozenset(
         "OpusGreenNetGatewayInfoSensor",
         "OpusGreenNetGatewayNumberSensor",
         "OpusGreenNetGatewayProcessesSensor",
+        "OpusGreenNetLearnModeButton",
+        "OpusGreenNetLearnModeEndSensor",
     }
 )
 
