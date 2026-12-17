@@ -32,6 +32,7 @@ from custom_components.opus_greennet.api import (
     OpusCertificateError,
     OpusConnectionError,
     OpusResponseError,
+    OpusSetupRequiredError,
 )
 from custom_components.opus_greennet.const import DOMAIN
 from custom_components.opus_greennet.discovery import (
@@ -260,6 +261,7 @@ async def test_a_wrong_password_on_a_new_generation_gateway(hass):
         (OpusCertificateError("changed"), "cannot_connect"),
         (OpusConnectionError("reset"), "cannot_connect"),
         (OpusResponseError("not a gateway"), "unsupported_gateway"),
+        (OpusSetupRequiredError("no user", 409), "setup_required"),
         (RuntimeError("boom"), "unknown"),
     ],
 )

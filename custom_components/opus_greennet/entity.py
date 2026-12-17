@@ -324,8 +324,10 @@ class OpusGreenNetEntity(Entity):
 
     @property
     def available(self) -> bool:
-        """Return whether the gateway is reachable."""
-        return self._coordinator.available
+        """Return whether the gateway is reachable and still has the device."""
+        return self._coordinator.available and not (
+            self._coordinator.device_deleted_on_gateway(self._device.device_id)
+        )
 
     async def async_added_to_hass(self) -> None:
         """Subscribe to updates for this stable device identifier."""
