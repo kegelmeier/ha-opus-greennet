@@ -33,6 +33,7 @@ from .api import (
     OpusCertificateError,
     OpusConnectionError,
     OpusResponseError,
+    OpusSetupRequiredError,
 )
 from .const import (
     CONF_ALLOW_SETTING_WRITES,
@@ -286,6 +287,9 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
             errors["base"] = "invalid_auth"
         except OpusConnectionError:
             errors["base"] = "cannot_connect"
+        except OpusSetupRequiredError:
+            # HTTP 409 on the login: the gateway has no user yet.
+            errors["base"] = "setup_required"
         except OpusResponseError:
             errors["base"] = "unsupported_gateway"
         except Exception:
