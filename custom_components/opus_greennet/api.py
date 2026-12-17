@@ -10,8 +10,8 @@ report success (2xx) and the document status must be 200, 201 or 202 (phase
 R3, finding B-1). ``GET /devices/stream`` keeps the response open and writes one
 JSON document per event: first the complete device list, then every telegram
 and device change as it happens. The client asks for one document per line
-(``delimited=newLine``) and falls back to the plain stream only when the
-gateway refuses that parameter.
+(``delimited=newLine&output=singleLine``) and falls back to the plain stream
+only when the gateway refuses these parameters.
 
 This module only speaks HTTP. It knows nothing about Home Assistant entities
 and never repeats a request; the coordinator maps its exceptions to
@@ -95,9 +95,11 @@ LOGIN_RETRY_AFTER_MAX: Final = 900.0
 _RETRY_AFTER_HEADER: Final = "Retry-After"
 _RETRY_AFTER_KEY: Final = "retryAfter"
 # Line-delimited stream: one JSON document per line, terminated by CRLF
-# (hardware-verified on OPUS-IQ-DOT 1.21.30). ``direction``, ``output`` and
+# (hardware-verified on OPUS-IQ-DOT 1.21.30). The REST API documentation
+# (section 5.7, firmware 2.1.002 and later) pairs ``delimited=newLine`` with
+# ``output=singleLine``; its default is ``output=formatted``. ``direction`` and
 # ``levelOfDetail`` are deliberately not requested (docs/quality/phases).
-_LINE_FRAMING_QUERY: Final = "delimited=newLine"
+_LINE_FRAMING_QUERY: Final = "delimited=newLine&output=singleLine"
 # A line-framed request answered with any other status than 200 is tried once
 # more without the parameter, in the same attempt: firmware that does not know
 # it may answer 400, 404 or 500 alike. Rejected credentials (401/403) and rate
@@ -512,7 +514,7 @@ class JsonDocumentSplitter:
 
 
 class _LineFramingRefused(Exception):
-    """The gateway refused ``delimited=newLine`` before sending a document."""
+    """The gateway refused the line-framing parameters before any document."""
 
 
 class PriorityLock:
@@ -873,9 +875,11 @@ class OpusGatewayClient:
     async def async_stream(self) -> AsyncGenerator[JsonObject]:
         """Yield every document of ``GET /devices/stream`` until it ends.
 
-        The stream is first requested with ``delimited=newLine`` (one document
-        per line, hardware-verified on 1.21.30). Firmware that ignores the
-        parameter answers in the legacy format, which the same splitter cuts.
+        The stream is first requested with ``delimited=newLine`` and
+        ``output=singleLine`` (one document per line; line framing is
+        hardware-verified on 1.21.30). Firmware that ignores either parameter
+        answers in the legacy or pretty-printed format, which the same splitter
+        cuts.
         Any other status than 200 (except rejected credentials, 429 and the
         stream limit 409/8700) gets one plain request in the same attempt; the
         plain stream is remembered until ``reset_stream_framing`` only once it
