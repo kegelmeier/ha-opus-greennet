@@ -52,6 +52,9 @@ RUNTIME_FIELDS = {
     # configuration replaces them, one without leaves them (see
     # apply_listed_metadata).
     "reported_settings",
+    # End of the last remote management session, reported by a telegram; a
+    # list carries no such report and keeps it.
+    "reman_session",
 }
 
 

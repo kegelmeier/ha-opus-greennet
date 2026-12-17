@@ -12,6 +12,7 @@ profiles see [Supported devices](../README.md#supported-devices).
 - [Water sensors (F6-05-01)](#water-sensors-f6-05-01)
 - [Single input contacts (D5-00-01)](#single-input-contacts-d5-00-01)
 - [Sensor values](#sensor-values)
+- [Newly found devices](#newly-found-devices)
 - [Removing or replacing a device](#removing-or-replacing-a-device)
 - [Actions](#actions)
 
@@ -684,6 +685,18 @@ battery percentage is invented when the gateway publishes none.
   sensor unchanged (unknown until a known value was listed). The names are
   those of gateway firmware 1.21.30. The meaning of each state is derived from
   its name and was not checked on hardware.
+  The gateway also reports the end of every remote management session once
+  (a telegram with `rorg` C5, REST API documentation 1.0, section 5.7). The
+  sensor shows it in its attributes: `last_session_result` (*Succeeded*,
+  *Failed* or *Aborted* for `status` 0, 1 or 2; aborted means the device did
+  not answer in time), `last_session_dbm` (the signal of the link check at the
+  start; a reported 0 means there was none or the device did not answer and is
+  left empty) and `last_session_end`. This is how a settings read or write over the radio
+  ended, for example one whose answer was unclear; it is not repeated. The
+  state of the device, its signal strength and last-seen time stay as they
+  are. The attributes are kept in memory only (empty after a reload or
+  restart). That format is documented for gateway firmware 2.1.002 and newer;
+  firmware 1.21.x was not checked.
 - Actuators whose device list contains a link table also have a diagnostic
   **Wall switch links** sensor (disabled by default): the number of wall
   switches the actuator listens to. The sensor appears as soon as the gateway
@@ -697,6 +710,70 @@ battery percentage is invented when the gateway publishes none.
   writes link tables.
 - Climate activity uses actuator feedback where available; enabling a heating
   zone does not by itself mean it is heating.
+- The setpoint range of a heating zone is the range of its gateway profile.
+  If the gateway information (`/system/info`, read every 30 minutes) reports
+  `temperatureSetpointLowerLimit` or `temperatureSetpointUpperLimit`, the range
+  is narrowed to these limits, never widened. The gateway leaves a limit out
+  when none is set, so a missing limit means none on that side, also when it
+  was lifted since the last read; a lower limit above the upper one is
+  ignored. The limits are documented for gateway firmware 2.1.002 or later.
+
+## Gateway learn mode
+
+Only for gateway firmware 1.21 or newer (the version the gateway reports in
+its system information); older firmware gets none of these entities. The REST
+API documentation describes learn mode for firmware 2.1.002; on 1.21.30,
+starting and ending it with the same request was checked on a gateway. Other
+1.21 versions were not checked. The gateway
+device then has:
+
+- **Start learn mode** (button, configuration): the gateway accepts teach-in
+  telegrams of new devices. Learn mode ends by itself after 180 seconds; a
+  second press starts the 180 seconds again.
+- **Stop learn mode** (button, configuration): ends learn mode at once.
+- **Learn mode ends** (sensor, diagnostic): when learn mode ends; Home
+  Assistant shows the time left. It is set only when the gateway's answer
+  reports `learnMode`, cleared when it reports `normalMode` or when the 180
+  seconds are over, and empty after a restart of Home Assistant.
+
+Both buttons send one request each (`POST /system/receiveMode`, REST API 4.1)
+and never repeat it. Without an answer the outcome is reported as unknown and
+the sensor keeps what it showed. The buttons are refused (nothing is sent) while
+write access to device settings is off. The integration never sets the `baseId`
+parameter, so the gateway keeps its default for the sender address of newly
+taught-in devices. Adopting or naming a taught-in device is not part of this.
+
+## Newly found devices
+
+The gateway's device list can also hold devices it has found but that were not
+yet taken over in its web interface. The gateway marks them with
+`operable: false`. Home Assistant does not create them. Once the device is taken
+over on the gateway, the next device list adds it without a restart.
+
+- A device Home Assistant already has is never removed, even if the gateway
+  later reports it as not operable.
+- Gateways that do not report the field behave as before: every listed device
+  is created.
+
+## Adding a device by its IoT label
+
+Only for gateways with WebUI 2026 and only with write access enabled. Open
+**Settings → Devices & services → Opus GreenNet Bridge** and choose **Add
+device**. Enter the text of the device's QR code (the IoT label; it needs the
+device ID `30S` and the product ID `1P`) and a name of 1 to 60 characters
+(letters, digits, `_` and `-`). The gateway creates the device
+(`POST /api/core/devices`, REST API 5.4).
+
+- The label is sent once and is not stored, logged or shown again. It can carry
+  the device's remote management code.
+- A label whose device ID the gateway already lists is not sent: the gateway
+  would change that device instead of adding one.
+- The gateway's refusals appear in the form: unreadable label (3200), no device
+  ID (3201), no product ID (3202), unknown product (3807), name already used
+  (3102). Other refusals show the status and the code.
+- If the gateway does not answer, nothing is sent again. Check the device list
+  in the gateway's web interface before you try again.
+- The device appears in Home Assistant once the gateway reports it.
 
 ## Removing or replacing a device
 
@@ -707,8 +784,14 @@ way; remove the integration entry instead.
 - This removes only the Home Assistant device and its entities. Nothing is
   unpaired or deleted on the gateway (see the [roadmap](../README.md#roadmap)).
 - If the gateway still lists the device, it comes back after a reload or
-  reconnection. Quiet devices are never deleted automatically, because the
-  gateway cannot confirm that a device is gone.
+  reconnection, unless the gateway reports it as not operable (see
+  [Newly found devices](#newly-found-devices)). Quiet devices are never deleted
+  automatically, because the gateway cannot confirm that a device is gone.
+- When the gateway reports that a device was deleted there (firmware 2.1.002
+  or newer), its entities become unavailable and **Settings → Repairs** shows
+  a notice. Nothing is removed in Home Assistant until you choose **Delete**.
+  If the gateway lists the device again with the same ID, it becomes
+  available again and the notice disappears.
 - When replacing a device, first remove the old one in the OPUS app, then
   delete it in Home Assistant. Automations that reference the old entities are
   not migrated.
