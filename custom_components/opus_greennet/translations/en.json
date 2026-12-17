@@ -1031,6 +1031,10 @@
     "write_access_off": {
       "title": "Write access to device settings is not enabled",
       "description": "An entity that changes a device setting of {name} is enabled, but write access is not. Changes are refused until you enable write access: open Settings → Devices & services → Opus GreenNet, choose Configure and confirm the warning.\n\nWrite access allows device configuration to be written directly to the actuator. Incorrect settings may cause malfunctions, device failure, or damage to connected equipment. The notice disappears when write access is enabled or the entity is disabled again."
+    },
+    "device_deleted_on_gateway": {
+      "title": "Device deleted at the gateway: {device_name}",
+      "description": "The gateway reports that device {device_name} ({device_id}) was deleted. Its entities stay unavailable; their names, entity IDs and settings are kept.\n\nIf the device is added to the gateway again with the same ID, it becomes available again and this notice disappears. If you no longer need it, open the device in Home Assistant and choose Delete. This only removes it from Home Assistant and sends nothing to the gateway."
     }
   },
   "selector": {
