@@ -45,6 +45,18 @@ shows this notice because the login can be read on the way. Choose
 address, or reach the gateway through a VPN. The notice disappears the next
 time the integration loads with a local address.
 
+### "The gateway will soon stop answering on its HTTP port"
+
+An entry that connects over unencrypted HTTP (port 8080 by default) shows this
+notice under **Settings → System → Repairs** when the gateway reports firmware
+2.x in its firmware version (`systemInfo.version`; the app and API versions do
+not count). A coming firmware update removes the old port, and the entry would
+then lose its connection. The integration changes nothing on its own. Set up a
+user in the gateway's web interface, then choose **Reconfigure** in the
+integration's menu and enter port 443 with that user and password. Devices and
+entities are kept. The notice disappears as soon as the integration loads over
+HTTPS, even before the gateway answers there.
+
 ## Devices not appearing
 
 1. Check that the integration entry is loaded and the gateway is available.

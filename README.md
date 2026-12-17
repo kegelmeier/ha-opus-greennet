@@ -88,7 +88,7 @@ Details per device type: [docs/devices.md](docs/devices.md).
 | | Requirement |
 |---|---|
 | Home Assistant | 2026.11.0 or newer |
-| Gateway | OPUS greenNet (`OPUS-GW`) and OPUS IQ-DOT (`OPUS-IQ-DOT`). Firmware 1.21.30 to 1.21.34 was tested over HTTP on port 8080. [WebUI 2026](#gateways-with-webui-2026) uses HTTPS on port 443 and is awaiting hardware verification. |
+| Gateway | OPUS greenNet (`OPUS-GW`) and OPUS IQ-DOT (`OPUS-IQ-DOT`). Firmware 1.21.30 to 1.21.34 was tested over HTTP on port 8080. [WebUI 2026](#gateways-with-webui-2026) uses HTTPS on port 443 and is awaiting hardware verification; the manufacturer's REST description applies from firmware 2.1.002. |
 | Network | Home Assistant and the gateway in the same local network. Discovery uses mDNS; without it (for example Docker without host networking) enter the address once |
 | Devices | Paired with the gateway in the OPUS app |
 
@@ -163,9 +163,31 @@ dialog switches write access off if you want that.
 ### Gateways with WebUI 2026
 
 WebUI 2026 serves the device API and event stream under `/api/core` over HTTPS
-on port 443. Use the user and password of the gateway's web interface with the
-`admin` or `installateur` role. This connection path is awaiting verification
-on a WebUI 2026 gateway.
+on port 443. Use the user and password of the gateway's web interface. The
+manufacturer's REST description guarantees every call for the `admin` role;
+its WebUI manual also allows the device API for the Installateur role and does
+not list Verwalter or Basic User for any API. If the gateway accepts the login
+but refuses a request for the user's role (HTTP 403), setup shows the reported
+role and asks for another user instead of a new password. This connection path
+is awaiting verification on a WebUI 2026 gateway.
+
+The manufacturer documents WebUI 2026 and its REST API
+[online](https://enocean-gateway.eu/images/documents/Documentation/de/index.html).
+The REST description applies to firmware 2.1.002 or later; details and sources
+are in [docs/how-it-works.md](docs/how-it-works.md#vendor-documentation).
+
+- **Old ports 8080 and 8099.** With WebUI 2026 the former HTTP ports stay open
+  for a transition period (switch under Admin → APIs) and are removed with
+  the next update. An entry that still uses port 8080 keeps working until the
+  port closes; it then finds the WebUI 2026 gateway at the same address and
+  asks you to sign in. Devices and entities are kept.
+- **Firewall.** Home Assistant connects to the gateway on TCP 443 (or the
+  port you entered), an earlier gateway on its HTTP port (8080 by default).
+  An entry still on 8080 also checks 443 when it looks for a WebUI 2026
+  gateway, so keep both open during the switch. Discovery uses mDNS
+  (UDP 5353). Across VLANs, allow only these from Home Assistant to the
+  gateway, let the replies back (established/related) and reflect mDNS, or
+  enter the address by hand.
 
 - **Set the user up in the gateway's web interface first.** Home Assistant never
   creates users on the gateway.
@@ -184,6 +206,10 @@ on a WebUI 2026 gateway.
   repeated.
 - An existing entry whose gateway was updated asks to sign in again at the next
   start of the integration. Devices and entities are kept.
+- If the gateway reports firmware 2.x but the entry still connects over HTTP,
+  a notice appears under **Settings → System → Repairs**: a coming firmware
+  update removes the old HTTP port. Choose **Reconfigure** and enter port 443
+  with the web interface user. Nothing is switched automatically.
 - The integration follows the MyOPUS app for login (`POST /auth/login`), bearer
   tokens, and REST routing. If the gateway reports that its uptime endpoint is
   unsupported, the health check uses `/api/core/system/info` and the gateway
@@ -211,7 +237,9 @@ the gateway cannot be found or its password was changed. See
 ## Troubleshooting
 
 - **All entities unavailable:** the gateway is not reachable. Check its power
-  and address; `http://<gateway>:8080/system/uptime` must answer.
+  and address. A gateway before WebUI 2026 must answer
+  `http://<gateway>:8080/system/uptime`; a WebUI 2026 gateway must show its
+  web interface at `https://<gateway>`.
 - **Entities available, but a device does not react:** a radio problem (range,
   power, pairing). The debug log shows the status checks after each command.
 - **A new device is missing:** it appears within 30 minutes; reloading the
