@@ -106,6 +106,7 @@ SERVICE_GET_DEVICE_CONFIG = "get_device_configuration"
 SERVICE_SET_DEVICE_CONFIG = "set_device_configuration"
 SERVICE_GET_DEVICE_PARAMS = "get_device_parameters"
 SERVICE_GET_DEVICE_LINK_TABLES = "get_device_link_tables"
+SERVICE_GET_DEVICE_KEY_OVERRIDES = "get_device_measurement_corrections"
 SERVICE_RELOAD_ENTRY = "reload_entry"
 SERVICE_SET_COVER_POSITION = "set_cover_position"
 SERVICE_QUERY_DEVICE_STATUS = "query_device_status"
@@ -580,6 +581,12 @@ def _register_services(hass: HomeAssistant) -> None:
         _validate_service_device(coordinator, device_id)
         return await coordinator.async_get_device_link_tables(device_id)
 
+    async def handle_get_device_key_overrides(call: ServiceCall) -> ServiceResponse:
+        coordinator = _coordinator_for_call(hass, call)
+        device_id = call.data[ATTR_DEVICE_ID]
+        _validate_service_device(coordinator, device_id)
+        return await coordinator.async_get_device_key_overrides(device_id)
+
     async def handle_query_device_status(call: ServiceCall) -> None:
         coordinator = _coordinator_for_call(hass, call)
         device_id = call.data[ATTR_DEVICE_ID]
@@ -671,6 +678,14 @@ def _register_services(hass: HomeAssistant) -> None:
         DOMAIN,
         SERVICE_GET_DEVICE_LINK_TABLES,
         handle_get_device_link_tables,
+        schema=SERVICE_DEVICE_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        SERVICE_GET_DEVICE_KEY_OVERRIDES,
+        handle_get_device_key_overrides,
         schema=SERVICE_DEVICE_SCHEMA,
         supports_response=SupportsResponse.ONLY,
     )

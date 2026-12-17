@@ -11,6 +11,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from math import isfinite
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
@@ -47,7 +48,7 @@ from .enocean_device import DeviceProfile, EnOceanDevice, LinkedDevice, LinkTabl
 from .wire import WireFunction, WireMapping, as_object, object_items
 
 if TYPE_CHECKING:
-    from .wire import JsonValue
+    from .wire import JsonObject, JsonValue
 
 # Keys whose reported values can confirm an actuator command.
 FEEDBACK_KEYS = frozenset(
@@ -420,6 +421,73 @@ def mask_gateway_id(value: JsonValue, gateway_id: str) -> JsonValue:
     ):
         return MASKED_GATEWAY_ID
     return value
+
+
+# Gateway firmware from which measurement corrections (``keyOverrides``, REST
+# API 1.0, section 5.5) are read. The REST API documents them for firmware
+# 2.1.002 and newer; firmware 1.21.30 answers HTTP 400 with code 2000 (unknown
+# path, read on 2026-12-17).
+KEY_OVERRIDES_MIN_FIRMWARE = (2, 1, 2)
+# The first three dot-separated numbers of the firmware text, wherever they
+# start: "OPUS-IQ-DOT v1.21.30_2025-07-31T10:52:05Z" (read on hardware) or
+# "GATEWAY v2.1.002" (REST API example).
+_KEY_OVERRIDES_FIRMWARE = re.compile(r"(?<![\d.])(\d+)\.(\d+)\.(\d+)")
+
+
+def key_overrides_supported(version: object) -> bool:
+    """Return whether the reported firmware documents measurement corrections.
+
+    A version text without three dot-separated numbers counts as older or
+    unknown firmware, so nothing is read from it.
+    """
+    if not isinstance(version, str):
+        return False
+    match = _KEY_OVERRIDES_FIRMWARE.search(version)
+    if match is None:
+        return False
+    found = tuple(int(part) for part in match.groups())
+    return found >= KEY_OVERRIDES_MIN_FIRMWARE
+
+
+# Fields of one measurement correction (REST API 1.0, section 5.5).
+KEY_OVERRIDE_NUMBERS = ("factor", "offset")
+
+
+def _finite_number(value: object) -> int | float | None:
+    """Return a finite JSON number, None for anything else (bool included)."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return value if isfinite(value) else None
+
+
+def key_overrides(data: WireMapping) -> JsonObject:
+    """Read the measurement corrections of a ``keyOverrides`` document.
+
+    The gateway names every measurement that can be corrected and gives its
+    ``factor``, ``offset``, ``decimalPlaces`` and ``unit``. Only these fields
+    are kept, each only with a value of the documented type; an invalid or
+    missing field is left out, never replaced by a default. A missing block
+    reads as no corrections.
+    """
+    block = as_object(data.get("keyOverrides"))
+    if block is None:
+        return {}
+    corrections: JsonObject = {}
+    for key, value in block.items():
+        fields = as_object(value)
+        if not key or fields is None:
+            continue
+        correction: JsonObject = {}
+        for name in KEY_OVERRIDE_NUMBERS:
+            if (number := _finite_number(fields.get(name))) is not None:
+                correction[name] = number
+        places = fields.get("decimalPlaces")
+        if isinstance(places, int) and not isinstance(places, bool) and places >= 0:
+            correction["decimalPlaces"] = places
+        if isinstance(unit := fields.get("unit"), str):
+            correction["unit"] = unit
+        corrections[key] = correction
+    return corrections
 
 
 def device_state_functions(data: WireMapping) -> list[WireFunction]:

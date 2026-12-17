@@ -272,6 +272,9 @@
     "get_device_link_tables": {
       "service": "mdi:link-variant"
     },
+    "get_device_measurement_corrections": {
+      "service": "mdi:tune-vertical"
+    },
     "get_device_parameters": {
       "service": "mdi:tune-variant"
     },
