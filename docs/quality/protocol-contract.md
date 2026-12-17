@@ -38,8 +38,10 @@ software, logs and recorded device lists of a gateway with firmware 1.21.30
     answered 401/403: `OpusAuthError` (re-authentication). A different
     certificate: `OpusCertificateError` (an `OpusAuthError`), confirmed by the
     user in the flow before credentials are sent to it.
-  - Role `installateur` may not do everything `admin` does (vendor text:
-    restart, firmware, reset); the integration uses none of it.
+  - Roles: the REST documentation guarantees every call only for `admin`; the
+    WebUI manual allows the Core API for Installateur or Administrator and the
+    Base API for Administrator only. The integration uses only the Core API.
+    See §14.3. **[Ref]**
 - Every JSON answer carries `header.httpStatus`; `200` and `201` (SoftSmartAck)
   count as success. `201` means the gateway queued a state command until the
   sleeping device wakes up and fetches it: lights, switches and covers keep
@@ -67,7 +69,7 @@ software, logs and recorded device lists of a gateway with firmware 1.21.30
 
 | Method and path | Use | Notes |
 |-----------------|-----|-------|
-| `GET /system/info` | Config flow, setup, refresh every 30 min (with the device list; versions, `receiveCounter`, `averageDbm`) | `systemInfo.eurid` = EAG identifier; also version, serial number, base ID and the HomeKit setup code (redacted in diagnostics) **[HW]** |
+| `GET /system/info` | Config flow, setup, refresh every 30 min (with the device list; versions, `receiveCounter`, `averageDbm`) | `systemInfo.eurid` = EAG identifier; also version, serial number, base ID and the HomeKit setup code (redacted in diagnostics) **[HW]**. `systemInfo.temperatureSetpointLowerLimit` / `…UpperLimit` (numbers, left out when not set; REST API 4.1, firmware 2.1.002 or later) narrow the setpoint range of the heating zones; a refresh without a limit lifts it **[Ref][Code][Test]** |
 | `GET /system/uptime` | Setup, health check every 60 s | `systemUptimeResponse.uptime` in seconds; a decrease means a gateway restart **[HW][Code][Test]** |
 | `GET /devices` | Setup, device list refresh every 30 min | Same device objects as the stream snapshot **[HW]** |
 | `GET /devices/stream` | Event stream | See §3 **[HW]** |
@@ -75,7 +77,10 @@ software, logs and recorded device lists of a gateway with firmware 1.21.30
 | `PUT /devices/{id}/state` | Commands, status queries | Body `{"state": {"functions": [...]}}`; answers in ~30 ms **[HW]** |
 | `GET/PUT /devices/{id}/configuration` | Services (ReCom) | Several seconds over the radio (8 s observed) **[HW]**. A **text value** is accepted too (`{"key": "ledColor", "value": "green"}`), changed on the device and confirmed by reading back (`ledColor` on one D2-01-01, firmware 1.21.30) |
 | `GET /devices/{id}/parameters` | Service (ReCom) | **[HW]** |
+| `POST /system/receiveMode` | Buttons *Start learn mode* / *Stop learn mode*, firmware 1.21 or newer only, with write access | Body `{"receiveMode": "learnMode"}` or `"normalMode"` (no envelope, exact spelling), no `baseId`; the answer reports the mode now in force; learn mode ends after 180 s (REST API 4.1). Sent once, never repeated; only the answer to the newest request changes what is shown, and an answer arriving after unloading changes nothing **[Code][Test]**. On 1.21.30 `learnMode` and `normalMode` were each answered with HTTP 200 and the new mode, and `GET` read the same mode back; the end after 180 s was not observed **[HW]** |
+| `GET /devices/{id}/keyOverrides` | Service (read only, on request) | Object per measurement with `factor`, `offset`, `decimalPlaces`, `unit` (REST API 1.0, section 5.5, firmware 2.1.002 or later). Only these four fields with a value of the documented type are passed on; an invalid field is left out, a missing block reads as no corrections. Queued like a radio request with the ReCom timeout, because the documentation does not say whether the gateway asks the device. Firmware 1.21.30 answers HTTP 400 with code 2000 (unknown path) **[HW]**, so the action is refused before any request unless `systemInfo.version` names firmware 2.1.002 or newer (first three dotted numbers; no version, older or unknown means refused) **[Code][Test]**. `PUT` replaces the whole list and is not used **[Ref][Code][Test]** |
 | `GET /devices/{id}/linkTables` | Service (ReCom, read only) | Same structure as the `linkTables` block of the device object plus `lastUpdateTime`; `outbound` names the gateway itself **[HW]** |
+| `POST /devices/{id}` | Taking over a found device (Repairs, after the user submits the form) | Body `{"device": {"operable": true, "friendlyId": "<name>"}}` and nothing else (REST API 5.4: any other field is code 2005); sent once, never repeated; the `device` object of the answer is applied like a list entry **[Ref][Code][Test]**; on firmware 1.21.x **[Assumption]** |
 
 The device object of `GET /devices` and of the stream snapshot carries the same
 `linkTables` block for actuators (37 of them in the recorded list), without a
@@ -118,13 +123,18 @@ pretty-printed JSON documents back to back without delimiters
    report, `to` = command sent by the gateway), `functions` (list; per-function
    `channel` on multi-channel actuators) and `telegramInfo` (`dbm`, `rorg`,
    `data`, `status`). **[HW]**
-   **Framing (phase 3).** The client requests `?delimited=newLine`
-   (OPUS-IQ-DOT 1.21.30: one document per line, CRLF terminator, device list
-   about 90 KB instead of 150 KB, same telegram fields; hardware evidence of
-   phase 2) **[HW]**. `direction`, `output` and `levelOfDetail` are not
-   requested: `direction=from` is not proven to keep the needed directions,
-   `output=singleLine` only changes whitespace, `levelOfDetail=high` is an open
-   candidate. Firmware that ignores the parameter answers in the legacy format;
+   **Framing (phase 3).** The client requests
+   `?delimited=newLine&output=singleLine`. `delimited=newLine` alone was
+   verified on OPUS-IQ-DOT 1.21.30 (one document per line, CRLF terminator,
+   device list about 90 KB instead of 150 KB, same telegram fields; hardware
+   evidence of phase 2) **[HW]**. The gateway REST API documentation (section
+   5.7, firmware 2.1.002 and later) pairs `delimited=newLine` with
+   `output=singleLine`; its default is `output=formatted`. Whether 1.21.x
+   accepts the added `output` and how 2.x frames `output=formatted` is not
+   verified on hardware. `direction` and `levelOfDetail` are not requested:
+   `direction=from` is not proven to keep the needed directions,
+   `levelOfDetail=high` is an open candidate. Firmware that ignores the
+   parameters answers in the legacy or pretty-printed format;
    the same splitter reads both (blank lines, LF/CRLF and a last document
    without terminator are accepted). Any status other than 200 on the request
    with the parameter (except 401/403 and 429) gets one plain request in the
@@ -152,13 +162,21 @@ pretty-printed JSON documents back to back without delimiters
    are ordered with the telegrams and always apply. **[Code][Test]**
 4. `content = "device"` (a single device object) is applied like a device list
    entry; other content types are ignored with a debug log. **[Code][Test]**
+   A device object with `"deleted": true` (REST API 5.7, firmware 2.1.002 or
+   newer) carries no state and is not applied: the device becomes unavailable
+   and a repair notice explains the deletion. Registry entries, unique IDs and
+   entity IDs stay; only **Delete** in Home Assistant removes them. A missing
+   or false `deleted` changes nothing. A later device object or device list
+   for the same ID makes it available again; a 30 min list requested before
+   the deletion does not. **[Code][Test]**
 5. Silent streams are reopened after 15 minutes without data (aiohttp
    `sock_read`); the reopened stream resynchronises. **[Code][Test]**
 
 ## 4. Availability (A1–A3 of the former contract, adapted)
 
 - `coordinator.available` = not unloaded and gateway available; every entity
-  mirrors it. **[Code][Test]**
+  mirrors it, except entities of a device the gateway reported as deleted
+  (§3, item 4), which stay unavailable. **[Code][Test]**
 - Available after a successful setup and whenever a stream connects.
 - Unavailable when a stream connection attempt fails, the health check fails,
   or the credentials are rejected. A stream that ends after it connected does
@@ -317,7 +335,8 @@ had registered. **[HW][Test]**
 `opus_greennet.set_device_configuration`, `opus_greennet.get_device_parameters`
 (response only), `opus_greennet.get_device_link_tables` (response only; the
 gateway's own EURID in the answer is replaced by `gateway`, and no write action
-exists **[Code][Test]**), `opus_greennet.reload_entry`. All are admin services with an
+exists **[Code][Test]**), `opus_greennet.get_device_measurement_corrections`
+(response only, read only), `opus_greennet.reload_entry`. All are admin services with an
 optional `config_entry_id`. `set_device_configuration` refuses a body that is
 not encodable JSON, nested deeper than 16 levels or larger than 64 KiB with the
 translated error `invalid_configuration` before any request is queued
@@ -329,14 +348,24 @@ checked **[Code][Test]**.
 `opus_greennet_device_discovered_<EAG>` (payload: device),
 `opus_greennet_device_state_update_<EAG>_<DEV>` (payload: device),
 `opus_greennet_availability_update_<EAG>` (no payload),
-`opus_greennet_device_removed_<EAG>` (payload: `device_id`).
+`opus_greennet_device_removed_<EAG>` (payload: `device_id`),
+`opus_greennet_learn_mode_update_<EAG>` (no payload).
 
 ## 12. Not verified on hardware
 
 - Climate (HeatArea), RWM, SMS, HOPPE handles, contacts, temperature/humidity
   sensors and stand-alone rocker switches: not present on the test
   installation; covered by tests with the documented payloads.
-- Whether the gateway ever sends `content = "device"` documents on the stream.
+- `content = "device"` documents on the stream: now documented for firmware
+  2.1.002 and later (REST documentation 5.7): the gateway sends one when a
+  device is created, changed or deleted, and a deleted device carries
+  `"deleted": true`. **[Ref]** Not observed on firmware 1.21.x. The
+  integration applies such a document like a device list entry (§3) and does
+  not read `deleted` yet. **[Code]**
+- Taking over a found device (`POST /devices/{id}` with `operable: true`): taken
+  from the REST API documentation for firmware 2.1.002 or newer; whether
+  firmware 1.21.x reports found devices with `operable: false` and accepts the
+  request is open.
 - Text writes of `operationMode`, `functionExternalInput`, `functionRockerA/B`
   and `ledChannel`, a text write on other device types, and the answer to an
   invalid text value (only `ledColor` on one D2-01-01 was verified).
@@ -385,8 +414,8 @@ No credentials, device addresses or serial numbers belong in this document.
   default. The code reads it with the default `false`
   (`getParameterBooleanValue("duplicates", false, ...)` in `DevicesHandler`).
   **[GW]**
-- The integration does not set `duplicates`, `direction`, `output` or
-  `levelOfDetail` (only `delimited=newLine`, section 3). Reason for
+- The integration does not set `duplicates`, `direction` or `levelOfDetail`
+  (only `delimited=newLine` and `output=singleLine`, section 3). Reason for
   `duplicates`: identical button telegrams may be separate events. With the
   gateway default `false`, repeated identical presses (`buttonB0` `pressed` and
   `released` several times in a row) still arrive one by one in the Home
@@ -422,3 +451,121 @@ No credentials, device addresses or serial numbers belong in this document.
 - **[Assumption]** Its behaviour on other installations with firmware 1.21.30
   is not known.
 - The integration does not read `deviceHealth`. **[Code]**
+
+## 14. Vendor documentation (WebUI 2026)
+
+### 14.1 Sources and scope
+
+- WebUI manual "WebUI 2026", version 1.0 (OPUS and DC Business, each for CM4
+  and Pi 3; the four editions agree on everything cited here, section
+  numbers below are those of the OPUS edition), and "Gateway REST API",
+  version 1.0. Both are published online at
+  <https://enocean-gateway.eu/images/documents/Documentation/de/index.html>
+  (REST API: `…/Documentation/api/de/basis/index.html`). **[Ref]**
+- The REST documentation applies to gateway firmware **2.1.002 or later**. For
+  older firmware it states that status codes, field names and single paths may
+  differ. Everything in this section is therefore **[Assumption]** for firmware
+  1.21.x until it is observed there. Where this section and §1 to §13 differ,
+  §1 to §13 describe what the integration does today.
+- The Core API (`/api/core`: devices, profiles, system information, uptime,
+  receive mode) is the part the integration uses. The Base API (`/api/base`:
+  network, radio, settings, services, release, reboot, reset) is not used.
+  **[Ref][Code]**
+
+### 14.2 Login and error codes
+
+- `POST /auth/login` with `{"username", "password"}` answers
+  `{"role", "token"}`. The token is sent as `Authorization: Bearer <token>`,
+  is valid for 30 days and is extended by every use. `POST /auth/logout` with
+  the bearer header makes it invalid. (REST 2.1 to 2.3) **[Ref]**
+- Documented login and access errors (REST 2.4) **[Ref]**:
+
+  | HTTP | Code | Meaning |
+  |------|------|---------|
+  | 400 | `INVALID_PASSWORD` | Password missing |
+  | 401 | `INVALID_CREDENTIALS` | Wrong user or password; also any API call without a valid token |
+  | 403 | (none) | API call without sufficient rights; the body is not in the API format |
+  | 409 | `SETUP_REQUIRED` | The gateway is not set up yet |
+  | 429 | `RATE_LIMITED` | Too many attempts; `retryAfter` in the body and the `Retry-After` header |
+  | 503 | `BACKEND_UNAVAILABLE` | The gateway is starting |
+
+- The WebUI manual (section 7; DC Business section 6) limits login attempts
+  to five per minute and address, plus a limit per user. Browser sessions
+  last 8 hours, app tokens 30 days; sessions can be ended one by one in the
+  WebUI. **[Ref]**
+- Integration today: a login answered 401 or 403 raises `OpusAuthError`
+  (reauthentication); every other non-2xx login answer fails like any HTTP
+  error, without its own handling. A 403 on an API call is treated like a
+  rejected credential. No logout is sent. The request that met an error is
+  never repeated. **[Code][Test]**
+
+### 14.3 Roles
+
+- REST 2.5: every call of the REST documentation is possible with the role
+  `admin`; which calls other roles may use "is still to be defined". **[Ref]**
+- WebUI manual 2.4 names the roles Administrator, Installateur, Verwalter and
+  Basic User (end customer); the rights matrix can be adjusted. What each role
+  sees in the WebUI differs between the OPUS and DC Business editions. Both
+  give the same API rights (manual section 6, DC Business section 5): Core API
+  for Installateur or Administrator, Base API for Administrator only.
+  **[Ref]**
+- **[Assumption]** The exact `role` values of the login answer for roles other
+  than `admin`, and whether an adjusted rights matrix changes the Core API
+  access, are not documented.
+
+### 14.4 Legacy ports 8080 and 8099
+
+- Before WebUI 2026 the Core API (port 8080) and the Base API (port 8099) were
+  reachable directly over HTTP. With WebUI 2026 both run behind the WebUI
+  (HTTPS on port 443, user login). On the same gateway, paths, parameters and
+  answers stay the same behind the prefix; only address and login change
+  (manual). This does not cover older firmware (see §14.1). The ports 8080 and 8099 stay
+  reachable for a transition period, can be switched on and off under
+  Admin → APIs, and are removed with the next update (WebUI manual,
+  section 6; DC Business section 5). No firmware version or date is given.
+  **[Ref]**
+- Integration today: an entry of the earlier generation keeps using HTTP on
+  its stored port. When that port stops answering, the health probe fails and
+  the entry checks for a WebUI 2026 gateway at the same address (§9, last
+  item); nothing is switched over without the user. **[Code][Test]**
+
+### 14.5 Open ports
+
+- WebUI manual, section 7 (DC Business section 6): reachable in the local
+  network are 443 (WebUI),
+  80 (information page for the certificate download), 8086 (InfluxDB, behind
+  the WebUI login), 1883 and 9001 (MQTT), 22222 (host maintenance) and the
+  SimpleAPI port (7070 or 9090) only while it is switched on. The gateway
+  firewall blocks the internal Core, Base and database ports at start (DC
+  Business also Node-RED and Grafana).
+  **[Ref]**
+- The integration needs only TCP 443 or the entered port (WebUI 2026) or the
+  configured HTTP port (earlier generation, 8080 by default) from Home
+  Assistant to the gateway, plus mDNS (UDP 5353) for discovery. An entry on
+  the default port 8080 also probes 443 when it looks for a WebUI 2026
+  gateway (`discovery.async_detect_webui_2026`). **[Code]**
+
+### 14.6 Endpoints the integration never calls
+
+These calls change the gateway, restart it or start radio traffic for every
+device. The integration does not send them, and a change that adds one needs
+its own decision. Paths as in the REST documentation (firmware 2.1.002+); on
+earlier firmware the same routes without the prefix are avoided as well
+(design decision). **[Ref][Code]**
+
+| Call | Effect (REST documentation) |
+|------|-----------------------------|
+| `/api/base/system/reboot` | Restarts the gateway at once. A `GET` on this path restarts it too |
+| `/api/base/system/reset` | Resets user devices, HomeKit or Alexa data |
+| `/api/base/system/factoryReset` | Factory reset (needs the serial number and the reset button) |
+| `PUT /api/core/system/radio/baseId` | Writes to the EnOcean chip and restarts the gateway |
+| `GET /api/core/devices?refresh=true` | Reads every directly reachable device again over the radio |
+| `POST /api/base/system/processes` | Switches or restarts gateway processes |
+| `POST /api/base/system/config/…` | Changes gateway settings |
+| Network and radio writes of the Base API | Restart the gateway, the WLAN interface or services |
+| `PUT /api/core/devices/discover` | Starts a device search |
+
+Further documented writes (learn mode, adding, adopting or deleting a device,
+`learnIn`, measurement corrections, writing link tables) are not used either.
+`GET /api/base/system/release/status` returns only a result code, not a
+version, so it is no basis for a firmware check. **[Ref][Code]**

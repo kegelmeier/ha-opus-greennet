@@ -37,10 +37,12 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from time import monotonic, time
-from typing import Any
+from typing import Any, Final
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
     async_call_later,
@@ -60,7 +62,9 @@ from .api import (
     OpusAuthError,
     OpusConnectionError,
     OpusGatewayClient,
+    OpusPermissionError,
     OpusResponseError,
+    OpusStreamLimitError,
     OpusTimeoutError,
     PriorityLock,
     gateway_uptime_value,
@@ -71,6 +75,11 @@ from .const import (
     COVER_MOVEMENT_GRACE_SECONDS,
     COVER_RECONCILIATION_DELAYS,
     DOMAIN,
+    GATEWAY_ERROR_KEYS,
+    GATEWAY_SETPOINT_LIMITS,
+    ISSUE_DATA_CONFIG_ENTRY_ID,
+    ISSUE_DATA_DEVICE_ID,
+    ISSUE_NEW_DEVICE,
     KEY_ANGLE,
     KEY_CHANNEL,
     KEY_DIMMER,
@@ -101,7 +110,7 @@ from .const import (
     log_eurid,
 )
 from .discovery import async_gateway_address
-from .enocean_device import DeviceProfile, EnOceanDevice
+from .enocean_device import DeviceProfile, EnOceanDevice, RemanSession
 from .wire import (
     JsonObject,
     WireFunction,
@@ -138,8 +147,13 @@ SIGNAL_DEVICE_STATE_UPDATE = f"{DOMAIN}_device_state_update"
 SIGNAL_AVAILABILITY_UPDATE = f"{DOMAIN}_availability_update"
 SIGNAL_GATEWAY_UPTIME_UPDATE = f"{DOMAIN}_gateway_uptime_update"
 SIGNAL_GATEWAY_INFO_UPDATE = f"{DOMAIN}_gateway_info_update"
+SIGNAL_LEARN_MODE_UPDATE = f"{DOMAIN}_learn_mode_update"
 
 GATEWAY_HEALTH_INTERVAL = timedelta(seconds=60)
+# Learn mode of the gateway (REST API 4.1, firmware 1.21 or newer): it ends
+# by itself after 180 seconds, and every start restarts the 180 seconds.
+RECEIVE_MODE_PATH = "/system/receiveMode"
+LEARN_MODE_DURATION = timedelta(seconds=180)
 # A gateway of the earlier generation that fails this many health probes in a
 # row is asked whether a WebUI 2026 gateway answers at its address now (it was
 # updated). The question is repeated at most this often; it sends no
@@ -165,6 +179,10 @@ STREAM_BACKOFF_INITIAL = 1.0
 STREAM_BACKOFF_MAX = 60.0
 STREAM_BACKOFF_JITTER = 0.25
 STREAM_MIN_HEALTHY_SECONDS = 10.0
+# A stream refused because too many are open (409/8700) waits as long as the
+# backoff allows at once: the other streams rarely close within seconds, and
+# every early attempt is one more stream request.
+STREAM_LIMIT_FAILURES = 6
 # Setup opens the event stream and waits for its first device list instead of
 # reading GET /devices first (phase R5, plan section 7.2, findings B-8/E7).
 # The list is the first document the gateway writes; it is as large as the
@@ -175,6 +193,9 @@ FIRST_DEVICE_LIST_TIMEOUT = 30.0
 # A telegram from a device missing in the device list triggers one lookup of
 # that device; failed lookups are retried after this many seconds.
 UNKNOWN_DEVICE_RETRY_SECONDS = 3600.0
+# Repair notice for a device that the gateway reported as deleted
+# (``"deleted": true`` in a stream device document, REST API 5.7).
+ISSUE_DEVICE_DELETED = "device_deleted_on_gateway"
 OUTBOUND_STATE_RECONCILIATION_DELAYS = (5.0, 20.0)
 # Give the second radio status check time to return before withdrawing an
 # unconfirmed on/off estimate.
@@ -270,6 +291,13 @@ def mask_gateway_identifiers(text: str, *identifiers: object) -> str:
     return text
 
 
+# A request the gateway rejected: the general message and the messages of the
+# documented error codes. Every one of them is handled as a rejection.
+REQUEST_REJECTED_KEYS: Final = frozenset(
+    {"request_rejected", *GATEWAY_ERROR_KEYS.values()}
+)
+
+
 def request_error(key: str, device_id: str, reason: str = "") -> HomeAssistantError:
     """Create a translated request error without logging sensitive payloads."""
     return HomeAssistantError(
@@ -302,6 +330,32 @@ def _step_reason(key: str, err: HomeAssistantError) -> str:
     """Return the setting and the gateway's reason of a rejected request."""
     reason = (err.translation_placeholders or {}).get("reason")
     return f"{key}: {reason}" if reason else key
+
+
+# Codes with which the gateway refuses a setting write as invalid (HTTP 400):
+# the setting was not written, so the reason replaces "parameter_write_failed".
+_SETTING_REFUSED_KEYS: Final = frozenset(
+    {
+        GATEWAY_ERROR_KEYS[3804],
+        GATEWAY_ERROR_KEYS[4010],
+        GATEWAY_ERROR_KEYS[4011],
+        GATEWAY_ERROR_KEYS[4012],
+    }
+)
+
+
+def _write_step_error(
+    device_id: str, key: str, err: HomeAssistantError
+) -> HomeAssistantError:
+    """Translate a rejected setting write.
+
+    A refused write keeps the gateway's reason. Any other rejection, radio
+    failures included, leaves open whether the device got the value.
+    """
+    reason = _step_reason(key, err)
+    if err.translation_key in _SETTING_REFUSED_KEYS:
+        return request_error(err.translation_key, device_id, reason)
+    return request_error("parameter_write_failed", device_id, reason)
 
 
 # Older values a confirmed setting keeps for the protection, at most.
@@ -503,8 +557,12 @@ class OpusGreenNetCoordinator:
         on_auth_failed: Callable[[], None] | None = None,
         generation_check: Callable[[], Awaitable[bool]] | None = None,
         write_access_allowed: Callable[[], bool] | None = None,
+        config_entry_id: str | None = None,
     ) -> None:
         """Initialize the coordinator.
+
+        ``config_entry_id`` links the notice for a device the gateway found but
+        has not taken over to its entry; without it no notice is shown.
 
         ``write_access_allowed`` tells whether device settings may be written
         (the option of the config entry); without it they may.
@@ -516,6 +574,7 @@ class OpusGreenNetCoordinator:
         self.hass = hass
         self.client = client
         self.eag_id = eag_id
+        self._config_entry_id = config_entry_id
         self.devices: dict[str, EnOceanDevice] = {}
         self.gateway_info: JsonObject = {}
         self.gateway_uptime: str | None = None
@@ -544,6 +603,8 @@ class OpusGreenNetCoordinator:
         # Opened stream requests and streams that delivered a document since
         # this coordinator was created (diagnostics only; a reload resets them).
         self.stream_attempts = 0
+        self.stream_limit_rejections = 0
+        self._stream_limited = False
         self.stream_connects = 0
         # Resolved by the stream with its first device list during setup, or
         # failed with the error of the first stream attempt (phase R5).
@@ -558,6 +619,14 @@ class OpusGreenNetCoordinator:
         # One settings write (with its read-back) per device at a time.
         self._setting_locks: dict[str, asyncio.Lock] = {}
         self._probe_task: asyncio.Task[None] | None = None
+        # When learn mode ends, as far as the gateway confirmed its start; None
+        # while it is not known to be on. Shown only, never sent anywhere.
+        self.learn_mode_ends_at: datetime | None = None
+        self._learn_mode_timer: Callable[[], None] | None = None
+        # Incremented before every learn mode request: start and stop may run
+        # in parallel, and only the answer to the newest request changes what
+        # is shown (an older answer arriving later is dropped).
+        self._learn_mode_generation = 0
         self._refresh_task: asyncio.Task[None] | None = None
         # When ``gateway_info`` was last read from the gateway (ISO, UTC).
         self.gateway_info_read_at: str | None = None
@@ -574,6 +643,10 @@ class OpusGreenNetCoordinator:
         # before an outage are never sent after the gateway returns.
         self._outage_generation = 0
         self._unknown_devices: dict[str, float] = {}
+        # Devices the gateway reported as deleted, with the monotonic time of
+        # that report. They stay in ``devices`` and in the registries but are
+        # unavailable until the gateway lists them again.
+        self._deleted_devices: dict[str, float] = {}
         # Confirmed settings per device, protected against the gateway's cached
         # copy of the configuration in a device list (see ``SettingGuard``).
         self._setting_guards: dict[str, dict[str, SettingGuard]] = {}
@@ -710,6 +783,9 @@ class OpusGreenNetCoordinator:
         )
         self._unloaded = True
         self._set_gateway_available(False)
+        for device_id in list(self._deleted_devices):
+            self._clear_device_deleted(device_id)
+        self._cancel_learn_mode_timer()
         for cancel in self._timers:
             cancel()
         self._timers.clear()
@@ -845,6 +921,7 @@ class OpusGreenNetCoordinator:
             "attempts": self.stream_attempts,
             "connects": self.stream_connects,
             "reconnects": max(self.stream_connects - 1, 0),
+            "limit_rejections": self.stream_limit_rejections,
             "radio_queue_depth": self._radio_queue.queue_depth,
         }
 
@@ -859,7 +936,8 @@ class OpusGreenNetCoordinator:
         changes availability. A pause from ``stream_retry_delay`` follows every
         stream; ``failures`` is reset only by a stream that stayed open for at
         least ``STREAM_MIN_HEALTHY_SECONDS``. Rejected credentials end the
-        reader without another attempt.
+        reader without another attempt, and so does a role that may not read
+        the stream (403 on WebUI 2026); that asks for no new login.
         """
         failures = 0
         while self._is_current_stream(generation):
@@ -876,6 +954,7 @@ class OpusGreenNetCoordinator:
                         if connected_at is None:
                             connected_at = monotonic()
                             self._stream_connected = True
+                            self._stream_limited = False
                             self.stream_connects += 1
                             _LOGGER.debug(
                                 "OPUS event stream connected for %s",
@@ -896,6 +975,32 @@ class OpusGreenNetCoordinator:
                     if not self._resolve_first_device_list(err):
                         self._handle_auth_failure()
                 return
+            except OpusPermissionError as err:
+                if self._is_current_stream(generation):
+                    self._stream_connected = False
+                    if not self._resolve_first_device_list(err):
+                        self._set_gateway_available(False)
+                        _LOGGER.warning(
+                            "OPUS gateway %s refused the event stream for the "
+                            "user's role (%s); reload the entry after changing it",
+                            log_eurid(self.eag_id),
+                            err.role or "-",
+                        )
+                return
+            except OpusStreamLimitError as err:
+                self.stream_limit_rejections += 1
+                if not self._stream_limited:
+                    self._stream_limited = True
+                    _LOGGER.warning(
+                        "OPUS gateway %s refused the event stream because too "
+                        "many streams are open (code 8700); retrying in at "
+                        "least %s s. Other clients of the gateway may hold "
+                        "its streams",
+                        log_eurid(self.eag_id),
+                        STREAM_BACKOFF_MAX,
+                    )
+                failures = max(failures, STREAM_LIMIT_FAILURES)
+                self._resolve_first_device_list(err)
             except OpusApiError as err:
                 _LOGGER.debug(
                     "OPUS event stream for %s failed: %s", log_eurid(self.eag_id), err
@@ -952,6 +1057,10 @@ class OpusGreenNetCoordinator:
             self._apply_device_list(document, authoritative=True)
         elif content == "device":
             if (data := as_object(document.get("device"))) is not None:
+                if data.get("deleted") is True:
+                    # A deletion carries no current state (REST API 5.7).
+                    self._mark_device_deleted(data)
+                    return
                 # A single changed device is live feedback, unlike a list.
                 if isinstance(device_id := data.get("deviceId"), str):
                     self._record_confirmed_feedback(
@@ -1084,7 +1193,8 @@ class OpusGreenNetCoordinator:
 
         A plain gateway read without radio traffic, once per refresh interval
         and never with the health probe. Fields the gateway leaves out keep
-        their last value; a reply for another gateway is ignored.
+        their last value, except the setpoint limits (left out = none set); a
+        reply for another gateway is ignored.
         """
         if not self.available:
             return
@@ -1107,7 +1217,13 @@ class OpusGreenNetCoordinator:
             )
             return
         versions = self._gateway_versions()
-        self.gateway_info = {**self.gateway_info, **info}
+        gateway_info = {**self.gateway_info, **info}
+        # The gateway leaves a setpoint limit out when none is set (REST API
+        # 4.1): a missing limit in a valid reply lifts it, unlike other fields.
+        for key in GATEWAY_SETPOINT_LIMITS:
+            if key not in info:
+                gateway_info.pop(key, None)
+        self.gateway_info = gateway_info
         self.gateway_info_read_at = dt_util.utcnow().isoformat()
         if self._gateway_versions() != versions:
             self._log_gateway_versions()
@@ -1207,8 +1323,26 @@ class OpusGreenNetCoordinator:
         device_id = data.get("deviceId")
         if not isinstance(device_id, str) or not device_id:
             return
-        self._unknown_devices.pop(device_id, None)
+        if (deleted_at := self._deleted_devices.get(device_id)) is not None:
+            if requested_at is not None and requested_at < deleted_at:
+                # A list requested before the deletion is older than it.
+                return
+            self._clear_device_deleted(device_id)
+            _LOGGER.info("Device %s is listed by the gateway again", device_id)
         existing = self.devices.get(device_id)
+        if (
+            existing is None
+            and data.get("operable") is False
+            and not self._is_registered_device(device_id)
+        ):
+            # Found by the gateway but not yet taken over in its web interface
+            # (REST API 5.3, 5.4): no new device in Home Assistant. A missing
+            # field keeps today's behaviour; a registered device stays.
+            _LOGGER.debug("Skipping OPUS device %s: not operable yet", device_id)
+            self._offer_adoption(device_id, data)
+            return
+        self._withdraw_adoption(device_id)
+        self._unknown_devices.pop(device_id, None)
         listed = EnOceanDevice(
             device_id=device_id,
             friendly_id=protocol.metadata_text(data.get("friendlyId")) or device_id,
@@ -1280,6 +1414,128 @@ class OpusGreenNetCoordinator:
         else:
             self._dispatch_state(device)
 
+    def device_deleted_on_gateway(self, device_id: str) -> bool:
+        """Return whether the gateway reported this device as deleted."""
+        return device_id in self._deleted_devices
+
+    @callback
+    def _mark_device_deleted(self, data: JsonObject) -> None:
+        """Make a device the gateway deleted unavailable and explain why.
+
+        Nothing is removed: registry entries, unique IDs and entity IDs stay
+        until the user deletes the device in Home Assistant. Nothing is sent
+        to the gateway.
+        """
+        device_id = data.get("deviceId")
+        if (
+            not isinstance(device_id, str)
+            or (device := self.devices.get(device_id)) is None
+        ):
+            _LOGGER.debug("Ignoring deletion of unknown OPUS device %r", device_id)
+            return
+        if device_id not in self._deleted_devices:
+            _LOGGER.warning(
+                "Device %s (%s) was deleted at the gateway; its entities stay "
+                "unavailable until the gateway lists it again or it is deleted "
+                "in Home Assistant",
+                device.friendly_id,
+                device_id,
+            )
+        self._deleted_devices[device_id] = monotonic()
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            self._deleted_issue_id(device_id),
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_DEVICE_DELETED,
+            translation_placeholders={
+                "device_name": device.friendly_id,
+                "device_id": device_id,
+            },
+        )
+        async_dispatcher_send(self.hass, f"{SIGNAL_AVAILABILITY_UPDATE}_{self.eag_id}")
+
+    @callback
+    def _clear_device_deleted(self, device_id: str) -> None:
+        """Forget a deletion report and its notice."""
+        if self._deleted_devices.pop(device_id, None) is None:
+            return
+        ir.async_delete_issue(self.hass, DOMAIN, self._deleted_issue_id(device_id))
+        async_dispatcher_send(self.hass, f"{SIGNAL_AVAILABILITY_UPDATE}_{self.eag_id}")
+
+    def _deleted_issue_id(self, device_id: str) -> str:
+        return f"{ISSUE_DEVICE_DELETED}_{self.eag_id}_{device_id}"
+
+    def _adoption_issue_id(self, device_id: str) -> str | None:
+        if self._config_entry_id is None:
+            return None
+        return f"{ISSUE_NEW_DEVICE}_{self._config_entry_id}_{device_id}"
+
+    @callback
+    def _offer_adoption(self, device_id: str, data: JsonObject) -> None:
+        """Show a found, not yet adopted device under Repairs.
+
+        The notice is not persistent: every device list decides again. Its fix
+        flow takes the device over after a confirmation; showing it sends
+        nothing to the gateway.
+        """
+        if (issue_id := self._adoption_issue_id(device_id)) is None:
+            return
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id,
+            data={
+                ISSUE_DATA_CONFIG_ENTRY_ID: self._config_entry_id,
+                ISSUE_DATA_DEVICE_ID: device_id,
+            },
+            is_fixable=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_NEW_DEVICE,
+            translation_placeholders={
+                "device_id": device_id,
+                "name": protocol.metadata_text(data.get("friendlyId")) or device_id,
+            },
+        )
+
+    @callback
+    def _withdraw_adoption(self, device_id: str) -> None:
+        """Clear the notice once the device is operable or known."""
+        if (issue_id := self._adoption_issue_id(device_id)) is not None:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+
+    async def async_adopt_device(self, device_id: str, friendly_id: str) -> None:
+        """Take over a device the gateway found (REST API 5.4).
+
+        One ``POST /devices/{id}`` with ``operable: true`` and the required
+        ``friendlyId``, nothing else: the gateway answers an unknown field with
+        code 2005. It is sent once and never repeated, whatever the outcome.
+        The device object in the answer is applied like a device list; without
+        one the next device list adds the device.
+        """
+        path = OpusGatewayClient.device_path(device_id)
+        body = {"device": {"operable": True, "friendlyId": friendly_id}}
+        answer = await self._async_radio_request(
+            device_id,
+            lambda: self.client.async_post(path, body),
+            priority=PRIORITY_COMMAND,
+            kind="device_adoption",
+            values={"friendlyId": friendly_id},
+        )
+        adopted = as_object(answer.get("device"))
+        if adopted is not None and adopted.get("deviceId") == device_id:
+            self._apply_device_object(adopted, authoritative=False)
+
+    def _is_registered_device(self, device_id: str) -> bool:
+        """Return whether Home Assistant already has this child device."""
+        return (
+            dr.async_get(self.hass).async_get_device(
+                identifiers={(DOMAIN, f"{self.eag_id}_{device_id}")}
+            )
+            is not None
+        )
+
     @callback
     def _note_position_origin(
         self, device: EnOceanDevice, functions: Sequence[WireFunction], origin: str
@@ -1340,6 +1596,7 @@ class OpusGreenNetCoordinator:
     @callback
     def async_forget_device(self, device_id: str) -> None:
         """Discard only this child's state and queued work, without gateway writes."""
+        self._clear_device_deleted(device_id)
         for did, channel_id in list(self._cover_movements):
             if did == device_id:
                 self._clear_cover_movement(did, channel_id, notify=False)
@@ -1433,6 +1690,9 @@ class OpusGreenNetCoordinator:
         direction = telegram.get("direction")
         if not isinstance(device_id, str) or direction not in ("from", "to"):
             return
+        if (session_end := protocol.reman_session_end(telegram)) is not None:
+            self._apply_reman_session_end(device_id, session_end)
+            return
         is_outbound = direction == "to"
         if is_outbound and self._command_waiters.get(device_id):
             return
@@ -1510,6 +1770,38 @@ class OpusGreenNetCoordinator:
                 self._schedule_reconciliation_queries(
                     device_id, channel_id, fields=fields
                 )
+
+    def _apply_reman_session_end(
+        self, device_id: str, session_end: protocol.RemanSessionEnd
+    ) -> None:
+        """Record how a remote management session with a device ended.
+
+        The gateway reports the end once per session. It tells how a settings
+        read or write over the radio ended, for example one whose HTTP answer
+        was unclear; it is no state of the device, so channels, signal and
+        last-seen time stay as they are and nothing is sent again. A device
+        this integration does not know is not looked up for it.
+        """
+        device = self.devices.get(device_id)
+        if device is None:
+            return
+        outcome = session_end.result or "unknown"
+        self._journal(device_id, "reman_session", outcome=outcome, dbm=session_end.dbm)
+        _LOGGER.debug(
+            "OPUS remote management session for %s ended: %s (dbm %s)",
+            device_id,
+            outcome,
+            session_end.dbm,
+        )
+        if session_end.result is None:
+            # An unknown status says nothing; the known result stays.
+            return
+        device.reman_session = RemanSession(
+            result=session_end.result,
+            dbm=session_end.dbm,
+            ended_at=dt_util.utcnow(),
+        )
+        self._dispatch_state(device)
 
     def _is_own_echo(
         self, device_id: str, functions: Sequence[WireFunction], now: float
@@ -1994,12 +2286,16 @@ class OpusGreenNetCoordinator:
             return request_error("request_timeout", device_id)
         if isinstance(err, OpusConnectionError):
             return request_error("gateway_unavailable", device_id)
-        reason = err.reason if isinstance(err, OpusResponseError) else str(err)
+        key = "request_rejected"
+        if isinstance(err, OpusResponseError):
+            reason = err.reason
+            if err.gateway_code is not None:
+                key = GATEWAY_ERROR_KEYS.get(err.gateway_code, key)
+        else:
+            reason = str(err)
         # The reason is shown in the UI and kept as the device's last command
         # error (diagnostics): the gateway text may name the gateway.
-        return request_error(
-            "request_rejected", device_id, self.mask_gateway_identifiers(reason)
-        )
+        return request_error(key, device_id, self.mask_gateway_identifiers(reason))
 
     def _check_request_valid(self, device_id: str, generation: tuple[int, int]) -> None:
         outage, device_generation = generation
@@ -2274,7 +2570,7 @@ class OpusGreenNetCoordinator:
                     before_send=snapshot_feedback,
                 )
             except HomeAssistantError as err:
-                if err.translation_key == "request_rejected" and device is not None:
+                if err.translation_key in REQUEST_REJECTED_KEYS and device is not None:
                     device.last_command_error = (
                         err.translation_placeholders or {}
                     ).get("reason") or "rejected"
@@ -2564,6 +2860,22 @@ class OpusGreenNetCoordinator:
                 translation_placeholders={"device_id": device_id},
             )
 
+    async def async_add_device(self, iot_label: str, friendly_id: str) -> None:
+        """Create a device on the gateway from its IoT label (REST API 5.4).
+
+        The request is sent once and never repeated: after a timeout the gateway
+        may already have created the device. The label carries the device's
+        remote management code, so it is neither logged nor kept. Nothing is
+        added here; the gateway's own device documents decide what appears.
+        """
+        self._require_write_access(friendly_id)
+        body = {"device": {"iotLabel": iot_label, "friendlyId": friendly_id}}
+        try:
+            await self.client.async_post("/devices", body)
+        except OpusAuthError:
+            self._handle_auth_failure()
+            raise
+
     async def async_set_device_configuration(
         self, device_id: str, config: WireMapping
     ) -> None:
@@ -2595,6 +2907,95 @@ class OpusGreenNetCoordinator:
     def _note_setting_write(self, device_id: str) -> None:
         """Count a configuration write step of a device (see ``_setting_writes``)."""
         self._setting_writes[device_id] = self._setting_writes.get(device_id, 0) + 1
+
+    async def async_set_learn_mode(self, active: bool) -> None:
+        """Start or end the learn mode of the gateway.
+
+        One ``POST /system/receiveMode`` (REST API 4.1), never repeated and
+        without ``baseId``. Only a ``receiveMode`` the gateway reports in its
+        answer changes what is shown: ``learnMode`` shows the end 180 seconds
+        from now, ``normalMode`` clears it. Without such an answer the shown
+        state stays and the outcome is reported as unclear; learn mode ends by
+        itself anyway. The answer to an older request (a newer press was sent
+        meanwhile) and any answer after unloading change nothing shown.
+        """
+        if not protocol.learn_mode_supported(self.gateway_info.get("version")):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="learn_mode_not_supported"
+            )
+        if self._write_access_allowed is not None and not self._write_access_allowed():
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="learn_mode_write_access_disabled",
+            )
+        wanted = "learnMode" if active else "normalMode"
+        self._learn_mode_generation += 1
+        generation = self._learn_mode_generation
+        try:
+            document = await self.client.async_post(
+                RECEIVE_MODE_PATH, {"receiveMode": wanted}
+            )
+        except (OpusTimeoutError, OpusConnectionError) as err:
+            # The gateway may have taken it: nothing is sent again.
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="learn_mode_unclear"
+            ) from err
+        except OpusApiError as err:
+            if isinstance(err, OpusAuthError):
+                self._handle_auth_failure()
+            reason = err.reason if isinstance(err, OpusResponseError) else str(err)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="learn_mode_rejected",
+                translation_placeholders={
+                    "reason": self.mask_gateway_identifiers(reason)
+                },
+            ) from err
+        if self._unloaded or generation != self._learn_mode_generation:
+            return
+        reported = document.get("receiveMode")
+        if reported == "learnMode":
+            self._show_learn_mode(dt_util.utcnow() + LEARN_MODE_DURATION)
+        elif reported == "normalMode":
+            self._show_learn_mode(None)
+        else:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="learn_mode_unclear"
+            )
+        if reported != wanted:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="learn_mode_rejected",
+                translation_placeholders={"reason": str(reported)},
+            )
+
+    @callback
+    def _show_learn_mode(self, ends_at: datetime | None) -> None:
+        """Show when learn mode ends and clear it at that moment."""
+        self._cancel_learn_mode_timer()
+        self.learn_mode_ends_at = ends_at
+        if ends_at is not None:
+
+            @callback
+            def _ended(_now: datetime) -> None:
+                # A timer of an earlier start never ends a restarted learn mode.
+                if self.learn_mode_ends_at is not ends_at:
+                    return
+                self._learn_mode_timer = None
+                self.learn_mode_ends_at = None
+                async_dispatcher_send(
+                    self.hass, f"{SIGNAL_LEARN_MODE_UPDATE}_{self.eag_id}"
+                )
+
+            self._learn_mode_timer = async_call_later(
+                self.hass, LEARN_MODE_DURATION.total_seconds(), _ended
+            )
+        async_dispatcher_send(self.hass, f"{SIGNAL_LEARN_MODE_UPDATE}_{self.eag_id}")
+
+    def _cancel_learn_mode_timer(self) -> None:
+        if self._learn_mode_timer is not None:
+            self._learn_mode_timer()
+            self._learn_mode_timer = None
 
     async def async_reread_device_settings(
         self, device_id: str, *, priority: int = PRIORITY_QUERY
@@ -2894,8 +3295,10 @@ class OpusGreenNetCoordinator:
 
         A rejection by the gateway says different things for the two steps: a
         rejected write means the device may or may not have the value
-        (``parameter_write_failed``), a rejected read-back means the write was
-        accepted and the value may be stored (``parameter_read_back_failed``).
+        (``parameter_write_failed``), unless the gateway refused it as invalid
+        (its own message, see ``_write_step_error``); a rejected read-back
+        means the write was accepted and the value may be stored
+        (``parameter_read_back_failed``).
         A read-back that fails otherwise is ``parameter_not_confirmed``; a
         failed write keeps its own message. Neither step is repeated. The
         caller holds the device's setting lock.
@@ -2907,18 +3310,16 @@ class OpusGreenNetCoordinator:
                     {"configuration": {"parameters": [{"key": key, "value": value}]}},
                 )
             except HomeAssistantError as err:
-                # A rejected write: whether the device got the value is unknown.
-                if err.translation_key != "request_rejected":
+                # A rejected write: refused, or unknown whether the device got it.
+                if err.translation_key not in REQUEST_REJECTED_KEYS:
                     raise
-                raise request_error(
-                    "parameter_write_failed", device_id, _step_reason(key, err)
-                ) from err
+                raise _write_step_error(device_id, key, err) from err
             try:
                 return await self.async_get_device_configuration(device_id)
             except HomeAssistantError as err:
                 # Written, but the outcome could not be read back. A rejected
                 # read-back means the write was accepted and may be stored.
-                if err.translation_key == "request_rejected":
+                if err.translation_key in REQUEST_REJECTED_KEYS:
                     raise request_error(
                         "parameter_read_back_failed",
                         device_id,
@@ -2989,17 +3390,13 @@ class OpusGreenNetCoordinator:
                     values={KEY_REPEATER_STATE: option},
                 )
             except HomeAssistantError as err:
-                if err.translation_key != "request_rejected":
+                if err.translation_key not in REQUEST_REJECTED_KEYS:
                     raise
-                raise request_error(
-                    "parameter_write_failed",
-                    device_id,
-                    _step_reason(KEY_REPEATER_STATE, err),
-                ) from err
+                raise _write_step_error(device_id, KEY_REPEATER_STATE, err) from err
             try:
                 document = await self.async_get_repeater_state(device_id)
             except HomeAssistantError as err:
-                if err.translation_key != "request_rejected":
+                if err.translation_key not in REQUEST_REJECTED_KEYS:
                     raise
                 raise request_error(
                     "parameter_read_back_failed",
@@ -3027,6 +3424,30 @@ class OpusGreenNetCoordinator:
             priority=PRIORITY_QUERY,
             kind="parameters_read",
         )
+
+    async def async_get_device_key_overrides(self, device_id: str) -> JsonObject:
+        """Read the measurement corrections of a device (read only).
+
+        Factor, offset, decimal places and unit per measurement, as stored on
+        the gateway. Read only when asked and only from gateway firmware
+        2.1.002 on; older or unknown firmware is refused before any request. A
+        write would replace the whole list and is not offered here.
+        """
+        if not protocol.key_overrides_supported(self.gateway_info.get("version")):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="key_overrides_not_supported",
+            )
+        path = OpusGatewayClient.device_path(device_id, "keyOverrides")
+        # Queued like a radio request: the documentation does not say whether
+        # the gateway asks the device, so this read never overlaps one.
+        document = await self._async_radio_request(
+            device_id,
+            lambda: self.client.async_get(path, timeout=RECOM_TIMEOUT),
+            priority=PRIORITY_QUERY,
+            kind="key_overrides_read",
+        )
+        return {"keyOverrides": protocol.key_overrides(document)}
 
     async def async_get_device_link_tables(self, device_id: str) -> JsonObject:
         """Read the link tables stored on a device (read only).

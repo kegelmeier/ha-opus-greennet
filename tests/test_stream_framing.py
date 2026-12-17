@@ -1,8 +1,10 @@
 """Phase 3: line-delimited (NDJSON) event stream with fallback.
 
 Hardware evidence (OPUS-IQ-DOT 1.21.30, phase 2): ``delimited=newLine`` writes
-one document per line ending in CRLF. The fake gateway reproduces that and the
-legacy format; none of this replaces a hardware check of other firmware.
+one document per line ending in CRLF. The REST API documentation (section 5.7,
+firmware 2.1.002 and later) pairs it with ``output=singleLine``; its default
+``output=formatted`` pretty-prints. The fake gateway reproduces these formats;
+none of this replaces a hardware check of other firmware.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from custom_components.opus_greennet.api import (
 from tests.fake_gateway import FakeGateway, device_object, telegram
 from tests.ha_helpers import setup_bridge, wait_for_entity, wait_until
 
-QUERY = "delimited=newLine"
+QUERY = "delimited=newLine&output=singleLine"
 SWITCH = "050BF714"
 
 
@@ -151,6 +153,60 @@ async def test_stream_requests_line_framing_by_default(
     gateway.close_after_snapshot = True
     await _drain(_client(session, gateway))
     assert gateway.stream_queries == [QUERY]
+
+
+async def test_line_framing_asks_for_single_line_output(
+    session: aiohttp.ClientSession, gateway: FakeGateway
+) -> None:
+    """REST API 5.7: ``delimited=newLine`` together with ``output=singleLine``."""
+    gateway.stream_framing = "ndjson"
+    gateway.devices = [device_object("DEV1", "F6-02-01")]
+    press = telegram("DEV1", [{"key": "buttonAI", "value": "pressed"}])
+    client = _client(session, gateway)
+    received = await _collect(client, gateway, [press])
+    assert received == [gateway.devices_document(), press]
+    assert gateway.stream_queries == [QUERY]
+    assert client.stream_framing == "line"
+
+
+async def test_refused_single_line_output_falls_back_to_the_plain_stream(
+    session: aiohttp.ClientSession, gateway: FakeGateway
+) -> None:
+    """Firmware that refuses only the added ``output`` uses the existing fallback."""
+    gateway.stream_framing = "reject"
+    gateway.reject_parameter = "output"
+    gateway.close_after_snapshot = True
+    gateway.devices = [device_object("DEV1", "D2-01-01")]
+    client = _client(session, gateway)
+    assert await _drain(client) == [gateway.devices_document()]
+    assert gateway.stream_queries == [QUERY, ""]
+    assert client.stream_framing == "plain"
+
+
+async def test_multi_line_documents_without_single_line_output(
+    session: aiohttp.ClientSession, gateway: FakeGateway
+) -> None:
+    """A gateway that ignores ``output=singleLine`` and pretty-prints each
+    newline-delimited document still yields every document exactly once."""
+    gateway.stream_framing = "formatted"
+    gateway.devices = [device_object("DEV1", "F6-02-01")]
+    press = telegram("DEV1", [{"key": "buttonAI", "value": "pressed"}])
+    other = {"header": {"content": "device"}, "device": {"text": "é\n€"}}
+    pretty_press = json.dumps(press, indent=2)
+    assert "\n" in pretty_press  # the document spans several lines
+    client = _client(session, gateway)
+    received = await _collect(
+        client,
+        gateway,
+        [
+            pretty_press,
+            pretty_press,  # identical presses stay two documents
+            json.dumps(other, ensure_ascii=False, indent=2),
+        ],
+    )
+    assert received == [gateway.devices_document(), press, press, other]
+    assert gateway.stream_queries == [QUERY]
+    assert client.stream_framing == "line"
 
 
 @pytest.mark.parametrize("framing", ["legacy", "ndjson"])
