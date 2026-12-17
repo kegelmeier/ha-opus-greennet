@@ -144,8 +144,13 @@ SIGNAL_DEVICE_STATE_UPDATE = f"{DOMAIN}_device_state_update"
 SIGNAL_AVAILABILITY_UPDATE = f"{DOMAIN}_availability_update"
 SIGNAL_GATEWAY_UPTIME_UPDATE = f"{DOMAIN}_gateway_uptime_update"
 SIGNAL_GATEWAY_INFO_UPDATE = f"{DOMAIN}_gateway_info_update"
+SIGNAL_LEARN_MODE_UPDATE = f"{DOMAIN}_learn_mode_update"
 
 GATEWAY_HEALTH_INTERVAL = timedelta(seconds=60)
+# Learn mode of the gateway (REST API 4.1, firmware 1.21 or newer): it ends
+# by itself after 180 seconds, and every start restarts the 180 seconds.
+RECEIVE_MODE_PATH = "/system/receiveMode"
+LEARN_MODE_DURATION = timedelta(seconds=180)
 # A gateway of the earlier generation that fails this many health probes in a
 # row is asked whether a WebUI 2026 gateway answers at its address now (it was
 # updated). The question is repeated at most this often; it sends no
@@ -606,6 +611,14 @@ class OpusGreenNetCoordinator:
         # One settings write (with its read-back) per device at a time.
         self._setting_locks: dict[str, asyncio.Lock] = {}
         self._probe_task: asyncio.Task[None] | None = None
+        # When learn mode ends, as far as the gateway confirmed its start; None
+        # while it is not known to be on. Shown only, never sent anywhere.
+        self.learn_mode_ends_at: datetime | None = None
+        self._learn_mode_timer: Callable[[], None] | None = None
+        # Incremented before every learn mode request: start and stop may run
+        # in parallel, and only the answer to the newest request changes what
+        # is shown (an older answer arriving later is dropped).
+        self._learn_mode_generation = 0
         self._refresh_task: asyncio.Task[None] | None = None
         # When ``gateway_info`` was last read from the gateway (ISO, UTC).
         self.gateway_info_read_at: str | None = None
@@ -764,6 +777,7 @@ class OpusGreenNetCoordinator:
         self._set_gateway_available(False)
         for device_id in list(self._deleted_devices):
             self._clear_device_deleted(device_id)
+        self._cancel_learn_mode_timer()
         for cancel in self._timers:
             cancel()
         self._timers.clear()
@@ -2807,6 +2821,95 @@ class OpusGreenNetCoordinator:
     def _note_setting_write(self, device_id: str) -> None:
         """Count a configuration write step of a device (see ``_setting_writes``)."""
         self._setting_writes[device_id] = self._setting_writes.get(device_id, 0) + 1
+
+    async def async_set_learn_mode(self, active: bool) -> None:
+        """Start or end the learn mode of the gateway.
+
+        One ``POST /system/receiveMode`` (REST API 4.1), never repeated and
+        without ``baseId``. Only a ``receiveMode`` the gateway reports in its
+        answer changes what is shown: ``learnMode`` shows the end 180 seconds
+        from now, ``normalMode`` clears it. Without such an answer the shown
+        state stays and the outcome is reported as unclear; learn mode ends by
+        itself anyway. The answer to an older request (a newer press was sent
+        meanwhile) and any answer after unloading change nothing shown.
+        """
+        if not protocol.learn_mode_supported(self.gateway_info.get("version")):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="learn_mode_not_supported"
+            )
+        if self._write_access_allowed is not None and not self._write_access_allowed():
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="learn_mode_write_access_disabled",
+            )
+        wanted = "learnMode" if active else "normalMode"
+        self._learn_mode_generation += 1
+        generation = self._learn_mode_generation
+        try:
+            document = await self.client.async_post(
+                RECEIVE_MODE_PATH, {"receiveMode": wanted}
+            )
+        except (OpusTimeoutError, OpusConnectionError) as err:
+            # The gateway may have taken it: nothing is sent again.
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="learn_mode_unclear"
+            ) from err
+        except OpusApiError as err:
+            if isinstance(err, OpusAuthError):
+                self._handle_auth_failure()
+            reason = err.reason if isinstance(err, OpusResponseError) else str(err)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="learn_mode_rejected",
+                translation_placeholders={
+                    "reason": self.mask_gateway_identifiers(reason)
+                },
+            ) from err
+        if self._unloaded or generation != self._learn_mode_generation:
+            return
+        reported = document.get("receiveMode")
+        if reported == "learnMode":
+            self._show_learn_mode(dt_util.utcnow() + LEARN_MODE_DURATION)
+        elif reported == "normalMode":
+            self._show_learn_mode(None)
+        else:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="learn_mode_unclear"
+            )
+        if reported != wanted:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="learn_mode_rejected",
+                translation_placeholders={"reason": str(reported)},
+            )
+
+    @callback
+    def _show_learn_mode(self, ends_at: datetime | None) -> None:
+        """Show when learn mode ends and clear it at that moment."""
+        self._cancel_learn_mode_timer()
+        self.learn_mode_ends_at = ends_at
+        if ends_at is not None:
+
+            @callback
+            def _ended(_now: datetime) -> None:
+                # A timer of an earlier start never ends a restarted learn mode.
+                if self.learn_mode_ends_at is not ends_at:
+                    return
+                self._learn_mode_timer = None
+                self.learn_mode_ends_at = None
+                async_dispatcher_send(
+                    self.hass, f"{SIGNAL_LEARN_MODE_UPDATE}_{self.eag_id}"
+                )
+
+            self._learn_mode_timer = async_call_later(
+                self.hass, LEARN_MODE_DURATION.total_seconds(), _ended
+            )
+        async_dispatcher_send(self.hass, f"{SIGNAL_LEARN_MODE_UPDATE}_{self.eag_id}")
+
+    def _cancel_learn_mode_timer(self) -> None:
+        if self._learn_mode_timer is not None:
+            self._learn_mode_timer()
+            self._learn_mode_timer = None
 
     async def async_reread_device_settings(
         self, device_id: str, *, priority: int = PRIORITY_QUERY

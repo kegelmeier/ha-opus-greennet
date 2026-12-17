@@ -280,6 +280,9 @@
       "gateway_uptime": {
         "name": "Uptime"
       },
+      "learn_mode_end": {
+        "name": "Learn mode ends"
+      },
       "gateway_eurid": {
         "name": "EURID"
       },
@@ -662,6 +665,12 @@
       },
       "read_settings": {
         "name": "Read settings"
+      },
+      "learn_mode_start": {
+        "name": "Start learn mode"
+      },
+      "learn_mode_stop": {
+        "name": "Stop learn mode"
       }
     },
     "event": {
@@ -922,6 +931,18 @@
     },
     "write_access_disabled": {
       "message": "{device_id}: Not written. Write access to device settings is not enabled. Enable it under Settings → Devices & services → Opus GreenNet → Configure."
+    },
+    "learn_mode_not_supported": {
+      "message": "Learn mode is only available from gateway firmware 1.21 on."
+    },
+    "learn_mode_write_access_disabled": {
+      "message": "Learn mode not changed. Write access to device settings is not enabled. Enable it under Settings → Devices & services → Opus GreenNet → Configure."
+    },
+    "learn_mode_rejected": {
+      "message": "The gateway did not change the learn mode: {reason}"
+    },
+    "learn_mode_unclear": {
+      "message": "The gateway did not confirm the learn mode. Whether it is on is unknown; it ends by itself after at most 180 seconds. Nothing was sent again."
     },
     "setting_conflict_upper_limit_below_lower_limit": {
       "message": "{device_id}: Not written. The upper dimming limit would be lower than the lower dimming limit. Change the other setting first, or press Read settings if a shown value is outdated."

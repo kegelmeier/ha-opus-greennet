@@ -718,6 +718,31 @@ battery percentage is invented when the gateway publishes none.
   was lifted since the last read; a lower limit above the upper one is
   ignored. The limits are documented for gateway firmware 2.1.002 or later.
 
+## Gateway learn mode
+
+Only for gateway firmware 1.21 or newer (the version the gateway reports in
+its system information); older firmware gets none of these entities. The REST
+API documentation describes learn mode for firmware 2.1.002; on 1.21.30,
+starting and ending it with the same request was checked on a gateway. Other
+1.21 versions were not checked. The gateway
+device then has:
+
+- **Start learn mode** (button, configuration): the gateway accepts teach-in
+  telegrams of new devices. Learn mode ends by itself after 180 seconds; a
+  second press starts the 180 seconds again.
+- **Stop learn mode** (button, configuration): ends learn mode at once.
+- **Learn mode ends** (sensor, diagnostic): when learn mode ends; Home
+  Assistant shows the time left. It is set only when the gateway's answer
+  reports `learnMode`, cleared when it reports `normalMode` or when the 180
+  seconds are over, and empty after a restart of Home Assistant.
+
+Both buttons send one request each (`POST /system/receiveMode`, REST API 4.1)
+and never repeat it. Without an answer the outcome is reported as unknown and
+the sensor keeps what it showed. The buttons are refused (nothing is sent) while
+write access to device settings is off. The integration never sets the `baseId`
+parameter, so the gateway keeps its default for the sender address of newly
+taught-in devices. Adopting or naming a taught-in device is not part of this.
+
 ## Newly found devices
 
 The gateway's device list can also hold devices it has found but that were not

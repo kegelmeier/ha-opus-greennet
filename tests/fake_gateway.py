@@ -82,7 +82,9 @@ class FakeGateway:
     string of every stream request) and ``drop_connection`` (paths whose request
     the gateway reads and records, then answers by closing the connection
     without a response, like a gateway that goes down right after taking a
-    command).
+    command). ``receive_mode`` is the receive mode of ``/system/receiveMode``
+    (REST API 4.1) and ``receive_mode_queries`` the query string of every
+    request to it.
     """
 
     def __init__(self, eurid: str = EURID, password: str = PASSWORD) -> None:
@@ -112,6 +114,8 @@ class FakeGateway:
         self.reject_status = 400
         self.reject_parameter = "delimited"
         self.stream_queries: list[str] = []
+        self.receive_mode = "normalMode"
+        self.receive_mode_queries: list[str] = []
         self.snapshot_delay = 0.0
         # Real gateways stream the device list without ``configuration``
         # (phase 21 hardware diagnostics); GET /devices carries it.
@@ -223,6 +227,8 @@ class FakeGateway:
         path = f"/{request.match_info['path']}"
         body = await request.json() if request.can_read_body else None
         self.requests.append((request.method, path, body))
+        if path == "/system/receiveMode":
+            self.receive_mode_queries.append(request.query_string)
         if path in self.drop_connection and request.transport is not None:
             request.transport.close()
             return web.Response(status=500)
@@ -288,6 +294,17 @@ class FakeGateway:
             }
         if path == "/devices":
             return self.devices_document()
+        if path == "/system/receiveMode":
+            # REST API 4.1: the body has no envelope; only these two values.
+            if method == "POST":
+                mode = (body or {}).get("receiveMode")
+                if mode not in ("learnMode", "normalMode"):
+                    return {"header": {"httpStatus": 400, "code": 2005}}
+                self.receive_mode = mode
+            return {
+                "header": {**ok, "content": "receiveMode"},
+                "receiveMode": self.receive_mode,
+            }
         parts = path.strip("/").split("/")
         if len(parts) >= 2 and parts[0] == "devices":
             device = next((d for d in self.devices if d["deviceId"] == parts[1]), None)

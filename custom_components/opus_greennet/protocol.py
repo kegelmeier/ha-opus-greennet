@@ -687,3 +687,30 @@ def command_signature(functions: Sequence[WireFunction]) -> frozenset[object]:
             )
         )
     return frozenset(signature)
+
+
+# Gateway firmware from which the learn mode (``/system/receiveMode``, REST API
+# 4.1) is offered. The REST API documents it for firmware 2.1.002 and newer;
+# on 1.21.30 learnMode and normalMode were switched and read back with the
+# same body (2026-12-17). Other 1.21.x versions are assumed to behave alike.
+LEARN_MODE_MIN_FIRMWARE = (1, 21, 0)
+# The first three dot-separated numbers of the version text, wherever they
+# start: a gateway reports for example "OPUS-IQ-DOT v1.21.30_2025-07-31T10:52:05Z"
+# (firmware 1.21.30, read 2026-12-17).
+_FIRMWARE_VERSION = re.compile(r"(?<![\d.])(\d+)\.(\d+)\.(\d+)")
+
+
+def learn_mode_supported(version: object) -> bool:
+    """Return whether the reported firmware version documents the learn mode.
+
+    The first three dot-separated numbers of the text are the firmware
+    (``OPUS-IQ-DOT v1.21.30_…`` or ``2.1.002``); a text without them is
+    treated as an older or unknown firmware.
+    """
+    if not isinstance(version, str):
+        return False
+    match = _FIRMWARE_VERSION.search(version)
+    if match is None:
+        return False
+    found = tuple(int(part) for part in match.groups())
+    return found >= LEARN_MODE_MIN_FIRMWARE
