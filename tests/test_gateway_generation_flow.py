@@ -44,6 +44,7 @@ from custom_components.opus_greennet.discovery import (
     GatewayEndpoint,
     async_detect_webui_2026,
     async_read_gateway_id,
+    gateway_login_state,
 )
 
 EAG_ID = "AABB0011"
@@ -488,7 +489,11 @@ async def test_setup_builds_the_client_of_the_entry_generation(hass):
     assert created == [
         (
             ("192.168.1.5", 443, "installateur", "old-password"),
-            {"generation": "webui2026", "fingerprint": FINGERPRINT},
+            {
+                "generation": "webui2026",
+                "fingerprint": FINGERPRINT,
+                "login_state": gateway_login_state(hass, "192.168.1.5", 443),
+            },
         )
     ]
 
@@ -639,6 +644,9 @@ async def test_reading_the_identity_uses_the_generation_of_the_data(hass):
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             created.append(kwargs)
 
+        async def async_logout(self) -> None:
+            pass
+
         async def async_get(self, path: str) -> dict[str, Any]:
             return {"systemInfo": {"eurid": "aabb0011"}}
 
@@ -661,8 +669,12 @@ async def test_reading_the_identity_uses_the_generation_of_the_data(hass):
         )
 
     assert created == [
-        {"generation": "legacy", "fingerprint": None},
-        {"generation": "webui2026", "fingerprint": FINGERPRINT},
+        {"generation": "legacy", "fingerprint": None, "login_state": None},
+        {
+            "generation": "webui2026",
+            "fingerprint": FINGERPRINT,
+            "login_state": gateway_login_state(hass, data["host"], 443),
+        },
     ]
 
 

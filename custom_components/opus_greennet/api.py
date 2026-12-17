@@ -31,6 +31,7 @@ import re
 import ssl
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import aclosing
+from dataclasses import dataclass, field
 from math import ceil, isfinite
 from time import monotonic
 from typing import Final
@@ -566,6 +567,14 @@ class PriorityLock:
         self._locked = False
 
 
+@dataclass(slots=True)
+class GatewayLoginState:
+    """Serialize login attempts and respect HTTP 429 across client lifetimes."""
+
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    blocked_until: float = 0.0
+
+
 class OpusGatewayClient:
     """HTTP access to one gateway.
 
@@ -587,6 +596,7 @@ class OpusGatewayClient:
         *,
         generation: str = GENERATION_LEGACY,
         fingerprint: str | None = None,
+        login_state: GatewayLoginState | None = None,
     ) -> None:
         self._session = session
         self._line_framing_rejected = False
@@ -599,9 +609,7 @@ class OpusGatewayClient:
         self._token: str | None = None
         self._role: str | None = None
         self._logged_out = False
-        self._login_lock = asyncio.Lock()
-        # Monotonic time before which no login is sent (HTTP 429).
-        self._login_blocked_until = 0.0
+        self._login_state = login_state or GatewayLoginState()
         self._pin: aiohttp.Fingerprint | None = None
         if generation == GENERATION_WEBUI_2026:
             self._base_url = f"https://{url_host}:{port}"
@@ -640,7 +648,7 @@ class OpusGatewayClient:
             # A new login would open a session that nothing ends any more.
             raise _logged_out_error()
         if self._token is None:
-            async with self._login_lock:
+            async with self._login_state.lock:
                 # A request that waited for the lock may find a logout.
                 if self._has_logged_out():
                     raise _logged_out_error()
@@ -657,7 +665,7 @@ class OpusGatewayClient:
 
     def _raise_if_login_blocked(self) -> None:
         """Refuse to log in while the gateway's waiting time runs (HTTP 429)."""
-        remaining = self._login_blocked_until - monotonic()
+        remaining = self._login_state.blocked_until - monotonic()
         if remaining > 0:
             raise OpusRateLimitedError(
                 "The gateway asked to wait before the next login "
@@ -695,7 +703,7 @@ class OpusGatewayClient:
         # it was for.
         if status == 429:
             wait = _retry_after_seconds(retry_header, text)
-            self._login_blocked_until = monotonic() + wait
+            self._login_state.blocked_until = monotonic() + wait
             raise OpusRateLimitedError(
                 f"The gateway refused the login for now (status 429), "
                 f"next login in {wait:g} s",

@@ -72,6 +72,7 @@ from .discovery import (
     async_locate_gateway,
     async_resolve_host,
     default_connection,
+    gateway_login_state,
     is_local_address,
 )
 from .enocean_device import EnOceanDevice
@@ -106,6 +107,7 @@ SERVICE_GET_DEVICE_CONFIG = "get_device_configuration"
 SERVICE_SET_DEVICE_CONFIG = "set_device_configuration"
 SERVICE_GET_DEVICE_PARAMS = "get_device_parameters"
 SERVICE_GET_DEVICE_LINK_TABLES = "get_device_link_tables"
+SERVICE_GET_DEVICE_KEY_OVERRIDES = "get_device_measurement_corrections"
 SERVICE_RELOAD_ENTRY = "reload_entry"
 SERVICE_SET_COVER_POSITION = "set_cover_position"
 SERVICE_QUERY_DEVICE_STATUS = "query_device_status"
@@ -339,6 +341,9 @@ async def async_setup_entry(
             entry.data[CONF_PASSWORD],
             generation=generation,
             fingerprint=entry.data.get(CONF_CERTIFICATE_FINGERPRINT),
+            login_state=gateway_login_state(
+                hass, entry.data[CONF_HOST], entry.data.get(CONF_PORT, WEBUI_2026_PORT)
+            ),
         )
 
         # Every login stays on the gateway as a session for 30 days unless it
@@ -372,6 +377,7 @@ async def async_setup_entry(
             _newer_generation_answers if generation == GENERATION_LEGACY else None
         ),
         write_access_allowed=lambda: setting_writes_allowed(entry),
+        config_entry_id=entry.entry_id,
     )
 
     try:
@@ -579,6 +585,12 @@ def _register_services(hass: HomeAssistant) -> None:
         _validate_service_device(coordinator, device_id)
         return await coordinator.async_get_device_link_tables(device_id)
 
+    async def handle_get_device_key_overrides(call: ServiceCall) -> ServiceResponse:
+        coordinator = _coordinator_for_call(hass, call)
+        device_id = call.data[ATTR_DEVICE_ID]
+        _validate_service_device(coordinator, device_id)
+        return await coordinator.async_get_device_key_overrides(device_id)
+
     async def handle_query_device_status(call: ServiceCall) -> None:
         coordinator = _coordinator_for_call(hass, call)
         device_id = call.data[ATTR_DEVICE_ID]
@@ -670,6 +682,14 @@ def _register_services(hass: HomeAssistant) -> None:
         DOMAIN,
         SERVICE_GET_DEVICE_LINK_TABLES,
         handle_get_device_link_tables,
+        schema=SERVICE_DEVICE_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        SERVICE_GET_DEVICE_KEY_OVERRIDES,
+        handle_get_device_key_overrides,
         schema=SERVICE_DEVICE_SCHEMA,
         supports_response=SupportsResponse.ONLY,
     )

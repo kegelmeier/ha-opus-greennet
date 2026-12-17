@@ -25,9 +25,12 @@ from custom_components.opus_greennet.api import (
     LOGOUT_TIMEOUT,
     OpusConnectionError,
     OpusGatewayClient,
+    OpusRateLimitedError,
+    OpusResponseError,
 )
 from custom_components.opus_greennet.const import DOMAIN
 from custom_components.opus_greennet.coordinator import GatewayMismatchError
+from custom_components.opus_greennet.discovery import async_read_gateway_id
 from tests.test_gateway_generation_client import (
     INFO,
     LOGIN_OK,
@@ -392,3 +395,46 @@ async def test_a_rejected_login_at_setup_sends_no_logout(hass: HomeAssistant):
 
     assert _logouts(session) == []
     assert len(session.calls) == 1
+
+
+@pytest.mark.parametrize("valid", [True, False])
+async def test_validation_closes_its_temporary_session(hass, valid):
+    session = FakeSession(
+        FakeResponse(200, LOGIN_OK),
+        FakeResponse(200, INFO if valid else "{}"),
+        FakeResponse(200, ""),
+    )
+    with patch(
+        "custom_components.opus_greennet.discovery.async_get_clientsession",
+        return_value=session,
+    ):
+        if valid:
+            assert await async_read_gateway_id(hass, WEBUI_DATA) == EAG_ID
+        else:
+            with pytest.raises(OpusResponseError):
+                await async_read_gateway_id(hass, WEBUI_DATA)
+    assert len(_logouts(session)) == 1
+
+
+async def test_login_cooldown_survives_new_clients_for_the_same_gateway(hass):
+    refused = FakeResponse(
+        429, '{"error":"RATE_LIMITED","retryAfter":30}', {"Retry-After": "30"}
+    )
+    session = FakeSession(refused, refused, refused)
+    with (
+        patch(
+            "custom_components.opus_greennet.discovery.async_get_clientsession",
+            return_value=session,
+        ),
+        patch(
+            "custom_components.opus_greennet.api.monotonic", return_value=100
+        ) as clock,
+    ):
+        for host in ("Gateway.local.", "gateway.local", "other.local"):
+            with pytest.raises(OpusRateLimitedError):
+                await async_read_gateway_id(hass, {**WEBUI_DATA, "host": host})
+        assert len(session.calls) == 2
+        clock.return_value = 130
+        with pytest.raises(OpusRateLimitedError):
+            await async_read_gateway_id(hass, {**WEBUI_DATA, "host": "gateway.local"})
+        assert len(session.calls) == 3

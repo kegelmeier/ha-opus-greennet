@@ -89,6 +89,7 @@ async def test_actions_are_registered_before_any_entry_loads(hass: HomeAssistant
         "get_device_configuration",
         "set_device_configuration",
         "get_device_parameters",
+        "get_device_measurement_corrections",
         "query_device_status",
         "reload_entry",
     ):

@@ -845,6 +845,9 @@
     "insufficient_role": {
       "message": "Das OPUS-Gateway hat die Anmeldung angenommen, aber die Rolle des Benutzers (gemeldete Rolle: {role}) darf die API nicht nutzen. Melde dich erneut mit einem Benutzer mit der Rolle admin an."
     },
+    "key_overrides_not_supported": {
+      "message": "Messwert-Korrekturen lassen sich erst ab Gateway-Firmware 2.1.002 lesen."
+    },
     "invalid_auth": {
       "message": "Das OPUS-Gateway hat die konfigurierten Zugangsdaten abgelehnt."
     },
@@ -958,6 +961,20 @@
         }
       },
       "name": "Linktabellen eines Geräts abrufen"
+    },
+    "get_device_measurement_corrections": {
+      "description": "Liest die am Gateway gespeicherten Messwert-Korrekturen eines EnOcean-Geräts: Faktor, Offset, Nachkommastellen und Einheit je Messwert. Nur lesend.",
+      "fields": {
+        "config_entry_id": {
+          "description": "Zu verwendendes Gateway. Auswahl erforderlich, wenn mehrere Gateways geladen sind.",
+          "name": "Gateway"
+        },
+        "device_id": {
+          "description": "EURID des EnOcean-Geräts.",
+          "name": "Geräte-ID"
+        }
+      },
+      "name": "Messwert-Korrekturen abrufen"
     },
     "get_device_parameters": {
       "description": "Ruft DDF-Parameter eines EnOcean-Geräts über die ReCom-API ab.",

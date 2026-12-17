@@ -27,14 +27,16 @@ software, logs and recorded device lists of a gateway with firmware 1.21.30
     `{"username", "password"}` and answers `{"token": "..."}`; the token is sent
     as `Authorization: Bearer <token>`. The device and system routes are under
     `/api/core`. [MyOPUS protocol findings](https://github.com/kegelmeier/ha-opus-greennet/issues/170)
-  - **[Assumption]** `/api/core/system/info` carries the EURID as before.
-    `/api/core/system/uptime` is inferred from the route prefix. If the gateway
+  - The [Core API](https://docs.digital-concepts.eu/api/en/basis/index.html)
+    documents `/api/core/system/info` and `/api/core/system/uptime` for firmware
+    2.1.002 and newer (§4.1). **[Ref]** If an earlier gateway
     reports that uptime is unsupported, setup continues and the health check
     uses `/api/core/system/info`. **[Code][Test]**
   - Token lifetime 30 days, extended by use (vendor text); the renewal is not
     known. The token is kept in memory only. HTTP 401 with a token: the token is
     dropped, the request is not repeated (`OpusTokenExpiredError`, a connection
-    error); the next request logs in again. HTTP 403: `OpusAuthError`. A login
+    error); the next request logs in again. HTTP 403 on a Core request raises
+    `OpusPermissionError` and keeps the token. A login
     answered 401/403: `OpusAuthError` (re-authentication). A different
     certificate: `OpusCertificateError` (an `OpusAuthError`), confirmed by the
     user in the flow before credentials are sent to it.
@@ -77,6 +79,7 @@ software, logs and recorded device lists of a gateway with firmware 1.21.30
 | `PUT /devices/{id}/state` | Commands, status queries | Body `{"state": {"functions": [...]}}`; answers in ~30 ms **[HW]** |
 | `GET/PUT /devices/{id}/configuration` | Services (ReCom) | Several seconds over the radio (8 s observed) **[HW]**. A **text value** is accepted too (`{"key": "ledColor", "value": "green"}`), changed on the device and confirmed by reading back (`ledColor` on one D2-01-01, firmware 1.21.30) |
 | `GET /devices/{id}/parameters` | Service (ReCom) | **[HW]** |
+| `GET /devices/{id}/keyOverrides` | Service (read only, on request) | Object per measurement with `factor`, `offset`, `decimalPlaces`, `unit` (REST API 1.0, section 5.5, firmware 2.1.002 or later). Only these four fields with a value of the documented type are passed on; an invalid field is left out, a missing block reads as no corrections. Queued like a radio request with the ReCom timeout, because the documentation does not say whether the gateway asks the device. Firmware 1.21.30 answers HTTP 400 with code 2000 (unknown path) **[HW]**, so the action is refused before any request unless `systemInfo.version` names firmware 2.1.002 or newer (first three dotted numbers; no version, older or unknown means refused) **[Code][Test]**. `PUT` replaces the whole list and is not used **[Ref][Code][Test]** |
 | `GET /devices/{id}/linkTables` | Service (ReCom, read only) | Same structure as the `linkTables` block of the device object plus `lastUpdateTime`; `outbound` names the gateway itself **[HW]** |
 
 The device object of `GET /devices` and of the stream snapshot carries the same
@@ -134,7 +137,7 @@ pretty-printed JSON documents back to back without delimiters
    parameters answers in the legacy or pretty-printed format;
    the same splitter reads both (blank lines, LF/CRLF and a last document
    without terminator are accepted). Any status other than 200 on the request
-   with the parameter (except 401/403 and 429) gets one plain request in the
+   with the parameter (except 401/403, 429 and the stream limit 409 with code 8700) gets one plain request in the
    same attempt; the plain stream is kept once it delivered a document.
    Timeouts and connection errors never switch. A gateway restart (falling uptime) offers the parameter
    again. A stream that ends inside a document raises
@@ -332,7 +335,8 @@ had registered. **[HW][Test]**
 `opus_greennet.set_device_configuration`, `opus_greennet.get_device_parameters`
 (response only), `opus_greennet.get_device_link_tables` (response only; the
 gateway's own EURID in the answer is replaced by `gateway`, and no write action
-exists **[Code][Test]**), `opus_greennet.reload_entry`. All are admin services with an
+exists **[Code][Test]**), `opus_greennet.get_device_measurement_corrections`
+(response only, read only), `opus_greennet.reload_entry`. All are admin services with an
 optional `config_entry_id`. `set_device_configuration` refuses a body that is
 not encodable JSON, nested deeper than 16 levels or larger than 64 KiB with the
 translated error `invalid_configuration` before any request is queued
@@ -484,11 +488,13 @@ No credentials, device addresses or serial numbers belong in this document.
   to five per minute and address, plus a limit per user. Browser sessions
   last 8 hours, app tokens 30 days; sessions can be ended one by one in the
   WebUI. **[Ref]**
-- Integration today: a login answered 401 or 403 raises `OpusAuthError`
-  (reauthentication); every other non-2xx login answer fails like any HTTP
-  error, without its own handling. A 403 on an API call is treated like a
-  rejected credential. No logout is sent. The request that met an error is
-  never repeated. **[Code][Test]**
+- Login 401/403 requires reauthentication. A 409 asks the user to finish
+  gateway setup and a 503 indicates startup. A 429 delays new login attempts
+  to the same host and port across validation and setup retries for the
+  lifetime of Home Assistant. Each client owns its own token. A Core API 403
+  reports insufficient permissions. Validation, unload and shutdown end
+  authenticated sessions with a best-effort logout. Failed commands are
+  never replayed. **[Code][Test]**
 
 ### 14.3 Roles
 

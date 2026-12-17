@@ -549,6 +549,7 @@ class OpusGreenNetCoordinator:
         on_auth_failed: Callable[[], None] | None = None,
         generation_check: Callable[[], Awaitable[bool]] | None = None,
         write_access_allowed: Callable[[], bool] | None = None,
+        config_entry_id: str | None = None,
     ) -> None:
         """Initialize the coordinator.
 
@@ -562,6 +563,7 @@ class OpusGreenNetCoordinator:
         self.hass = hass
         self.client = client
         self.eag_id = eag_id
+        self._config_entry_id = config_entry_id
         self.devices: dict[str, EnOceanDevice] = {}
         self.gateway_info: JsonObject = {}
         self.gateway_uptime: str | None = None
@@ -1446,8 +1448,9 @@ class OpusGreenNetCoordinator:
     def _is_registered_device(self, device_id: str) -> bool:
         """Return whether Home Assistant already has this child device."""
         return (
-            dr.async_get(self.hass).async_get_device(
-                identifiers={(DOMAIN, f"{self.eag_id}_{device_id}")}
+            self._config_entry_id is not None
+            and dr.async_get(self.hass).async_get_device_by_identifier(
+                (DOMAIN, f"{self.eag_id}_{device_id}"), self._config_entry_id
             )
             is not None
         )
@@ -3235,6 +3238,30 @@ class OpusGreenNetCoordinator:
             priority=PRIORITY_QUERY,
             kind="parameters_read",
         )
+
+    async def async_get_device_key_overrides(self, device_id: str) -> JsonObject:
+        """Read the measurement corrections of a device (read only).
+
+        Factor, offset, decimal places and unit per measurement, as stored on
+        the gateway. Read only when asked and only from gateway firmware
+        2.1.002 on; older or unknown firmware is refused before any request. A
+        write would replace the whole list and is not offered here.
+        """
+        if not protocol.key_overrides_supported(self.gateway_info.get("version")):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="key_overrides_not_supported",
+            )
+        path = OpusGatewayClient.device_path(device_id, "keyOverrides")
+        # Queued like a radio request: the documentation does not say whether
+        # the gateway asks the device, so this read never overlaps one.
+        document = await self._async_radio_request(
+            device_id,
+            lambda: self.client.async_get(path, timeout=RECOM_TIMEOUT),
+            priority=PRIORITY_QUERY,
+            kind="key_overrides_read",
+        )
+        return {"keyOverrides": protocol.key_overrides(document)}
 
     async def async_get_device_link_tables(self, device_id: str) -> JsonObject:
         """Read the link tables stored on a device (read only).

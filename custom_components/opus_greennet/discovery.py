@@ -24,11 +24,14 @@ from homeassistant.components import zeroconf as ha_zeroconf
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.util.hass_dict import HassKey
 from zeroconf import IPVersion, ServiceStateChange, Zeroconf
 from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo
 
 from .api import (
     GENERATION_LEGACY,
+    GENERATION_WEBUI_2026,
+    GatewayLoginState,
     OpusApiError,
     OpusAuthError,
     OpusConnectionError,
@@ -197,22 +200,43 @@ async def async_gateway_address(
     return name, ipv4, ipv6
 
 
+_LOGIN_STATES = HassKey[dict[tuple[str, int], GatewayLoginState]](
+    "opus_greennet_login_states"
+)
+
+
+def gateway_login_state(hass: HomeAssistant, host: str, port: int) -> GatewayLoginState:
+    """Share only the lock and cooldown, never credentials or tokens."""
+    states = hass.data.setdefault(_LOGIN_STATES, {})
+    key = (host.strip().casefold().rstrip("."), port)
+    return states.setdefault(key, GatewayLoginState())
+
+
 async def async_read_gateway_id(hass: HomeAssistant, data: Mapping[str, Any]) -> str:
     """Connect to the gateway and return its EAG identifier (EURID).
 
     Raises ``OpusApiError`` subclasses for connection, credential and protocol
     failures.
     """
+    generation = data.get(CONF_GENERATION, GENERATION_LEGACY)
     client = OpusGatewayClient(
         async_get_clientsession(hass),
         data[CONF_HOST].strip(),
         data[CONF_PORT],
         data[CONF_USERNAME],
         data[CONF_PASSWORD],
-        generation=data.get(CONF_GENERATION, GENERATION_LEGACY),
+        generation=generation,
         fingerprint=data.get(CONF_CERTIFICATE_FINGERPRINT),
+        login_state=(
+            gateway_login_state(hass, data[CONF_HOST], data[CONF_PORT])
+            if generation == GENERATION_WEBUI_2026
+            else None
+        ),
     )
-    document = await client.async_get("/system/info")
+    try:
+        document = await client.async_get("/system/info")
+    finally:
+        await client.async_logout()
     info = as_object(document.get("systemInfo")) or {}
     eurid = info.get("eurid")
     if not isinstance(eurid, str) or not EAG_ID_PATTERN.fullmatch(eurid):
