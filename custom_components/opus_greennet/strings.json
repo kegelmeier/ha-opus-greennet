@@ -78,6 +78,47 @@
       "not_local_address": "The announced address is not in the local network and is ignored."
     }
   },
+  "config_subentries": {
+    "device": {
+      "initiate_flow": {
+        "user": "Add device"
+      },
+      "entry_type": "Device",
+      "step": {
+        "user": {
+          "title": "Add a device by its IoT label",
+          "description": "The gateway creates the device from the label on the device or its packaging. The label is sent to the gateway once and is not stored in Home Assistant.",
+          "data": {
+            "iot_label": "IoT label",
+            "friendly_id": "Name"
+          },
+          "data_description": {
+            "iot_label": "The text of the QR code. It must contain the device ID (30S) and the product ID (1P).",
+            "friendly_id": "1 to 60 characters: letters a–z and A–Z, digits, _ and -. No spaces."
+          }
+        }
+      },
+      "error": {
+        "invalid_iot_label": "Enter the label as one line without spaces.",
+        "device_already_known": "The gateway already knows this device. Adding it again would change the existing device.",
+        "invalid_friendly_id": "Use 1 to 60 characters: letters a–z and A–Z, digits, _ and -.",
+        "iot_label_unreadable": "The gateway cannot read this label.",
+        "iot_label_no_device_id": "The label does not contain a device ID (30S).",
+        "iot_label_no_product_id": "The label does not contain a product ID (1P).",
+        "unknown_product": "The gateway does not know the product of this label.",
+        "friendly_id_taken": "Another device already uses this name. Upper and lower case do not count.",
+        "add_device_rejected": "The gateway refused the device (status {status}, code {code}).",
+        "add_device_result_unknown": "The gateway did not answer. It may have created the device anyway: check the device list in the gateway's web interface before you try again.",
+        "invalid_auth": "The gateway rejected the credentials.",
+        "login_expired": "The gateway asked for a new login and did not add the device. Try again."
+      },
+      "abort": {
+        "device_added": "The gateway added the device {friendly_id}. It appears in Home Assistant once the gateway reports it.",
+        "entry_not_loaded": "The gateway is not connected. Try again once it is.",
+        "write_access_disabled": "Adding a device writes to the gateway. Enable write access first under Configure."
+      }
+    }
+  },
   "options": {
     "step": {
       "init": {

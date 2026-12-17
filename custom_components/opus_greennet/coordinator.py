@@ -2790,6 +2790,22 @@ class OpusGreenNetCoordinator:
                 translation_placeholders={"device_id": device_id},
             )
 
+    async def async_add_device(self, iot_label: str, friendly_id: str) -> None:
+        """Create a device on the gateway from its IoT label (REST API 5.4).
+
+        The request is sent once and never repeated: after a timeout the gateway
+        may already have created the device. The label carries the device's
+        remote management code, so it is neither logged nor kept. Nothing is
+        added here; the gateway's own device documents decide what appears.
+        """
+        self._require_write_access(friendly_id)
+        body = {"device": {"iotLabel": iot_label, "friendlyId": friendly_id}}
+        try:
+            await self.client.async_post("/devices", body)
+        except OpusAuthError:
+            self._handle_auth_failure()
+            raise
+
     async def async_set_device_configuration(
         self, device_id: str, config: WireMapping
     ) -> None:

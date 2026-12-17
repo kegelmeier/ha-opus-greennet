@@ -755,6 +755,26 @@ over on the gateway, the next device list adds it without a restart.
 - Gateways that do not report the field behave as before: every listed device
   is created.
 
+## Adding a device by its IoT label
+
+Only for gateways with WebUI 2026 and only with write access enabled. Open
+**Settings → Devices & services → Opus GreenNet Bridge** and choose **Add
+device**. Enter the text of the device's QR code (the IoT label; it needs the
+device ID `30S` and the product ID `1P`) and a name of 1 to 60 characters
+(letters, digits, `_` and `-`). The gateway creates the device
+(`POST /api/core/devices`, REST API 5.4).
+
+- The label is sent once and is not stored, logged or shown again. It can carry
+  the device's remote management code.
+- A label whose device ID the gateway already lists is not sent: the gateway
+  would change that device instead of adding one.
+- The gateway's refusals appear in the form: unreadable label (3200), no device
+  ID (3201), no product ID (3202), unknown product (3807), name already used
+  (3102). Other refusals show the status and the code.
+- If the gateway does not answer, nothing is sent again. Check the device list
+  in the gateway's web interface before you try again.
+- The device appears in Home Assistant once the gateway reports it.
+
 ## Removing or replacing a device
 
 Open **Settings → Devices & services → Opus GreenNet Bridge → Devices**, select
