@@ -64,7 +64,9 @@
       "invalid_host": "Gib nur die IP-Adresse oder den Hostnamen des Gateways ein, ohne http://, Port oder Pfad.",
       "host_not_local": "Gib eine Adresse in deinem lokalen Netzwerk ein (privat, Link-Local, VPN oder das Netzwerk, in dem Home Assistant ist). Das Gateway spricht nur unverschlüsseltes HTTP, daher werden öffentliche Adressen nicht unterstützt. Wenn ein Hostname nicht klappt, gib die IPv4-Adresse des Gateways ein.",
       "invalid_auth": "Das Gateway hat Benutzername oder Passwort abgelehnt.",
+      "insufficient_role": "Das Gateway hat die Anmeldung angenommen, aber die Rolle dieses Benutzers (gemeldete Rolle: {role}) darf die API nicht nutzen. Melde dich mit einem Benutzer mit der Rolle admin an.",
       "unsupported_gateway": "Das Gerät unter dieser Adresse hat nicht wie ein OPUS-Gateway geantwortet.",
+      "setup_required": "Auf dem Gateway ist noch kein Benutzer eingerichtet. Richte ihn zuerst im WebUI des Gateways ein und versuche es dann erneut.",
       "wrong_gateway": "Diese Adresse gehört zu einem anderen Gateway als {eag_id}.",
       "unknown": "Unerwarteter Fehler"
     },
@@ -824,6 +826,9 @@
     "invalid_configuration": {
       "message": "Die Konfiguration für {device_id} wurde nicht an das Gateway gesendet: {reason}."
     },
+    "insufficient_role": {
+      "message": "Das OPUS-Gateway hat die Anmeldung angenommen, aber die Rolle des Benutzers (gemeldete Rolle: {role}) darf die API nicht nutzen. Melde dich erneut mit einem Benutzer mit der Rolle admin an."
+    },
     "invalid_auth": {
       "message": "Das OPUS-Gateway hat die konfigurierten Zugangsdaten abgelehnt."
     },
@@ -835,6 +840,24 @@
     },
     "request_rejected": {
       "message": "Das Gateway hat die Anfrage für {device_id} abgelehnt: {reason}"
+    },
+    "gateway_error_no_answer": {
+      "message": "Das Gerät {device_id} hat auf die Funkanfrage des Gateways nicht geantwortet ({reason}). Der Ausgang ist unbekannt; prüfe das Gerät, bevor du es erneut versuchst."
+    },
+    "gateway_error_invalid_answer": {
+      "message": "Das Gateway hat von {device_id} eine ungültige Antwort erhalten ({reason}). Der Ausgang ist unbekannt; prüfe das Gerät, bevor du es erneut versuchst."
+    },
+    "gateway_error_weak_signal": {
+      "message": "Das Gateway hat {device_id} mit zu schwachem Signal empfangen ({reason}). Der Ausgang ist unbekannt; prüfe das Gerät, bevor du es erneut versuchst."
+    },
+    "gateway_error_read_only": {
+      "message": "Das Gateway hat die Anfrage für {device_id} abgelehnt: Das Gerät oder der Kanal ist schreibgeschützt ({reason})."
+    },
+    "gateway_error_invalid_value": {
+      "message": "Das Gateway hat die Anfrage für {device_id} abgelehnt: Ein Wert ist ungültig, zu lang oder außerhalb des erlaubten Bereichs ({reason})."
+    },
+    "gateway_error_unknown_parameter": {
+      "message": "Das Gateway hat die Anfrage für {device_id} abgelehnt: Der Parameter ist unbekannt ({reason})."
     },
     "request_timeout": {
       "message": "Das Gateway hat die Anfrage für {device_id} nicht bestätigt. Der Ausgang ist unbekannt; prüfe das Gerät, bevor du es erneut versuchst."
@@ -1030,6 +1053,10 @@
     "write_access_off": {
       "title": "Schreibzugriff auf Geräteeinstellungen ist nicht aktiviert",
       "description": "Eine Entität, die eine Geräteeinstellung von {name} ändert, ist aktiviert, der Schreibzugriff aber nicht. Änderungen werden abgelehnt, bis du den Schreibzugriff aktivierst: Öffne Einstellungen → Geräte & Dienste → Opus GreenNet, wähle Konfigurieren und bestätige den Warnhinweis.\n\nDer Schreibzugriff ermöglicht das direkte Schreiben der Gerätekonfiguration auf den Aktor. Fehlerhafte Einstellungen können zu Fehlfunktionen, Geräteausfällen oder Schäden an angeschlossenen Geräten führen. Der Hinweis verschwindet, wenn der Schreibzugriff aktiviert oder die Entität wieder deaktiviert wird."
+    },
+    "device_deleted_on_gateway": {
+      "title": "Gerät am Gateway gelöscht: {device_name}",
+      "description": "Das Gateway meldet, dass das Gerät {device_name} ({device_id}) gelöscht wurde. Seine Entitäten bleiben nicht verfügbar; Namen, Entitäts-IDs und Einstellungen bleiben erhalten.\n\nWird das Gerät mit derselben ID wieder am Gateway angelegt, ist es wieder verfügbar und dieser Hinweis verschwindet. Brauchst du es nicht mehr, öffne das Gerät in Home Assistant und wähle Löschen. Das entfernt es nur aus Home Assistant und sendet nichts an das Gateway."
     }
   },
   "selector": {

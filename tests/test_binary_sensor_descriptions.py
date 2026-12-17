@@ -53,6 +53,7 @@ async def test_description_inventory_matches_stable(hass, make_device, eep, keys
     coordinator = MagicMock(
         eag_id="AABB0011", devices={device.device_id: device}, available=True
     )
+    coordinator.device_deleted_on_gateway.return_value = False
     entry = entry_for(coordinator)
     add = MagicMock()
     await async_setup_entry(hass, entry, add)
