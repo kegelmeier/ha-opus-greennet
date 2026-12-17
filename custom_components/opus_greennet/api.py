@@ -54,6 +54,8 @@ REQUEST_TIMEOUT: Final = 10.0
 # answers them after several seconds.
 RECOM_TIMEOUT: Final = 45.0
 CONNECT_TIMEOUT: Final = 10.0
+# The logout on the way out must not hold up unloading or stopping.
+LOGOUT_TIMEOUT: Final = 5.0
 # A healthy stream can stay silent for a long time when nothing changes.
 # After this many seconds without data it is reopened; the fresh device list
 # that every new stream starts with also resynchronises all state.
@@ -75,6 +77,9 @@ _STREAM_PATH: Final = "/devices/stream"
 _WEBUI_CORE_PREFIX: Final = "/api/core"
 _SETUP_STATUS_PATH: Final = "/auth/setup-status"
 _LOGIN_PATH: Final = "/auth/login"
+# Ends the session of a token (Gateway REST API 1.0, section 2.3). Without it
+# every login stays on the gateway as a session for 30 days.
+_LOGOUT_PATH: Final = "/auth/logout"
 _LOGIN_TOKEN_KEY: Final = "token"
 # The login answer names the user's role (REST API 2.5). It is gateway text:
 # kept only when it looks like a role name, and used for messages only.
@@ -543,6 +548,7 @@ class OpusGatewayClient:
         url_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
         self._token: str | None = None
         self._role: str | None = None
+        self._logged_out = False
         self._login_lock = asyncio.Lock()
         # Monotonic time before which no login is sent (HTTP 429).
         self._login_blocked_until = 0.0
@@ -572,15 +578,31 @@ class OpusGatewayClient:
             raise OpusCertificateError("The gateway certificate is not known")
         return self._pin
 
+    def _has_logged_out(self) -> bool:
+        """Return whether ``async_logout`` ran (read anew after every await)."""
+        return self._logged_out
+
     async def _async_auth_headers(self) -> dict[str, str]:
         """Return the headers that authenticate a request, logging in if needed."""
         if self._credentials is None:
             return self._headers
+        if self._has_logged_out():
+            # A new login would open a session that nothing ends any more.
+            raise _logged_out_error()
         if self._token is None:
             async with self._login_lock:
+                # A request that waited for the lock may find a logout.
+                if self._has_logged_out():
+                    raise _logged_out_error()
                 if self._token is None:
                     self._raise_if_login_blocked()
-                    self._token = await self._async_login(self._credentials)
+                    token = await self._async_login(self._credentials)
+                    if self._has_logged_out():
+                        # The logout ran while this login was on its way and
+                        # found no token: end this session here instead.
+                        await self._async_send_logout(token)
+                        raise _logged_out_error()
+                    self._token = token
         return {"Authorization": f"Bearer {self._token}"}
 
     def _raise_if_login_blocked(self) -> None:
@@ -656,6 +678,46 @@ class OpusGatewayClient:
             role if isinstance(role, str) and _ROLE_PATTERN.fullmatch(role) else None
         )
         return token.strip()
+
+    async def async_logout(self) -> None:
+        """End the gateway session of the token, at most once.
+
+        Only gateways with WebUI 2026 have sessions; for them the client logs
+        in no more afterwards. Without a token nothing is sent. The token is
+        dropped before the request, so the logout is never sent twice. A
+        failure is only logged: it must not hold up unloading or stopping.
+        """
+        if self._credentials is None:
+            return
+        self._logged_out = True
+        token = self._token
+        self._token = None
+        if token is None:
+            # A login on its way ends its own session (_async_auth_headers).
+            return
+        await self._async_send_logout(token)
+
+    async def _async_send_logout(self, token: str) -> None:
+        """Send one logout for ``token``; a failure is only logged."""
+        try:
+            async with self._session.post(
+                f"{self._base_url}{_LOGOUT_PATH}",
+                headers={"Authorization": f"Bearer {token}"},
+                allow_redirects=False,
+                timeout=aiohttp.ClientTimeout(
+                    total=LOGOUT_TIMEOUT, connect=LOGOUT_TIMEOUT
+                ),
+                ssl=self._tls,
+            ) as response:
+                status = response.status
+        except TimeoutError:
+            _LOGGER.debug("OPUS gateway logout timed out")
+            return
+        except (OpusApiError, aiohttp.ClientError) as err:
+            _LOGGER.debug("OPUS gateway logout failed: %s", type(err).__name__)
+            return
+        if not 200 <= status < 300:
+            _LOGGER.debug("OPUS gateway logout answered with HTTP %s", status)
 
     def _check_auth(self, response: aiohttp.ClientResponse) -> None:
         """Map 401/403. A token the gateway rejects is dropped, not retried.
@@ -852,6 +914,10 @@ class OpusGatewayClient:
             raise OpusConnectionError(f"The event stream failed: {err}") from err
         except ValueError as err:
             raise OpusResponseError("The event stream contains invalid JSON") from err
+
+
+def _logged_out_error() -> OpusConnectionError:
+    return OpusConnectionError("The client has logged out of the gateway")
 
 
 async def _read_bounded_text(response: aiohttp.ClientResponse) -> str:
