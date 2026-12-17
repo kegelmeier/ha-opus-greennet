@@ -27,6 +27,7 @@ from custom_components.opus_greennet.api import (
     OpusGatewayClient,
 )
 from custom_components.opus_greennet.const import DOMAIN
+from custom_components.opus_greennet.coordinator import GatewayMismatchError
 from tests.test_gateway_generation_client import (
     INFO,
     LOGIN_OK,
@@ -218,9 +219,18 @@ def _entry(data: dict[str, Any]) -> ConfigEntry:
 
 
 async def _set_up(
-    hass: HomeAssistant, data: dict[str, Any], session: FakeSession
+    hass: HomeAssistant,
+    data: dict[str, Any],
+    session: FakeSession,
+    *,
+    failure: Exception | None = None,
+    state: ConfigEntryState = ConfigEntryState.LOADED,
 ) -> tuple[ConfigEntry, OpusGatewayClient]:
-    """Set up an entry with a stand-in coordinator; return it and its client."""
+    """Set up an entry with a stand-in coordinator; return it and its client.
+
+    With ``failure`` the coordinator logs in (it reads the system information)
+    and then fails its setup with that error.
+    """
     clients: list[OpusGatewayClient] = []
 
     def coordinator(
@@ -230,8 +240,14 @@ async def _set_up(
         mock = MagicMock()
         mock.gateway_info = {}
         mock.async_restore_setting_guards = AsyncMock()
-        mock.async_setup = AsyncMock()
         mock.async_unload = AsyncMock()
+
+        async def setup() -> None:
+            if failure is not None:
+                await client.async_get("/system/info")
+                raise failure
+
+        mock.async_setup = AsyncMock(side_effect=setup)
         return mock
 
     entry = _entry(data)
@@ -249,7 +265,7 @@ async def _set_up(
     ):
         await hass.config_entries.async_add(entry)
         await hass.async_block_till_done()
-    assert entry.state is ConfigEntryState.LOADED
+    assert entry.state is state
     (client,) = clients
     return entry, client
 
@@ -330,6 +346,49 @@ async def test_an_earlier_generation_entry_sends_no_logout(hass: HomeAssistant):
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
     await hass.async_block_till_done()
     assert await _unload(hass, entry)
+
+    assert _logouts(session) == []
+    assert len(session.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("failure", "state"),
+    [
+        (OpusConnectionError("offline"), ConfigEntryState.SETUP_RETRY),
+        (GatewayMismatchError("other gateway"), ConfigEntryState.SETUP_ERROR),
+    ],
+    ids=["not_ready", "wrong_gateway"],
+)
+async def test_a_failed_setup_after_the_login_logs_out_once(
+    hass: HomeAssistant, failure: Exception, state: ConfigEntryState
+):
+    """Each retry of a failed setup logs in anew; its session must not stay."""
+    session = FakeSession(
+        FakeResponse(200, LOGIN_OK), FakeResponse(200, INFO), FakeResponse(200, "")
+    )
+    entry, _client = await _set_up(
+        hass, WEBUI_DATA, session, failure=failure, state=state
+    )
+
+    (call,) = _logouts(session)
+    assert call.headers == {"Authorization": f"Bearer {TOKEN}"}
+
+    # Stopping Home Assistant afterwards sends nothing more.
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    assert len(_logouts(session)) == 1
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_rejected_login_at_setup_sends_no_logout(hass: HomeAssistant):
+    session = FakeSession(FakeResponse(401, ""))
+    await _set_up(
+        hass,
+        WEBUI_DATA,
+        session,
+        failure=OpusConnectionError("not reached"),
+        state=ConfigEntryState.SETUP_ERROR,
+    )
 
     assert _logouts(session) == []
     assert len(session.calls) == 1
