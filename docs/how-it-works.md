@@ -258,4 +258,6 @@ the integration sends only `delimited=newLine`, see
 
 The gateway code knows further names (`refresh`, `status`, `forceDelete`,
 `baseId`, `eep`, `variation`, `version`, `organisation`); the integration does
-not use them. Not every combination was tried on a gateway.
+not use them, except `forceDelete=true` on `DELETE /devices/{id}` after a
+second confirmation (gateway REST API 5.4, see
+[Removing or replacing a device](devices.md#removing-or-replacing-a-device)). Not every combination was tried on a gateway.

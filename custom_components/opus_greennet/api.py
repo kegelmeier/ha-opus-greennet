@@ -58,6 +58,8 @@ CONNECT_TIMEOUT: Final = 10.0
 STREAM_IDLE_TIMEOUT: Final = 900.0
 # Maximum length of a gateway message included in an error text.
 MAX_GATEWAY_MESSAGE_LENGTH: Final = 200
+# Longest ``header.code`` read from a string (documented codes have four digits).
+MAX_GATEWAY_CODE_DIGITS: Final = 9
 # Upper bound for one streamed JSON document (the full device list of a large
 # installation is a few hundred kilobytes).
 MAX_DOCUMENT_SIZE: Final = 8 * 1024 * 1024
@@ -131,7 +133,9 @@ class OpusResponseError(OpusApiError):
     ``status`` is the status that failed: the HTTP status when the status line
     reported an error, otherwise the document status. ``http_status`` and
     ``gateway_status`` keep both values separately (``None`` when unknown, for
-    example an unreadable document).
+    example an unreadable document). ``gateway_code`` is the document's
+    ``header.code``, the gateway's reason for the rejection (``None`` when the
+    document has none).
     """
 
     def __init__(
@@ -141,12 +145,14 @@ class OpusResponseError(OpusApiError):
         *,
         http_status: int | None = None,
         gateway_status: int | None = None,
+        gateway_code: int | None = None,
     ) -> None:
         super().__init__(reason)
         self.reason = reason
         self.status = status
         self.http_status = http_status
         self.gateway_status = gateway_status
+        self.gateway_code = gateway_code
 
 
 class _NotRepeated(aiohttp.ClientError):
@@ -217,9 +223,36 @@ def decode_response(text: str, *, require_status: bool = True) -> JsonObject:
             raise OpusResponseError(str(err)) from err
         if status not in (200, 201, 202):
             raise OpusResponseError(
-                _error_reason(data, status), status, gateway_status=status
+                _error_reason(data, status),
+                status,
+                gateway_status=status,
+                gateway_code=_gateway_code(data),
             )
     return data
+
+
+def _gateway_code(data: JsonObject) -> int | None:
+    """Return ``header.code`` as an integer, or ``None`` if it is not one.
+
+    The code only selects a message, so anything but an int or a short string
+    of digits (booleans, fractions, other types) is ignored instead of failing.
+    The length limit keeps ``int()`` from refusing an oversized digit string,
+    which would turn the rejection into an unexpected error.
+    """
+    header = as_object(data.get("header")) or {}
+    code = header.get("code")
+    if isinstance(code, bool):
+        return None
+    if isinstance(code, int):
+        return code
+    if (
+        isinstance(code, str)
+        and len(code) <= MAX_GATEWAY_CODE_DIGITS
+        and code.isascii()
+        and code.isdigit()
+    ):
+        return int(code)
+    return None
 
 
 def _error_reason(data: JsonObject, status: int) -> str:
@@ -253,6 +286,7 @@ def _http_error(text: str, http_status: int) -> OpusResponseError:
     a proxy error page) still yields the HTTP status instead of "invalid JSON".
     """
     gateway_status: int | None = None
+    gateway_code: int | None = None
     message = ""
     try:
         data = as_object(parse_json(text)) if text.strip() else None
@@ -260,6 +294,7 @@ def _http_error(text: str, http_status: int) -> OpusResponseError:
         data = None
     if data:
         message = _gateway_message(data)
+        gateway_code = _gateway_code(data)
         try:
             gateway_status = response_status(data)
         except ValueError:
@@ -271,7 +306,11 @@ def _http_error(text: str, http_status: int) -> OpusResponseError:
     if message:
         reason = f"{reason}: {message}"
     return OpusResponseError(
-        reason, http_status, http_status=http_status, gateway_status=gateway_status
+        reason,
+        http_status,
+        http_status=http_status,
+        gateway_status=gateway_status,
+        gateway_code=gateway_code,
     )
 
 
@@ -552,6 +591,12 @@ class OpusGatewayClient:
     ) -> JsonObject:
         """PUT a JSON body and return the acknowledgement document."""
         return await self._async_request("PUT", path, body, timeout)
+
+    async def async_delete(
+        self, path: str, *, timeout: float = REQUEST_TIMEOUT
+    ) -> JsonObject:
+        """DELETE a resource without a body; sent once, never repeated."""
+        return await self._async_request("DELETE", path, None, timeout)
 
     async def _async_request(
         self,

@@ -380,7 +380,10 @@ No credentials, device addresses or serial numbers belong in this document.
   `singleLine`), `duplicates` (`true`, `false`), `levelOfDetail` (`full`,
   `high`, `medium`, `low`, `minimal`), `id`; for `/devices` `category`. Further
   names in the same class: `refresh`, `status`, `forceDelete`, `baseId`, `eep`,
-  `variation`, `version`, `organisation`. **[GW]**
+  `variation`, `version`, `organisation`. **[GW]** The integration sends
+  `forceDelete=true` only on `DELETE /devices/{id}`, after the gateway refused
+  the deletion with code 3808 and the user confirmed a second time (gateway
+  REST API 5.4). **[Code][Test]**
 - The help text of the gateway lists `duplicates` as `false`/`true` without a
   default. The code reads it with the default `false`
   (`getParameterBooleanValue("duplicates", false, ...)` in `DevicesHandler`).

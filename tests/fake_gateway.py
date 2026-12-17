@@ -74,7 +74,8 @@ class FakeGateway:
     firmware and writes pretty-printed documents without delimiter, ``"ndjson"``
     writes one document per line ending in CRLF, ``"reject"`` answers
     ``reject_status``, by default HTTP 400) and ``stream_queries`` (the query
-    string of every stream request) and ``drop_connection`` (paths whose request
+    string of every stream request), ``request_queries`` (method, path and
+    query string of every request) and ``drop_connection`` (paths whose request
     the gateway reads and records, then answers by closing the connection
     without a response, like a gateway that goes down right after taking a
     command).
@@ -99,6 +100,7 @@ class FakeGateway:
         self.chunked: set[str] = set()
         self.drop_connection: set[str] = set()
         self.requests: list[tuple[str, str, Any]] = []
+        self.request_queries: list[tuple[str, str, str]] = []
         self.on_request: Callable[[str, str, Any], Awaitable[None]] | None = None
         self.stream_preamble: list[str] = []
         self.close_after_snapshot = False
@@ -216,6 +218,7 @@ class FakeGateway:
         path = f"/{request.match_info['path']}"
         body = await request.json() if request.can_read_body else None
         self.requests.append((request.method, path, body))
+        self.request_queries.append((request.method, path, request.query_string))
         if path in self.drop_connection and request.transport is not None:
             request.transport.close()
             return web.Response(status=500)
