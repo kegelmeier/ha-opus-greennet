@@ -27,10 +27,12 @@ import hashlib
 import heapq
 import itertools
 import logging
+import re
 import ssl
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import aclosing
-from math import isfinite
+from math import ceil, isfinite
+from time import monotonic
 from typing import Final
 from urllib.parse import quote
 
@@ -52,12 +54,16 @@ REQUEST_TIMEOUT: Final = 10.0
 # answers them after several seconds.
 RECOM_TIMEOUT: Final = 45.0
 CONNECT_TIMEOUT: Final = 10.0
+# The logout on the way out must not hold up unloading or stopping.
+LOGOUT_TIMEOUT: Final = 5.0
 # A healthy stream can stay silent for a long time when nothing changes.
 # After this many seconds without data it is reopened; the fresh device list
 # that every new stream starts with also resynchronises all state.
 STREAM_IDLE_TIMEOUT: Final = 900.0
 # Maximum length of a gateway message included in an error text.
 MAX_GATEWAY_MESSAGE_LENGTH: Final = 200
+# Longest ``header.code`` read from a string (documented codes have four digits).
+MAX_GATEWAY_CODE_DIGITS: Final = 9
 # Upper bound for one streamed JSON document (the full device list of a large
 # installation is a few hundred kilobytes).
 MAX_DOCUMENT_SIZE: Final = 8 * 1024 * 1024
@@ -71,7 +77,23 @@ _STREAM_PATH: Final = "/devices/stream"
 _WEBUI_CORE_PREFIX: Final = "/api/core"
 _SETUP_STATUS_PATH: Final = "/auth/setup-status"
 _LOGIN_PATH: Final = "/auth/login"
+# Ends the session of a token (Gateway REST API 1.0, section 2.3). Without it
+# every login stays on the gateway as a session for 30 days.
+_LOGOUT_PATH: Final = "/auth/logout"
 _LOGIN_TOKEN_KEY: Final = "token"
+# The login answer names the user's role (REST API 2.5). It is gateway text:
+# kept only when it looks like a role name, and used for messages only.
+_LOGIN_ROLE_KEY: Final = "role"
+_ROLE_PATTERN: Final = re.compile(r"[A-Za-z0-9_.-]{1,32}")
+# A login answered with 429 (REST API 2.4, RATE_LIMITED) names its waiting time
+# in the ``Retry-After`` header or the ``retryAfter`` field. No login is sent
+# before it has passed. The value is bounded; a missing or unreadable one
+# means the default (seconds).
+LOGIN_RETRY_AFTER_DEFAULT: Final = 60.0
+LOGIN_RETRY_AFTER_MIN: Final = 1.0
+LOGIN_RETRY_AFTER_MAX: Final = 900.0
+_RETRY_AFTER_HEADER: Final = "Retry-After"
+_RETRY_AFTER_KEY: Final = "retryAfter"
 # Line-delimited stream: one JSON document per line, terminated by CRLF
 # (hardware-verified on OPUS-IQ-DOT 1.21.30). ``direction``, ``output`` and
 # ``levelOfDetail`` are deliberately not requested (docs/quality/phases).
@@ -109,6 +131,18 @@ class OpusAuthError(OpusApiError):
     """The gateway rejected the credentials."""
 
 
+class OpusPermissionError(OpusApiError):
+    """The gateway accepted the token but the user's role is not allowed (403).
+
+    Logging in again does not help, so it is no authentication failure.
+    ``role`` is the role the login answer named, ``None`` when unknown.
+    """
+
+    def __init__(self, reason: str, role: str | None = None) -> None:
+        super().__init__(reason)
+        self.role = role
+
+
 class OpusCertificateError(OpusAuthError):
     """The gateway's certificate is not the remembered one (or none is known).
 
@@ -125,13 +159,31 @@ class OpusTokenExpiredError(OpusConnectionError):
     """
 
 
+class OpusRateLimitedError(OpusConnectionError):
+    """The gateway refused the login for now (HTTP 429, too many attempts).
+
+    ``retry_after`` is the remaining waiting time in seconds. Until it has
+    passed the client sends no login; the credentials are not in question.
+    """
+
+    def __init__(self, reason: str, retry_after: float) -> None:
+        super().__init__(reason)
+        self.retry_after = retry_after
+
+
+class OpusNotReadyError(OpusConnectionError):
+    """The gateway is starting and cannot log a user in yet (HTTP 503)."""
+
+
 class OpusResponseError(OpusApiError):
     """The gateway answered with an error status or an invalid document.
 
     ``status`` is the status that failed: the HTTP status when the status line
     reported an error, otherwise the document status. ``http_status`` and
     ``gateway_status`` keep both values separately (``None`` when unknown, for
-    example an unreadable document).
+    example an unreadable document). ``gateway_code`` is the document's
+    ``header.code``, the gateway's reason for the rejection (``None`` when the
+    document has none).
     """
 
     def __init__(
@@ -141,12 +193,22 @@ class OpusResponseError(OpusApiError):
         *,
         http_status: int | None = None,
         gateway_status: int | None = None,
+        gateway_code: int | None = None,
     ) -> None:
         super().__init__(reason)
         self.reason = reason
         self.status = status
         self.http_status = http_status
         self.gateway_status = gateway_status
+        self.gateway_code = gateway_code
+
+
+class OpusSetupRequiredError(OpusResponseError):
+    """The gateway has no user yet (HTTP 409 on the login, SETUP_REQUIRED).
+
+    The user is set up in the gateway's WebUI; new credentials do not help
+    before that.
+    """
 
 
 class _NotRepeated(aiohttp.ClientError):
@@ -217,9 +279,36 @@ def decode_response(text: str, *, require_status: bool = True) -> JsonObject:
             raise OpusResponseError(str(err)) from err
         if status not in (200, 201, 202):
             raise OpusResponseError(
-                _error_reason(data, status), status, gateway_status=status
+                _error_reason(data, status),
+                status,
+                gateway_status=status,
+                gateway_code=_gateway_code(data),
             )
     return data
+
+
+def _gateway_code(data: JsonObject) -> int | None:
+    """Return ``header.code`` as an integer, or ``None`` if it is not one.
+
+    The code only selects a message, so anything but an int or a short string
+    of digits (booleans, fractions, other types) is ignored instead of failing.
+    The length limit keeps ``int()`` from refusing an oversized digit string,
+    which would turn the rejection into an unexpected error.
+    """
+    header = as_object(data.get("header")) or {}
+    code = header.get("code")
+    if isinstance(code, bool):
+        return None
+    if isinstance(code, int):
+        return code
+    if (
+        isinstance(code, str)
+        and len(code) <= MAX_GATEWAY_CODE_DIGITS
+        and code.isascii()
+        and code.isdigit()
+    ):
+        return int(code)
+    return None
 
 
 def _error_reason(data: JsonObject, status: int) -> str:
@@ -253,6 +342,7 @@ def _http_error(text: str, http_status: int) -> OpusResponseError:
     a proxy error page) still yields the HTTP status instead of "invalid JSON".
     """
     gateway_status: int | None = None
+    gateway_code: int | None = None
     message = ""
     try:
         data = as_object(parse_json(text)) if text.strip() else None
@@ -260,6 +350,7 @@ def _http_error(text: str, http_status: int) -> OpusResponseError:
         data = None
     if data:
         message = _gateway_message(data)
+        gateway_code = _gateway_code(data)
         try:
             gateway_status = response_status(data)
         except ValueError:
@@ -271,7 +362,11 @@ def _http_error(text: str, http_status: int) -> OpusResponseError:
     if message:
         reason = f"{reason}: {message}"
     return OpusResponseError(
-        reason, http_status, http_status=http_status, gateway_status=gateway_status
+        reason,
+        http_status,
+        http_status=http_status,
+        gateway_status=gateway_status,
+        gateway_code=gateway_code,
     )
 
 
@@ -452,7 +547,11 @@ class OpusGatewayClient:
         # IPv6 literals need brackets inside a URL.
         url_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
         self._token: str | None = None
+        self._role: str | None = None
+        self._logged_out = False
         self._login_lock = asyncio.Lock()
+        # Monotonic time before which no login is sent (HTTP 429).
+        self._login_blocked_until = 0.0
         self._pin: aiohttp.Fingerprint | None = None
         if generation == GENERATION_WEBUI_2026:
             self._base_url = f"https://{url_host}:{port}"
@@ -479,15 +578,42 @@ class OpusGatewayClient:
             raise OpusCertificateError("The gateway certificate is not known")
         return self._pin
 
+    def _has_logged_out(self) -> bool:
+        """Return whether ``async_logout`` ran (read anew after every await)."""
+        return self._logged_out
+
     async def _async_auth_headers(self) -> dict[str, str]:
         """Return the headers that authenticate a request, logging in if needed."""
         if self._credentials is None:
             return self._headers
+        if self._has_logged_out():
+            # A new login would open a session that nothing ends any more.
+            raise _logged_out_error()
         if self._token is None:
             async with self._login_lock:
+                # A request that waited for the lock may find a logout.
+                if self._has_logged_out():
+                    raise _logged_out_error()
                 if self._token is None:
-                    self._token = await self._async_login(self._credentials)
+                    self._raise_if_login_blocked()
+                    token = await self._async_login(self._credentials)
+                    if self._has_logged_out():
+                        # The logout ran while this login was on its way and
+                        # found no token: end this session here instead.
+                        await self._async_send_logout(token)
+                        raise _logged_out_error()
+                    self._token = token
         return {"Authorization": f"Bearer {self._token}"}
+
+    def _raise_if_login_blocked(self) -> None:
+        """Refuse to log in while the gateway's waiting time runs (HTTP 429)."""
+        remaining = self._login_blocked_until - monotonic()
+        if remaining > 0:
+            raise OpusRateLimitedError(
+                "The gateway asked to wait before the next login "
+                f"({ceil(remaining)} s left)",
+                float(ceil(remaining)),
+            )
 
     async def _async_login(self, credentials: Mapping[str, str]) -> str:
         """Request a token. The credentials never appear in an error text."""
@@ -506,12 +632,36 @@ class OpusGatewayClient:
                     raise OpusAuthError(f"login rejected (status {response.status})")
                 text = await _read_bounded_text(response)
                 status = response.status
+                retry_header = (
+                    response.headers.get(_RETRY_AFTER_HEADER) if status == 429 else None
+                )
         except TimeoutError as err:
             raise OpusTimeoutError("login timed out") from err
         except aiohttp.ServerFingerprintMismatch as err:
             raise OpusCertificateError("The gateway certificate changed") from err
         except aiohttp.ClientError as err:
             raise OpusConnectionError(f"login failed: {err}") from err
+        # REST API 2.4. None of these answers repeats the login or the request
+        # it was for.
+        if status == 429:
+            wait = _retry_after_seconds(retry_header, text)
+            self._login_blocked_until = monotonic() + wait
+            raise OpusRateLimitedError(
+                f"The gateway refused the login for now (status 429), "
+                f"next login in {wait:g} s",
+                wait,
+            )
+        if status == 503:
+            raise OpusNotReadyError(
+                "The gateway is starting and not ready for a login (status 503)"
+            )
+        if status == 409:
+            raise OpusSetupRequiredError(
+                "The gateway has no user yet (status 409): set up the user "
+                "in the gateway's WebUI first",
+                status,
+                http_status=status,
+            )
         if not 200 <= status < 300:
             raise _http_error(text, status)
         try:
@@ -523,13 +673,65 @@ class OpusGatewayClient:
         token = None if document is None else document.get(_LOGIN_TOKEN_KEY)
         if not isinstance(token, str) or not token.strip():
             raise OpusResponseError("The gateway login returned no token", status)
+        role = None if document is None else document.get(_LOGIN_ROLE_KEY)
+        self._role = (
+            role if isinstance(role, str) and _ROLE_PATTERN.fullmatch(role) else None
+        )
         return token.strip()
 
+    async def async_logout(self) -> None:
+        """End the gateway session of the token, at most once.
+
+        Only gateways with WebUI 2026 have sessions; for them the client logs
+        in no more afterwards. Without a token nothing is sent. The token is
+        dropped before the request, so the logout is never sent twice. A
+        failure is only logged: it must not hold up unloading or stopping.
+        """
+        if self._credentials is None:
+            return
+        self._logged_out = True
+        token = self._token
+        self._token = None
+        if token is None:
+            # A login on its way ends its own session (_async_auth_headers).
+            return
+        await self._async_send_logout(token)
+
+    async def _async_send_logout(self, token: str) -> None:
+        """Send one logout for ``token``; a failure is only logged."""
+        try:
+            async with self._session.post(
+                f"{self._base_url}{_LOGOUT_PATH}",
+                headers={"Authorization": f"Bearer {token}"},
+                allow_redirects=False,
+                timeout=aiohttp.ClientTimeout(
+                    total=LOGOUT_TIMEOUT, connect=LOGOUT_TIMEOUT
+                ),
+                ssl=self._tls,
+            ) as response:
+                status = response.status
+        except TimeoutError:
+            _LOGGER.debug("OPUS gateway logout timed out")
+            return
+        except (OpusApiError, aiohttp.ClientError) as err:
+            _LOGGER.debug("OPUS gateway logout failed: %s", type(err).__name__)
+            return
+        if not 200 <= status < 300:
+            _LOGGER.debug("OPUS gateway logout answered with HTTP %s", status)
+
     def _check_auth(self, response: aiohttp.ClientResponse) -> None:
-        """Map 401/403. A token the gateway rejects is dropped, not retried."""
+        """Map 401/403. A token the gateway rejects is dropped, not retried.
+
+        On WebUI 2026, 403 means the user's role is not allowed (REST API 2.4):
+        the token stays valid and no new login is asked for.
+        """
         if self._credentials is not None and response.status == 401:
             self._token = None
             raise OpusTokenExpiredError("The access token was rejected (status 401)")
+        if self._credentials is not None and response.status == 403:
+            raise OpusPermissionError(
+                "The user's role is not allowed (status 403)", self._role
+            )
         _raise_for_auth(response)
 
     @staticmethod
@@ -714,6 +916,10 @@ class OpusGatewayClient:
             raise OpusResponseError("The event stream contains invalid JSON") from err
 
 
+def _logged_out_error() -> OpusConnectionError:
+    return OpusConnectionError("The client has logged out of the gateway")
+
+
 async def _read_bounded_text(response: aiohttp.ClientResponse) -> str:
     """Read a response body, refusing more than ``MAX_RESPONSE_SIZE`` bytes."""
     declared = response.content_length
@@ -725,6 +931,40 @@ async def _read_bounded_text(response: aiohttp.ClientResponse) -> str:
         if len(body) > MAX_RESPONSE_SIZE:
             raise OpusResponseError("The gateway response is too large")
     return body.decode("utf-8", errors="replace")
+
+
+def _retry_after_seconds(header: str | None, text: str) -> float:
+    """Return the waiting time of a 429 answer, bounded, or the default.
+
+    The ``Retry-After`` header comes first, then the document's ``retryAfter``.
+    Only a number of seconds is read; an HTTP date counts as missing.
+    """
+    body: object = None
+    try:
+        document = as_object(parse_json(text)) if text.strip() else None
+    except ValueError:
+        document = None
+    if document is not None:
+        body = document.get(_RETRY_AFTER_KEY)
+    for raw in (header, body):
+        seconds = _seconds(raw)
+        if seconds is not None:
+            return min(max(seconds, LOGIN_RETRY_AFTER_MIN), LOGIN_RETRY_AFTER_MAX)
+    return LOGIN_RETRY_AFTER_DEFAULT
+
+
+def _seconds(raw: object) -> float | None:
+    """Read a non-negative, finite number of seconds; anything else is ``None``."""
+    if isinstance(raw, bool) or not isinstance(raw, int | float | str):
+        return None
+    try:
+        value = float(raw)
+    except ValueError, OverflowError:
+        # OverflowError: an integer too large for a float.
+        return None
+    if not isfinite(value) or value < 0:
+        return None
+    return value
 
 
 def _raise_for_auth(response: aiohttp.ClientResponse) -> None:
