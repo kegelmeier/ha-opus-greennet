@@ -20,6 +20,7 @@ from . import OpusGreenNetConfigEntry
 from .const import CONF_EAG_ID, DEFAULT_CHANNEL, DOMAIN
 from .coordinator import (
     SIGNAL_DEVICE_DISCOVERED,
+    SIGNAL_GATEWAY_INFO_UPDATE,
     OpusGreenNetCoordinator,
 )
 from .enocean_device import EnOceanDevice
@@ -97,7 +98,10 @@ class OpusGreenNetClimate(OpusGreenNetEntity, ClimateEntity):
 
         # Set step based on heat area type
         self._attr_target_temperature_step = device.setpoint_step
-        self._attr_min_temp, self._attr_max_temp = device.setpoint_limits
+        # The profile range, narrowed by the gateway's own setpoint limits
+        # (``/system/info``, read every 30 minutes).
+        self._setpoint_range = device.gateway_setpoint_limits(coordinator.gateway_info)
+        self._attr_min_temp, self._attr_max_temp = self._setpoint_range
 
         # Set HVAC modes based on EEP type
         # D1-4B-06 (CosiTherm) supports thermalMode cooling/heating
@@ -111,6 +115,29 @@ class OpusGreenNetClimate(OpusGreenNetEntity, ClimateEntity):
         else:
             # D1-4B-05 (Valve) and D1-4B-07 (Electro) are heat-only
             self._attr_hvac_modes = [HVACMode.HEAT, HVACMode.OFF]
+
+    async def async_added_to_hass(self) -> None:
+        """Also follow the setpoint limits of the gateway information."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                f"{SIGNAL_GATEWAY_INFO_UPDATE}_{self._eag_id}",
+                self._handle_gateway_info_update,
+            )
+        )
+
+    @callback
+    def _handle_gateway_info_update(self) -> None:
+        """Apply changed setpoint limits; an unchanged range is not written."""
+        setpoint_range = self._device.gateway_setpoint_limits(
+            self._coordinator.gateway_info
+        )
+        if setpoint_range == self._setpoint_range:
+            return
+        self._setpoint_range = setpoint_range
+        self._attr_min_temp, self._attr_max_temp = setpoint_range
+        self.async_write_ha_state()
 
     @property
     def native_current_temperature(self) -> float | None:
