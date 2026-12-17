@@ -159,8 +159,10 @@ rules:
       Persistent, fixable repair after the one-time removal of a duplicate beta
       entity during unique-ID migration, and a non-fixable notice while an
       entry's gateway address is outside the local network (cleared by the next
-      load with a local address). Transient gateway or radio outages and quiet
-      sensors are intentionally not issues.
+      load with a local address), and a fixable notice per device the gateway
+      found but has not taken over, whose flow takes it over after a
+      confirmation. Transient gateway or radio outages and quiet sensors are
+      intentionally not issues.
   stale-devices:
     status: done
     comment: >-
