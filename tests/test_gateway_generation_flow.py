@@ -23,7 +23,11 @@ from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    ConfigEntryNotReady,
+)
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from custom_components.opus_greennet import async_setup_entry
@@ -31,6 +35,7 @@ from custom_components.opus_greennet.api import (
     OpusAuthError,
     OpusCertificateError,
     OpusConnectionError,
+    OpusPermissionError,
     OpusResponseError,
 )
 from custom_components.opus_greennet.const import DOMAIN
@@ -252,6 +257,32 @@ async def test_a_wrong_password_on_a_new_generation_gateway(hass):
     # The only read went over HTTPS: nothing was sent to port 8080.
     (call,) = read.await_args_list
     assert call.args[1]["generation"] == "webui2026"
+
+
+@pytest.mark.parametrize(("role", "shown"), [("viewer", "viewer"), (None, "-")])
+async def test_a_role_without_permission_on_a_new_generation_gateway(hass, role, shown):
+    """Login accepted, then 403 on /system/info: no invalid_auth, no blocking role."""
+    with _detect(ENDPOINT), _read(OpusPermissionError("403", role)):
+        result = await _user(hass, USER_INPUT)
+        result = await _confirm_first_contact(hass, result)
+
+    assert result["errors"] == {"base": "insufficient_role"}
+    assert result["description_placeholders"] == {"role": shown}
+
+
+async def test_a_role_without_permission_at_reauth_keeps_the_gateway_name(hass):
+    entry = await _add(hass, dict(WEBUI_DATA))
+    flow = await _reauth(hass, entry)
+
+    with _detect(ENDPOINT), _read(OpusPermissionError("403", "viewer")):
+        result = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {**USER_INPUT, "port": 443}
+        )
+
+    assert result["errors"] == {"base": "insufficient_role"}
+    placeholders = result["description_placeholders"]
+    assert (placeholders["eag_id"], placeholders["role"]) == (EAG_ID, "viewer")
+    assert entry.data["password"] == "old-password"
 
 
 @pytest.mark.parametrize(
@@ -537,6 +568,23 @@ async def test_a_changed_certificate_at_setup_asks_to_authenticate_again(hass):
         pytest.raises(ConfigEntryAuthFailed),
     ):
         await async_setup_entry(hass, _setup_entry(dict(WEBUI_DATA)))
+
+
+async def test_a_role_without_permission_at_setup_asks_for_no_new_login(hass):
+    client = MagicMock()
+    client.async_get = AsyncMock(side_effect=OpusPermissionError("403", "viewer"))
+
+    with (
+        patch(
+            "custom_components.opus_greennet.OpusGatewayClient", lambda *a, **k: client
+        ),
+        pytest.raises(ConfigEntryError) as raised,
+    ):
+        await async_setup_entry(hass, _setup_entry(dict(WEBUI_DATA)))
+
+    assert not isinstance(raised.value, ConfigEntryAuthFailed)
+    assert raised.value.translation_key == "insufficient_role"
+    assert raised.value.translation_placeholders == {"role": "viewer"}
 
 
 # ── recognising the generation ─────────────────────────────────────────────

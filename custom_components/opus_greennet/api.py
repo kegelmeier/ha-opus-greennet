@@ -27,6 +27,7 @@ import hashlib
 import heapq
 import itertools
 import logging
+import re
 import ssl
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import aclosing
@@ -72,6 +73,10 @@ _WEBUI_CORE_PREFIX: Final = "/api/core"
 _SETUP_STATUS_PATH: Final = "/auth/setup-status"
 _LOGIN_PATH: Final = "/auth/login"
 _LOGIN_TOKEN_KEY: Final = "token"
+# The login answer names the user's role (REST API 2.5). It is gateway text:
+# kept only when it looks like a role name, and used for messages only.
+_LOGIN_ROLE_KEY: Final = "role"
+_ROLE_PATTERN: Final = re.compile(r"[A-Za-z0-9_.-]{1,32}")
 # Line-delimited stream: one JSON document per line, terminated by CRLF
 # (hardware-verified on OPUS-IQ-DOT 1.21.30). ``direction``, ``output`` and
 # ``levelOfDetail`` are deliberately not requested (docs/quality/phases).
@@ -107,6 +112,18 @@ class OpusTimeoutError(OpusConnectionError):
 
 class OpusAuthError(OpusApiError):
     """The gateway rejected the credentials."""
+
+
+class OpusPermissionError(OpusApiError):
+    """The gateway accepted the token but the user's role is not allowed (403).
+
+    Logging in again does not help, so it is no authentication failure.
+    ``role`` is the role the login answer named, ``None`` when unknown.
+    """
+
+    def __init__(self, reason: str, role: str | None = None) -> None:
+        super().__init__(reason)
+        self.role = role
 
 
 class OpusCertificateError(OpusAuthError):
@@ -452,6 +469,7 @@ class OpusGatewayClient:
         # IPv6 literals need brackets inside a URL.
         url_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
         self._token: str | None = None
+        self._role: str | None = None
         self._login_lock = asyncio.Lock()
         self._pin: aiohttp.Fingerprint | None = None
         if generation == GENERATION_WEBUI_2026:
@@ -523,13 +541,25 @@ class OpusGatewayClient:
         token = None if document is None else document.get(_LOGIN_TOKEN_KEY)
         if not isinstance(token, str) or not token.strip():
             raise OpusResponseError("The gateway login returned no token", status)
+        role = None if document is None else document.get(_LOGIN_ROLE_KEY)
+        self._role = (
+            role if isinstance(role, str) and _ROLE_PATTERN.fullmatch(role) else None
+        )
         return token.strip()
 
     def _check_auth(self, response: aiohttp.ClientResponse) -> None:
-        """Map 401/403. A token the gateway rejects is dropped, not retried."""
+        """Map 401/403. A token the gateway rejects is dropped, not retried.
+
+        On WebUI 2026, 403 means the user's role is not allowed (REST API 2.4):
+        the token stays valid and no new login is asked for.
+        """
         if self._credentials is not None and response.status == 401:
             self._token = None
             raise OpusTokenExpiredError("The access token was rejected (status 401)")
+        if self._credentials is not None and response.status == 403:
+            raise OpusPermissionError(
+                "The user's role is not allowed (status 403)", self._role
+            )
         _raise_for_auth(response)
 
     @staticmethod
