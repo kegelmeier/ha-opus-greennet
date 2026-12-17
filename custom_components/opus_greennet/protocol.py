@@ -7,6 +7,7 @@ and the fields a command or a report refers to.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from datetime import datetime
 from types import MappingProxyType
@@ -72,6 +73,23 @@ CONFIGURATION_STATE_KEYS = (
 # The RWM documents value-only slots in transmitModes: index 0 is the smoke
 # alarm, index 1 the battery state.
 RWM_TRANSMIT_MODE_KEYS = ("smokeAlarm", "batteryLow")
+# The first dotted number of a firmware text: "OPUS-IQ-DOT v1.21.30_<build
+# time>" (seen on hardware) or "OPUS-GW 2.1.002" (assumed). The major part is
+# bounded so gateway text cannot ask for a huge integer.
+_FIRMWARE_VERSION = re.compile(r"(?<![\d.])(\d{1,4})\.\d")
+
+
+def firmware_major_version(value: object) -> int | None:
+    """Return the major firmware version from the ``version`` text of the gateway.
+
+    Only text with a dotted number counts. Anything else (no version, a bare
+    number, a name without a version) gives None and is never read as 2.x.
+    """
+    if not isinstance(value, str):
+        return None
+    if (match := _FIRMWARE_VERSION.search(value)) is None:
+        return None
+    return int(match.group(1))
 
 
 def metadata_text(value: object) -> str:

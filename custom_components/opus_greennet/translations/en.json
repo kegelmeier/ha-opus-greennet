@@ -1039,6 +1039,10 @@
       "title": "The gateway address is not in the local network",
       "description": "The address of this gateway is outside the local network. The gateway only speaks unencrypted HTTP, so its login can be read on the way. The integration keeps working, but re-authentication and reconfiguration only accept a local address.\n\nOpen the Opus GreenNet Bridge integration, choose Reconfigure from its menu and enter the gateway's address in your local network, or reach the gateway through a VPN. The notice disappears when the integration is loaded again with a local address."
     },
+    "legacy_port_sunset": {
+      "title": "The gateway will soon stop answering on its HTTP port",
+      "description": "This gateway reports firmware 2.x, but the integration still connects to it over unencrypted HTTP on its old port (8080 by default). A coming firmware update removes that port, and the integration then loses the connection. Nothing is changed automatically.\n\nOpen the Opus GreenNet Bridge integration, choose Reconfigure from its menu, enter port 443 and a user and password of the gateway's web interface (WebUI 2026). All devices and entities are kept. The notice disappears when the integration is loaded again over HTTPS."
+    },
     "duplicate_beta_entity": {
       "title": "Duplicate entity {removed_entity_id} was removed",
       "fix_flow": {

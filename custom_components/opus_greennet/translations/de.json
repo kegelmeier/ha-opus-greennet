@@ -1039,6 +1039,10 @@
       "title": "Die Gateway-Adresse liegt nicht im lokalen Netzwerk",
       "description": "Die Adresse dieses Gateways liegt außerhalb des lokalen Netzwerks. Das Gateway spricht nur unverschlüsseltes HTTP, deshalb kann seine Anmeldung auf dem Weg mitgelesen werden. Die Integration funktioniert weiter, aber erneute Anmeldung und Neukonfiguration akzeptieren nur noch eine lokale Adresse.\n\nÖffne die Integration Opus GreenNet Bridge, wähle im Menü Neu konfigurieren und trage die Adresse des Gateways in deinem lokalen Netzwerk ein, oder erreiche das Gateway über ein VPN. Der Hinweis verschwindet, wenn die Integration mit einer lokalen Adresse erneut geladen wird."
     },
+    "legacy_port_sunset": {
+      "title": "Das Gateway antwortet bald nicht mehr auf seinem HTTP-Port",
+      "description": "Dieses Gateway meldet Firmware 2.x, die Integration verbindet sich aber noch unverschlüsselt per HTTP über den alten Port (standardmäßig 8080). Ein kommendes Firmware-Update entfernt diesen Port, danach verliert die Integration die Verbindung. Automatisch wird nichts umgestellt.\n\nÖffne die Integration Opus GreenNet Bridge, wähle im Menü Neu konfigurieren und gib Port 443 sowie Benutzer und Passwort der Weboberfläche des Gateways (WebUI 2026) ein. Alle Geräte und Entitäten bleiben erhalten. Der Hinweis verschwindet, wenn die Integration per HTTPS erneut geladen wird."
+    },
     "duplicate_beta_entity": {
       "title": "Doppelte Entität {removed_entity_id} wurde entfernt",
       "fix_flow": {

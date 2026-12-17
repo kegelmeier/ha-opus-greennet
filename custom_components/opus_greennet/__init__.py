@@ -75,8 +75,10 @@ from .discovery import (
 from .enocean_device import EnOceanDevice
 from .entity import (
     async_delete_config_entry_issues,
+    async_set_legacy_port_sunset_issue,
     async_set_non_local_address_issue,
 )
+from .protocol import firmware_major_version
 from .wire import json_body_problem
 from .write_access import async_setup_write_access_notice, setting_writes_allowed
 
@@ -307,6 +309,10 @@ async def async_setup_entry(
                 is_local_address(address, networks) for address in addresses
             )
     async_set_non_local_address_issue(hass, entry.entry_id, non_local=non_local)
+    if generation != GENERATION_LEGACY:
+        # An entry switched to HTTPS no longer needs the old port, even while
+        # its gateway cannot be reached yet.
+        async_set_legacy_port_sunset_issue(hass, entry.entry_id, active=False)
     if non_local:
         # Existing entries keep working. The gateway speaks unencrypted HTTP,
         # so credentials sent to a non-local address can be read on the way.
@@ -411,6 +417,14 @@ async def async_setup_entry(
 
     try:
         version = coordinator.gateway_info.get("version")
+        if generation == GENERATION_LEGACY:
+            # Firmware 2.x still answers on the old HTTP port, but a coming
+            # firmware update removes it. The entry is not changed here.
+            async_set_legacy_port_sunset_issue(
+                hass,
+                entry.entry_id,
+                active=firmware_major_version(version) == 2,
+            )
         serial = coordinator.gateway_info.get("serialNumber")
         device_registry = dr.async_get(hass)
         gateway_device = device_registry.async_get_or_create(
