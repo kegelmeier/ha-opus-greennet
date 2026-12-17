@@ -59,7 +59,8 @@ class FakeGateway:
     """Serve the endpoints the integration uses and record every request.
 
     Behaviour is configured through attributes: ``devices``, ``uptime``,
-    ``status`` (per path, a forced HTTP status), ``delays`` (per path, seconds
+    ``status`` (per path, a forced HTTP status), ``error_codes`` (per path,
+    the ``header.code`` of that forced answer), ``delays`` (per path, seconds
     before answering), ``responses`` (per path, a JSON body override),
     ``http_status`` (per path, the HTTP status line of an otherwise unchanged
     answer, so it can differ from ``header.httpStatus`` in the body),
@@ -72,8 +73,12 @@ class FakeGateway:
     request with 401 when False), ``stream_framing`` (how a stream answers the
     ``delimited=newLine`` parameter: ``"legacy"`` ignores it like older
     firmware and writes pretty-printed documents without delimiter, ``"ndjson"``
-    writes one document per line ending in CRLF, ``"reject"`` answers
-    ``reject_status``, by default HTTP 400) and ``stream_queries`` (the query
+    writes one document per line ending in CRLF, ``"formatted"`` ends every
+    document with CRLF but pretty-prints it over several lines like the
+    documented default ``output=formatted``, ``"reject"`` answers
+    ``reject_status``, by default HTTP 400, to a request carrying the
+    ``reject_parameter`` query key, by default ``delimited``) and
+    ``stream_queries`` (the query
     string of every stream request) and ``drop_connection`` (paths whose request
     the gateway reads and records, then answers by closing the connection
     without a response, like a gateway that goes down right after taking a
@@ -92,6 +97,7 @@ class FakeGateway:
         self.system_info: dict[str, Any] = {}
         self.accept_auth = True
         self.status: dict[str, int] = {}
+        self.error_codes: dict[str, object] = {}
         self.delays: dict[str, float] = {}
         self.responses: dict[str, Any] = {}
         self.http_status: dict[str, int] = {}
@@ -104,6 +110,7 @@ class FakeGateway:
         self.close_after_snapshot = False
         self.stream_framing = "legacy"
         self.reject_status = 400
+        self.reject_parameter = "delimited"
         self.stream_queries: list[str] = []
         self.snapshot_delay = 0.0
         # Real gateways stream the device list without ``configuration``
@@ -228,15 +235,18 @@ class FakeGateway:
         if (delay := self.delays.get(path)) is not None:
             await asyncio.sleep(delay)
         if (status := self.status.get(path)) is not None:
-            return web.json_response(
-                {"header": {"httpStatus": status, "message": "forced failure"}},
-                status=status,
-            )
+            header: dict[str, Any] = {"httpStatus": status, "message": "forced failure"}
+            if path in self.error_codes:
+                header["code"] = self.error_codes[path]
+            return web.json_response({"header": header}, status=status)
         if path == "/devices/stream":
             if self._stopping:
                 return web.Response(status=503)
             self.stream_queries.append(request.query_string)
-            if self.stream_framing == "reject" and "delimited" in request.query:
+            if (
+                self.stream_framing == "reject"
+                and self.reject_parameter in request.query
+            ):
                 return web.json_response(
                     {
                         "header": {
@@ -320,7 +330,7 @@ class FakeGateway:
         return {"header": {"httpStatus": 404, "message": "not found"}}
 
     def _line_framed(self, request: web.Request) -> bool:
-        return self.stream_framing == "ndjson" and (
+        return self.stream_framing in ("ndjson", "formatted") and (
             request.query.get("delimited") == "newLine"
         )
 
@@ -342,7 +352,9 @@ class FakeGateway:
                 {key: value for key, value in device.items() if key != "configuration"}
                 for device in snapshot["devices"]
             ]
-        if self._line_framed(request):
+        if self._line_framed(request) and self.stream_framing == "formatted":
+            await response.write(json.dumps(snapshot, indent=2).encode() + b"\r\n")
+        elif self._line_framed(request):
             await response.write(json.dumps(snapshot).encode() + b"\r\n")
         else:
             await response.write(json.dumps(snapshot, indent=2).encode())

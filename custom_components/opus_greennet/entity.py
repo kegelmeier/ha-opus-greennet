@@ -31,6 +31,9 @@ ISSUE_DUPLICATE_BETA_ENTITY: Final = "duplicate_beta_entity"
 # Repair issue shown while an entry's gateway address is outside the local
 # network (the entry keeps working; the gateway has no TLS).
 ISSUE_NON_LOCAL_ADDRESS: Final = "non_local_gateway_address"
+# Repair issue shown while an entry still uses plain HTTP although its gateway
+# reports firmware 2.x, whose old HTTP port goes away with a firmware update.
+ISSUE_LEGACY_PORT_SUNSET: Final = "legacy_port_sunset"
 # Issue data key linking an issue to the config entry that raised it.
 ISSUE_DATA_CONFIG_ENTRY_ID: Final = "config_entry_id"
 
@@ -154,6 +157,32 @@ def async_set_non_local_address_issue(
             is_fixable=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key=ISSUE_NON_LOCAL_ADDRESS,
+        )
+    else:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
+@callback
+def async_set_legacy_port_sunset_issue(
+    hass: HomeAssistant, config_entry_id: str, *, active: bool
+) -> None:
+    """Show or clear the notice for plain HTTP on a gateway with firmware 2.x.
+
+    Like the notice for a non-local address it is not persistent and not
+    fixable: every setup decides again, and only the user can switch the entry
+    to HTTPS (Reconfigure). The gateway's version text is not shown in it.
+    Nothing is sent to the gateway and nothing is changed in the entry.
+    """
+    issue_id = f"{ISSUE_LEGACY_PORT_SUNSET}_{config_entry_id}"
+    if active:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            issue_id,
+            data={ISSUE_DATA_CONFIG_ENTRY_ID: config_entry_id},
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_LEGACY_PORT_SUNSET,
         )
     else:
         ir.async_delete_issue(hass, DOMAIN, issue_id)
@@ -324,8 +353,10 @@ class OpusGreenNetEntity(Entity):
 
     @property
     def available(self) -> bool:
-        """Return whether the gateway is reachable."""
-        return self._coordinator.available
+        """Return whether the gateway is reachable and still has the device."""
+        return self._coordinator.available and not (
+            self._coordinator.device_deleted_on_gateway(self._device.device_id)
+        )
 
     async def async_added_to_hass(self) -> None:
         """Subscribe to updates for this stable device identifier."""
