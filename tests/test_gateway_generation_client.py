@@ -32,8 +32,11 @@ from custom_components.opus_greennet.api import (
     OpusCertificateError,
     OpusConnectionError,
     OpusGatewayClient,
+    OpusNotReadyError,
     OpusPermissionError,
+    OpusRateLimitedError,
     OpusResponseError,
+    OpusSetupRequiredError,
     OpusTokenExpiredError,
     async_probe_webui_2026,
     async_read_certificate_fingerprint,
@@ -49,8 +52,11 @@ LOGIN_OK = json.dumps({"token": TOKEN})
 class FakeResponse:
     """The parts of ``aiohttp.ClientResponse`` the client reads."""
 
-    def __init__(self, status: int = 200, body: str = INFO) -> None:
+    def __init__(
+        self, status: int = 200, body: str = INFO, headers: dict[str, str] | None = None
+    ) -> None:
         self.status = status
+        self.headers = headers or {}
         self._body = body.encode()
         self.content_length = len(self._body)
         self.content = self
@@ -277,6 +283,131 @@ async def test_a_rejected_login_is_an_authentication_error_without_secrets(statu
         await client.async_get("/system/info")
 
     assert not isinstance(raised.value, OpusTokenExpiredError)
+    assert PASSWORD not in str(raised.value)
+    assert [call.method for call in session.calls] == ["POST"]
+
+
+# ── WebUI 2026: login refused for now (REST API 2.4) ───────────────────────
+
+
+def _rate_limited(
+    headers: dict[str, str] | None = None, body: object | None = None
+) -> FakeResponse:
+    document = {"header": {"httpStatus": 429}, "code": "RATE_LIMITED"}
+    if body is not None:
+        document["retryAfter"] = body
+    return FakeResponse(429, json.dumps(document), headers)
+
+
+async def test_a_rate_limited_login_is_its_own_error_and_not_repeated():
+    session = FakeSession(_rate_limited({"Retry-After": "30"}))
+
+    with patch.object(api, "monotonic", return_value=1000.0):
+        with pytest.raises(OpusRateLimitedError) as raised:
+            await _new(session).async_get("/system/info")
+
+    # Not a credential problem: no reauthentication.
+    assert isinstance(raised.value, OpusConnectionError)
+    assert not isinstance(raised.value, OpusAuthError)
+    assert raised.value.retry_after == 30.0
+    assert PASSWORD not in str(raised.value)
+    # Neither the login nor the request it was for is sent again.
+    assert [call.method for call in session.calls] == ["POST"]
+
+
+async def test_no_login_is_sent_while_the_gateway_asks_to_wait():
+    session = FakeSession(
+        _rate_limited({"Retry-After": "30"}),
+        FakeResponse(200, LOGIN_OK),
+        FakeResponse(),
+    )
+    client = _new(session)
+
+    with patch.object(api, "monotonic", return_value=1000.0):
+        with pytest.raises(OpusRateLimitedError):
+            await client.async_get("/system/info")
+    with patch.object(api, "monotonic", return_value=1020.0):
+        with pytest.raises(OpusRateLimitedError) as raised:
+            await client.async_get("/system/info")
+        assert raised.value.retry_after == 10.0
+        assert len(session.calls) == 1
+    with patch.object(api, "monotonic", return_value=1030.0):
+        await client.async_get("/system/info")
+
+    assert [call.method for call in session.calls] == ["POST", "POST", "GET"]
+
+
+@pytest.mark.parametrize(
+    ("headers", "body", "expected"),
+    [
+        (None, 45, 45.0),
+        (None, "12", 12.0),
+        ({"Retry-After": "20"}, 45, 20.0),
+        (None, None, api.LOGIN_RETRY_AFTER_DEFAULT),
+        (
+            {"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"},
+            None,
+            api.LOGIN_RETRY_AFTER_DEFAULT,
+        ),
+        (None, True, api.LOGIN_RETRY_AFTER_DEFAULT),
+        (None, -5, api.LOGIN_RETRY_AFTER_DEFAULT),
+        (None, "nan", api.LOGIN_RETRY_AFTER_DEFAULT),
+        (None, 0, api.LOGIN_RETRY_AFTER_MIN),
+        # Too large for a float: unreadable, not an unhandled OverflowError.
+        pytest.param(None, 10**400, api.LOGIN_RETRY_AFTER_DEFAULT, id="too-large"),
+        ({"Retry-After": "86400"}, None, api.LOGIN_RETRY_AFTER_MAX),
+    ],
+)
+async def test_the_wait_is_read_bounded_and_has_a_default(headers, body, expected):
+    session = FakeSession(_rate_limited(headers, body))
+
+    with patch.object(api, "monotonic", return_value=1000.0):
+        with pytest.raises(OpusRateLimitedError) as raised:
+            await _new(session).async_get("/system/info")
+
+    assert raised.value.retry_after == expected
+
+
+@pytest.mark.parametrize("body", ["", "not json", "[]"])
+async def test_an_unreadable_429_document_means_the_default_wait(body):
+    session = FakeSession(FakeResponse(429, body))
+
+    with patch.object(api, "monotonic", return_value=1000.0):
+        with pytest.raises(OpusRateLimitedError) as raised:
+            await _new(session).async_get("/system/info")
+
+    assert raised.value.retry_after == api.LOGIN_RETRY_AFTER_DEFAULT
+
+
+async def test_a_starting_gateway_is_not_ready_and_needs_no_reauthentication():
+    session = FakeSession(
+        FakeResponse(503, json.dumps({"code": "BACKEND_UNAVAILABLE"})),
+        FakeResponse(200, LOGIN_OK),
+        FakeResponse(),
+    )
+    client = _new(session)
+
+    with pytest.raises(OpusNotReadyError) as raised:
+        await client.async_get("/system/info")
+
+    assert isinstance(raised.value, OpusConnectionError)
+    assert not isinstance(raised.value, OpusAuthError)
+    assert [call.method for call in session.calls] == ["POST"]
+    # No waiting period: the next request logs in again.
+    await client.async_get("/system/info")
+    assert [call.method for call in session.calls] == ["POST", "POST", "GET"]
+
+
+async def test_a_gateway_without_a_user_says_to_set_one_up_in_the_webui():
+    session = FakeSession(FakeResponse(409, json.dumps({"code": "SETUP_REQUIRED"})))
+
+    with pytest.raises(OpusSetupRequiredError) as raised:
+        await _new(session).async_get("/system/info")
+
+    assert isinstance(raised.value, OpusResponseError)
+    assert not isinstance(raised.value, OpusAuthError)
+    assert raised.value.http_status == 409
+    assert "WebUI" in str(raised.value)
     assert PASSWORD not in str(raised.value)
     assert [call.method for call in session.calls] == ["POST"]
 

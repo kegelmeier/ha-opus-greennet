@@ -320,6 +320,23 @@ REMAN_STATES: Final = MappingProxyType(
         "WrongSecureCode": "wrong_secure_code",
     }
 )
+# Documented ``header.code`` values of a rejected request (gateway REST API
+# documentation, sections 3.4 and 5.6), mapped to their translated message.
+# They only choose the text: the request stays rejected and is not sent again.
+# Any other code keeps the general "request_rejected" message.
+GATEWAY_ERROR_KEYS: Final = MappingProxyType(
+    {
+        4001: "gateway_error_no_answer",
+        4000: "gateway_error_invalid_answer",
+        4002: "gateway_error_weak_signal",
+        3804: "gateway_error_read_only",
+        3126: "gateway_error_invalid_value",
+        3128: "gateway_error_invalid_value",
+        4011: "gateway_error_invalid_value",
+        4012: "gateway_error_invalid_value",
+        4010: "gateway_error_unknown_parameter",
+    }
+)
 # Radio link quality by signal strength (dBm): above GOOD is good, down to
 # POOR (inclusive) sufficient, below it poor (a repeater is recommended).
 SIGNAL_GOOD_DBM: Final = -75
