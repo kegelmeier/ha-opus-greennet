@@ -71,6 +71,7 @@ from .const import (
     COVER_MOVEMENT_GRACE_SECONDS,
     COVER_RECONCILIATION_DELAYS,
     DOMAIN,
+    GATEWAY_SETPOINT_LIMITS,
     KEY_ANGLE,
     KEY_CHANNEL,
     KEY_DIMMER,
@@ -1084,7 +1085,8 @@ class OpusGreenNetCoordinator:
 
         A plain gateway read without radio traffic, once per refresh interval
         and never with the health probe. Fields the gateway leaves out keep
-        their last value; a reply for another gateway is ignored.
+        their last value, except the setpoint limits (left out = none set); a
+        reply for another gateway is ignored.
         """
         if not self.available:
             return
@@ -1107,7 +1109,13 @@ class OpusGreenNetCoordinator:
             )
             return
         versions = self._gateway_versions()
-        self.gateway_info = {**self.gateway_info, **info}
+        gateway_info = {**self.gateway_info, **info}
+        # The gateway leaves a setpoint limit out when none is set (REST API
+        # 4.1): a missing limit in a valid reply lifts it, unlike other fields.
+        for key in GATEWAY_SETPOINT_LIMITS:
+            if key not in info:
+                gateway_info.pop(key, None)
+        self.gateway_info = gateway_info
         self.gateway_info_read_at = dt_util.utcnow().isoformat()
         if self._gateway_versions() != versions:
             self._log_gateway_versions()
