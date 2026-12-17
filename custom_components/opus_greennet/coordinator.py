@@ -37,10 +37,11 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from time import monotonic, time
-from typing import Any
+from typing import Any, Final
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
     async_call_later,
@@ -71,6 +72,7 @@ from .const import (
     COVER_MOVEMENT_GRACE_SECONDS,
     COVER_RECONCILIATION_DELAYS,
     DOMAIN,
+    GATEWAY_ERROR_KEYS,
     GATEWAY_SETPOINT_LIMITS,
     KEY_ANGLE,
     KEY_CHANNEL,
@@ -176,6 +178,9 @@ FIRST_DEVICE_LIST_TIMEOUT = 30.0
 # A telegram from a device missing in the device list triggers one lookup of
 # that device; failed lookups are retried after this many seconds.
 UNKNOWN_DEVICE_RETRY_SECONDS = 3600.0
+# Repair notice for a device that the gateway reported as deleted
+# (``"deleted": true`` in a stream device document, REST API 5.7).
+ISSUE_DEVICE_DELETED = "device_deleted_on_gateway"
 OUTBOUND_STATE_RECONCILIATION_DELAYS = (5.0, 20.0)
 # Give the second radio status check time to return before withdrawing an
 # unconfirmed on/off estimate.
@@ -271,6 +276,13 @@ def mask_gateway_identifiers(text: str, *identifiers: object) -> str:
     return text
 
 
+# A request the gateway rejected: the general message and the messages of the
+# documented error codes. Every one of them is handled as a rejection.
+REQUEST_REJECTED_KEYS: Final = frozenset(
+    {"request_rejected", *GATEWAY_ERROR_KEYS.values()}
+)
+
+
 def request_error(key: str, device_id: str, reason: str = "") -> HomeAssistantError:
     """Create a translated request error without logging sensitive payloads."""
     return HomeAssistantError(
@@ -303,6 +315,32 @@ def _step_reason(key: str, err: HomeAssistantError) -> str:
     """Return the setting and the gateway's reason of a rejected request."""
     reason = (err.translation_placeholders or {}).get("reason")
     return f"{key}: {reason}" if reason else key
+
+
+# Codes with which the gateway refuses a setting write as invalid (HTTP 400):
+# the setting was not written, so the reason replaces "parameter_write_failed".
+_SETTING_REFUSED_KEYS: Final = frozenset(
+    {
+        GATEWAY_ERROR_KEYS[3804],
+        GATEWAY_ERROR_KEYS[4010],
+        GATEWAY_ERROR_KEYS[4011],
+        GATEWAY_ERROR_KEYS[4012],
+    }
+)
+
+
+def _write_step_error(
+    device_id: str, key: str, err: HomeAssistantError
+) -> HomeAssistantError:
+    """Translate a rejected setting write.
+
+    A refused write keeps the gateway's reason. Any other rejection, radio
+    failures included, leaves open whether the device got the value.
+    """
+    reason = _step_reason(key, err)
+    if err.translation_key in _SETTING_REFUSED_KEYS:
+        return request_error(err.translation_key, device_id, reason)
+    return request_error("parameter_write_failed", device_id, reason)
 
 
 # Older values a confirmed setting keeps for the protection, at most.
@@ -575,6 +613,10 @@ class OpusGreenNetCoordinator:
         # before an outage are never sent after the gateway returns.
         self._outage_generation = 0
         self._unknown_devices: dict[str, float] = {}
+        # Devices the gateway reported as deleted, with the monotonic time of
+        # that report. They stay in ``devices`` and in the registries but are
+        # unavailable until the gateway lists them again.
+        self._deleted_devices: dict[str, float] = {}
         # Confirmed settings per device, protected against the gateway's cached
         # copy of the configuration in a device list (see ``SettingGuard``).
         self._setting_guards: dict[str, dict[str, SettingGuard]] = {}
@@ -711,6 +753,8 @@ class OpusGreenNetCoordinator:
         )
         self._unloaded = True
         self._set_gateway_available(False)
+        for device_id in list(self._deleted_devices):
+            self._clear_device_deleted(device_id)
         for cancel in self._timers:
             cancel()
         self._timers.clear()
@@ -953,6 +997,10 @@ class OpusGreenNetCoordinator:
             self._apply_device_list(document, authoritative=True)
         elif content == "device":
             if (data := as_object(document.get("device"))) is not None:
+                if data.get("deleted") is True:
+                    # A deletion carries no current state (REST API 5.7).
+                    self._mark_device_deleted(data)
+                    return
                 # A single changed device is live feedback, unlike a list.
                 if isinstance(device_id := data.get("deviceId"), str):
                     self._record_confirmed_feedback(
@@ -1215,6 +1263,12 @@ class OpusGreenNetCoordinator:
         device_id = data.get("deviceId")
         if not isinstance(device_id, str) or not device_id:
             return
+        if (deleted_at := self._deleted_devices.get(device_id)) is not None:
+            if requested_at is not None and requested_at < deleted_at:
+                # A list requested before the deletion is older than it.
+                return
+            self._clear_device_deleted(device_id)
+            _LOGGER.info("Device %s is listed by the gateway again", device_id)
         self._unknown_devices.pop(device_id, None)
         existing = self.devices.get(device_id)
         listed = EnOceanDevice(
@@ -1288,6 +1342,59 @@ class OpusGreenNetCoordinator:
         else:
             self._dispatch_state(device)
 
+    def device_deleted_on_gateway(self, device_id: str) -> bool:
+        """Return whether the gateway reported this device as deleted."""
+        return device_id in self._deleted_devices
+
+    @callback
+    def _mark_device_deleted(self, data: JsonObject) -> None:
+        """Make a device the gateway deleted unavailable and explain why.
+
+        Nothing is removed: registry entries, unique IDs and entity IDs stay
+        until the user deletes the device in Home Assistant. Nothing is sent
+        to the gateway.
+        """
+        device_id = data.get("deviceId")
+        if (
+            not isinstance(device_id, str)
+            or (device := self.devices.get(device_id)) is None
+        ):
+            _LOGGER.debug("Ignoring deletion of unknown OPUS device %r", device_id)
+            return
+        if device_id not in self._deleted_devices:
+            _LOGGER.warning(
+                "Device %s (%s) was deleted at the gateway; its entities stay "
+                "unavailable until the gateway lists it again or it is deleted "
+                "in Home Assistant",
+                device.friendly_id,
+                device_id,
+            )
+        self._deleted_devices[device_id] = monotonic()
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            self._deleted_issue_id(device_id),
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_DEVICE_DELETED,
+            translation_placeholders={
+                "device_name": device.friendly_id,
+                "device_id": device_id,
+            },
+        )
+        async_dispatcher_send(self.hass, f"{SIGNAL_AVAILABILITY_UPDATE}_{self.eag_id}")
+
+    @callback
+    def _clear_device_deleted(self, device_id: str) -> None:
+        """Forget a deletion report and its notice."""
+        if self._deleted_devices.pop(device_id, None) is None:
+            return
+        ir.async_delete_issue(self.hass, DOMAIN, self._deleted_issue_id(device_id))
+        async_dispatcher_send(self.hass, f"{SIGNAL_AVAILABILITY_UPDATE}_{self.eag_id}")
+
+    def _deleted_issue_id(self, device_id: str) -> str:
+        return f"{ISSUE_DEVICE_DELETED}_{self.eag_id}_{device_id}"
+
     @callback
     def _note_position_origin(
         self, device: EnOceanDevice, functions: Sequence[WireFunction], origin: str
@@ -1348,6 +1455,7 @@ class OpusGreenNetCoordinator:
     @callback
     def async_forget_device(self, device_id: str) -> None:
         """Discard only this child's state and queued work, without gateway writes."""
+        self._clear_device_deleted(device_id)
         for did, channel_id in list(self._cover_movements):
             if did == device_id:
                 self._clear_cover_movement(did, channel_id, notify=False)
@@ -2002,12 +2110,16 @@ class OpusGreenNetCoordinator:
             return request_error("request_timeout", device_id)
         if isinstance(err, OpusConnectionError):
             return request_error("gateway_unavailable", device_id)
-        reason = err.reason if isinstance(err, OpusResponseError) else str(err)
+        key = "request_rejected"
+        if isinstance(err, OpusResponseError):
+            reason = err.reason
+            if err.gateway_code is not None:
+                key = GATEWAY_ERROR_KEYS.get(err.gateway_code, key)
+        else:
+            reason = str(err)
         # The reason is shown in the UI and kept as the device's last command
         # error (diagnostics): the gateway text may name the gateway.
-        return request_error(
-            "request_rejected", device_id, self.mask_gateway_identifiers(reason)
-        )
+        return request_error(key, device_id, self.mask_gateway_identifiers(reason))
 
     def _check_request_valid(self, device_id: str, generation: tuple[int, int]) -> None:
         outage, device_generation = generation
@@ -2282,7 +2394,7 @@ class OpusGreenNetCoordinator:
                     before_send=snapshot_feedback,
                 )
             except HomeAssistantError as err:
-                if err.translation_key == "request_rejected" and device is not None:
+                if err.translation_key in REQUEST_REJECTED_KEYS and device is not None:
                     device.last_command_error = (
                         err.translation_placeholders or {}
                     ).get("reason") or "rejected"
@@ -2902,8 +3014,10 @@ class OpusGreenNetCoordinator:
 
         A rejection by the gateway says different things for the two steps: a
         rejected write means the device may or may not have the value
-        (``parameter_write_failed``), a rejected read-back means the write was
-        accepted and the value may be stored (``parameter_read_back_failed``).
+        (``parameter_write_failed``), unless the gateway refused it as invalid
+        (its own message, see ``_write_step_error``); a rejected read-back
+        means the write was accepted and the value may be stored
+        (``parameter_read_back_failed``).
         A read-back that fails otherwise is ``parameter_not_confirmed``; a
         failed write keeps its own message. Neither step is repeated. The
         caller holds the device's setting lock.
@@ -2915,18 +3029,16 @@ class OpusGreenNetCoordinator:
                     {"configuration": {"parameters": [{"key": key, "value": value}]}},
                 )
             except HomeAssistantError as err:
-                # A rejected write: whether the device got the value is unknown.
-                if err.translation_key != "request_rejected":
+                # A rejected write: refused, or unknown whether the device got it.
+                if err.translation_key not in REQUEST_REJECTED_KEYS:
                     raise
-                raise request_error(
-                    "parameter_write_failed", device_id, _step_reason(key, err)
-                ) from err
+                raise _write_step_error(device_id, key, err) from err
             try:
                 return await self.async_get_device_configuration(device_id)
             except HomeAssistantError as err:
                 # Written, but the outcome could not be read back. A rejected
                 # read-back means the write was accepted and may be stored.
-                if err.translation_key == "request_rejected":
+                if err.translation_key in REQUEST_REJECTED_KEYS:
                     raise request_error(
                         "parameter_read_back_failed",
                         device_id,
@@ -2997,17 +3109,13 @@ class OpusGreenNetCoordinator:
                     values={KEY_REPEATER_STATE: option},
                 )
             except HomeAssistantError as err:
-                if err.translation_key != "request_rejected":
+                if err.translation_key not in REQUEST_REJECTED_KEYS:
                     raise
-                raise request_error(
-                    "parameter_write_failed",
-                    device_id,
-                    _step_reason(KEY_REPEATER_STATE, err),
-                ) from err
+                raise _write_step_error(device_id, KEY_REPEATER_STATE, err) from err
             try:
                 document = await self.async_get_repeater_state(device_id)
             except HomeAssistantError as err:
-                if err.translation_key != "request_rejected":
+                if err.translation_key not in REQUEST_REJECTED_KEYS:
                     raise
                 raise request_error(
                     "parameter_read_back_failed",
