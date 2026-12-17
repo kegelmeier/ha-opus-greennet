@@ -65,6 +65,7 @@
       "host_not_local": "Enter an address in your local network (private, link-local, VPN or the network Home Assistant is in). The gateway only speaks unencrypted HTTP, so public addresses are not supported. If a host name fails, enter the gateway's IPv4 address.",
       "invalid_auth": "The gateway rejected the username or password.",
       "unsupported_gateway": "The device at this address did not answer like an OPUS gateway.",
+      "setup_required": "The gateway has no user yet. Set up the user in the gateway's WebUI first, then try again.",
       "wrong_gateway": "This address belongs to a different gateway than {eag_id}.",
       "unknown": "Unexpected error"
     },
