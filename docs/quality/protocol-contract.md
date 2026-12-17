@@ -152,13 +152,21 @@ pretty-printed JSON documents back to back without delimiters
    are ordered with the telegrams and always apply. **[Code][Test]**
 4. `content = "device"` (a single device object) is applied like a device list
    entry; other content types are ignored with a debug log. **[Code][Test]**
+   A device object with `"deleted": true` (REST API 5.7, firmware 2.1.002 or
+   newer) carries no state and is not applied: the device becomes unavailable
+   and a repair notice explains the deletion. Registry entries, unique IDs and
+   entity IDs stay; only **Delete** in Home Assistant removes them. A missing
+   or false `deleted` changes nothing. A later device object or device list
+   for the same ID makes it available again; a 30 min list requested before
+   the deletion does not. **[Code][Test]**
 5. Silent streams are reopened after 15 minutes without data (aiohttp
    `sock_read`); the reopened stream resynchronises. **[Code][Test]**
 
 ## 4. Availability (A1–A3 of the former contract, adapted)
 
 - `coordinator.available` = not unloaded and gateway available; every entity
-  mirrors it. **[Code][Test]**
+  mirrors it, except entities of a device the gateway reported as deleted
+  (§3, item 4), which stay unavailable. **[Code][Test]**
 - Available after a successful setup and whenever a stream connects.
 - Unavailable when a stream connection attempt fails, the health check fails,
   or the credentials are rejected. A stream that ends after it connected does

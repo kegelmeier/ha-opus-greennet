@@ -41,6 +41,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
     async_call_later,
@@ -175,6 +176,9 @@ FIRST_DEVICE_LIST_TIMEOUT = 30.0
 # A telegram from a device missing in the device list triggers one lookup of
 # that device; failed lookups are retried after this many seconds.
 UNKNOWN_DEVICE_RETRY_SECONDS = 3600.0
+# Repair notice for a device that the gateway reported as deleted
+# (``"deleted": true`` in a stream device document, REST API 5.7).
+ISSUE_DEVICE_DELETED = "device_deleted_on_gateway"
 OUTBOUND_STATE_RECONCILIATION_DELAYS = (5.0, 20.0)
 # Give the second radio status check time to return before withdrawing an
 # unconfirmed on/off estimate.
@@ -574,6 +578,10 @@ class OpusGreenNetCoordinator:
         # before an outage are never sent after the gateway returns.
         self._outage_generation = 0
         self._unknown_devices: dict[str, float] = {}
+        # Devices the gateway reported as deleted, with the monotonic time of
+        # that report. They stay in ``devices`` and in the registries but are
+        # unavailable until the gateway lists them again.
+        self._deleted_devices: dict[str, float] = {}
         # Confirmed settings per device, protected against the gateway's cached
         # copy of the configuration in a device list (see ``SettingGuard``).
         self._setting_guards: dict[str, dict[str, SettingGuard]] = {}
@@ -710,6 +718,8 @@ class OpusGreenNetCoordinator:
         )
         self._unloaded = True
         self._set_gateway_available(False)
+        for device_id in list(self._deleted_devices):
+            self._clear_device_deleted(device_id)
         for cancel in self._timers:
             cancel()
         self._timers.clear()
@@ -952,6 +962,10 @@ class OpusGreenNetCoordinator:
             self._apply_device_list(document, authoritative=True)
         elif content == "device":
             if (data := as_object(document.get("device"))) is not None:
+                if data.get("deleted") is True:
+                    # A deletion carries no current state (REST API 5.7).
+                    self._mark_device_deleted(data)
+                    return
                 # A single changed device is live feedback, unlike a list.
                 if isinstance(device_id := data.get("deviceId"), str):
                     self._record_confirmed_feedback(
@@ -1207,6 +1221,12 @@ class OpusGreenNetCoordinator:
         device_id = data.get("deviceId")
         if not isinstance(device_id, str) or not device_id:
             return
+        if (deleted_at := self._deleted_devices.get(device_id)) is not None:
+            if requested_at is not None and requested_at < deleted_at:
+                # A list requested before the deletion is older than it.
+                return
+            self._clear_device_deleted(device_id)
+            _LOGGER.info("Device %s is listed by the gateway again", device_id)
         self._unknown_devices.pop(device_id, None)
         existing = self.devices.get(device_id)
         listed = EnOceanDevice(
@@ -1280,6 +1300,59 @@ class OpusGreenNetCoordinator:
         else:
             self._dispatch_state(device)
 
+    def device_deleted_on_gateway(self, device_id: str) -> bool:
+        """Return whether the gateway reported this device as deleted."""
+        return device_id in self._deleted_devices
+
+    @callback
+    def _mark_device_deleted(self, data: JsonObject) -> None:
+        """Make a device the gateway deleted unavailable and explain why.
+
+        Nothing is removed: registry entries, unique IDs and entity IDs stay
+        until the user deletes the device in Home Assistant. Nothing is sent
+        to the gateway.
+        """
+        device_id = data.get("deviceId")
+        if (
+            not isinstance(device_id, str)
+            or (device := self.devices.get(device_id)) is None
+        ):
+            _LOGGER.debug("Ignoring deletion of unknown OPUS device %r", device_id)
+            return
+        if device_id not in self._deleted_devices:
+            _LOGGER.warning(
+                "Device %s (%s) was deleted at the gateway; its entities stay "
+                "unavailable until the gateway lists it again or it is deleted "
+                "in Home Assistant",
+                device.friendly_id,
+                device_id,
+            )
+        self._deleted_devices[device_id] = monotonic()
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            self._deleted_issue_id(device_id),
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_DEVICE_DELETED,
+            translation_placeholders={
+                "device_name": device.friendly_id,
+                "device_id": device_id,
+            },
+        )
+        async_dispatcher_send(self.hass, f"{SIGNAL_AVAILABILITY_UPDATE}_{self.eag_id}")
+
+    @callback
+    def _clear_device_deleted(self, device_id: str) -> None:
+        """Forget a deletion report and its notice."""
+        if self._deleted_devices.pop(device_id, None) is None:
+            return
+        ir.async_delete_issue(self.hass, DOMAIN, self._deleted_issue_id(device_id))
+        async_dispatcher_send(self.hass, f"{SIGNAL_AVAILABILITY_UPDATE}_{self.eag_id}")
+
+    def _deleted_issue_id(self, device_id: str) -> str:
+        return f"{ISSUE_DEVICE_DELETED}_{self.eag_id}_{device_id}"
+
     @callback
     def _note_position_origin(
         self, device: EnOceanDevice, functions: Sequence[WireFunction], origin: str
@@ -1340,6 +1413,7 @@ class OpusGreenNetCoordinator:
     @callback
     def async_forget_device(self, device_id: str) -> None:
         """Discard only this child's state and queued work, without gateway writes."""
+        self._clear_device_deleted(device_id)
         for did, channel_id in list(self._cover_movements):
             if did == device_id:
                 self._clear_cover_movement(did, channel_id, notify=False)
