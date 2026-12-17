@@ -207,6 +207,10 @@ are in [docs/how-it-works.md](docs/how-it-works.md#vendor-documentation).
   repeated.
 - An existing entry whose gateway was updated asks to sign in again at the next
   start of the integration. Devices and entities are kept.
+- If the gateway reports firmware 2.x but the entry still connects over HTTP,
+  a notice appears under **Settings → System → Repairs**: a coming firmware
+  update removes the old HTTP port. Choose **Reconfigure** and enter port 443
+  with the web interface user. Nothing is switched automatically.
 - The integration follows the MyOPUS app for login (`POST /auth/login`), bearer
   tokens, and REST routing. If the gateway reports that its uptime endpoint is
   unsupported, the health check uses `/api/core/system/info` and the gateway
