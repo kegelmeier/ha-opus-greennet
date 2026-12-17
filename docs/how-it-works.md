@@ -92,11 +92,13 @@ shows up as a short outage at the same time every night.
 
 ### Stream format and fallback
 
-The stream is requested with `delimited=newLine` (one JSON document per line).
-This was verified on a gateway with firmware 1.21.30; the other stream
-parameters (`direction`, `output`, `levelOfDetail`) are deliberately not
-requested. Firmware that ignores the parameter answers in the older multi-line
-format, which the same reader handles. If the gateway answers the request
+The stream is requested with `delimited=newLine&output=singleLine` (one JSON
+document per line). The gateway REST API documentation (section 5.7, firmware
+2.1.002 and later) pairs these two parameters; without `output` the gateway
+default is `output=formatted`. Line framing was verified on a gateway with
+firmware 1.21.30; `direction` and `levelOfDetail` are deliberately not
+requested. Firmware that ignores the parameters answers in the older multi-line
+or pretty-printed format, which the same reader handles. If the gateway answers the request
 with any other status than 200 (except rejected credentials and 429), the
 integration asks once more without the parameter. Once that plain stream
 delivers, the choice is remembered until the gateway restarts, when line
@@ -243,7 +245,7 @@ variants of older firmware, is in
 [`docs/quality/protocol-contract.md`](quality/protocol-contract.md).
 
 Query parameter names of the gateway (from the software of firmware 1.21.30;
-the integration sends only `delimited=newLine`, see
+the integration sends only `delimited=newLine` and `output=singleLine`, see
 [Stream format and fallback](#stream-format-and-fallback)):
 
 | Parameter | Seen on | Values or use |

@@ -120,13 +120,18 @@ pretty-printed JSON documents back to back without delimiters
    report, `to` = command sent by the gateway), `functions` (list; per-function
    `channel` on multi-channel actuators) and `telegramInfo` (`dbm`, `rorg`,
    `data`, `status`). **[HW]**
-   **Framing (phase 3).** The client requests `?delimited=newLine`
-   (OPUS-IQ-DOT 1.21.30: one document per line, CRLF terminator, device list
-   about 90 KB instead of 150 KB, same telegram fields; hardware evidence of
-   phase 2) **[HW]**. `direction`, `output` and `levelOfDetail` are not
-   requested: `direction=from` is not proven to keep the needed directions,
-   `output=singleLine` only changes whitespace, `levelOfDetail=high` is an open
-   candidate. Firmware that ignores the parameter answers in the legacy format;
+   **Framing (phase 3).** The client requests
+   `?delimited=newLine&output=singleLine`. `delimited=newLine` alone was
+   verified on OPUS-IQ-DOT 1.21.30 (one document per line, CRLF terminator,
+   device list about 90 KB instead of 150 KB, same telegram fields; hardware
+   evidence of phase 2) **[HW]**. The gateway REST API documentation (section
+   5.7, firmware 2.1.002 and later) pairs `delimited=newLine` with
+   `output=singleLine`; its default is `output=formatted`. Whether 1.21.x
+   accepts the added `output` and how 2.x frames `output=formatted` is not
+   verified on hardware. `direction` and `levelOfDetail` are not requested:
+   `direction=from` is not proven to keep the needed directions,
+   `levelOfDetail=high` is an open candidate. Firmware that ignores the
+   parameters answers in the legacy or pretty-printed format;
    the same splitter reads both (blank lines, LF/CRLF and a last document
    without terminator are accepted). Any status other than 200 on the request
    with the parameter (except 401/403 and 429) gets one plain request in the
@@ -400,8 +405,8 @@ No credentials, device addresses or serial numbers belong in this document.
   default. The code reads it with the default `false`
   (`getParameterBooleanValue("duplicates", false, ...)` in `DevicesHandler`).
   **[GW]**
-- The integration does not set `duplicates`, `direction`, `output` or
-  `levelOfDetail` (only `delimited=newLine`, section 3). Reason for
+- The integration does not set `duplicates`, `direction` or `levelOfDetail`
+  (only `delimited=newLine` and `output=singleLine`, section 3). Reason for
   `duplicates`: identical button telegrams may be separate events. With the
   gateway default `false`, repeated identical presses (`buttonB0` `pressed` and
   `released` several times in a row) still arrive one by one in the Home
