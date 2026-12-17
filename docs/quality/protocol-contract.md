@@ -38,8 +38,10 @@ software, logs and recorded device lists of a gateway with firmware 1.21.30
     answered 401/403: `OpusAuthError` (re-authentication). A different
     certificate: `OpusCertificateError` (an `OpusAuthError`), confirmed by the
     user in the flow before credentials are sent to it.
-  - Role `installateur` may not do everything `admin` does (vendor text:
-    restart, firmware, reset); the integration uses none of it.
+  - Roles: the REST documentation guarantees every call only for `admin`; the
+    WebUI manual allows the Core API for Installateur or Administrator and the
+    Base API for Administrator only. The integration uses only the Core API.
+    See §14.3. **[Ref]**
 - Every JSON answer carries `header.httpStatus`; `200` and `201` (SoftSmartAck)
   count as success. `201` means the gateway queued a state command until the
   sleeping device wakes up and fetches it: lights, switches and covers keep
@@ -336,7 +338,12 @@ checked **[Code][Test]**.
 - Climate (HeatArea), RWM, SMS, HOPPE handles, contacts, temperature/humidity
   sensors and stand-alone rocker switches: not present on the test
   installation; covered by tests with the documented payloads.
-- Whether the gateway ever sends `content = "device"` documents on the stream.
+- `content = "device"` documents on the stream: now documented for firmware
+  2.1.002 and later (REST documentation 5.7): the gateway sends one when a
+  device is created, changed or deleted, and a deleted device carries
+  `"deleted": true`. **[Ref]** Not observed on firmware 1.21.x. The
+  integration applies such a document like a device list entry (§3) and does
+  not read `deleted` yet. **[Code]**
 - Text writes of `operationMode`, `functionExternalInput`, `functionRockerA/B`
   and `ledChannel`, a text write on other device types, and the answer to an
   invalid text value (only `ledColor` on one D2-01-01 was verified).
@@ -422,3 +429,121 @@ No credentials, device addresses or serial numbers belong in this document.
 - **[Assumption]** Its behaviour on other installations with firmware 1.21.30
   is not known.
 - The integration does not read `deviceHealth`. **[Code]**
+
+## 14. Vendor documentation (WebUI 2026)
+
+### 14.1 Sources and scope
+
+- WebUI manual "WebUI 2026", version 1.0 (OPUS and DC Business, each for CM4
+  and Pi 3; the four editions agree on everything cited here, section
+  numbers below are those of the OPUS edition), and "Gateway REST API",
+  version 1.0. Both are published online at
+  <https://enocean-gateway.eu/images/documents/Documentation/de/index.html>
+  (REST API: `…/Documentation/api/de/basis/index.html`). **[Ref]**
+- The REST documentation applies to gateway firmware **2.1.002 or later**. For
+  older firmware it states that status codes, field names and single paths may
+  differ. Everything in this section is therefore **[Assumption]** for firmware
+  1.21.x until it is observed there. Where this section and §1 to §13 differ,
+  §1 to §13 describe what the integration does today.
+- The Core API (`/api/core`: devices, profiles, system information, uptime,
+  receive mode) is the part the integration uses. The Base API (`/api/base`:
+  network, radio, settings, services, release, reboot, reset) is not used.
+  **[Ref][Code]**
+
+### 14.2 Login and error codes
+
+- `POST /auth/login` with `{"username", "password"}` answers
+  `{"role", "token"}`. The token is sent as `Authorization: Bearer <token>`,
+  is valid for 30 days and is extended by every use. `POST /auth/logout` with
+  the bearer header makes it invalid. (REST 2.1 to 2.3) **[Ref]**
+- Documented login and access errors (REST 2.4) **[Ref]**:
+
+  | HTTP | Code | Meaning |
+  |------|------|---------|
+  | 400 | `INVALID_PASSWORD` | Password missing |
+  | 401 | `INVALID_CREDENTIALS` | Wrong user or password; also any API call without a valid token |
+  | 403 | (none) | API call without sufficient rights; the body is not in the API format |
+  | 409 | `SETUP_REQUIRED` | The gateway is not set up yet |
+  | 429 | `RATE_LIMITED` | Too many attempts; `retryAfter` in the body and the `Retry-After` header |
+  | 503 | `BACKEND_UNAVAILABLE` | The gateway is starting |
+
+- The WebUI manual (section 7; DC Business section 6) limits login attempts
+  to five per minute and address, plus a limit per user. Browser sessions
+  last 8 hours, app tokens 30 days; sessions can be ended one by one in the
+  WebUI. **[Ref]**
+- Integration today: a login answered 401 or 403 raises `OpusAuthError`
+  (reauthentication); every other non-2xx login answer fails like any HTTP
+  error, without its own handling. A 403 on an API call is treated like a
+  rejected credential. No logout is sent. The request that met an error is
+  never repeated. **[Code][Test]**
+
+### 14.3 Roles
+
+- REST 2.5: every call of the REST documentation is possible with the role
+  `admin`; which calls other roles may use "is still to be defined". **[Ref]**
+- WebUI manual 2.4 names the roles Administrator, Installateur, Verwalter and
+  Basic User (end customer); the rights matrix can be adjusted. What each role
+  sees in the WebUI differs between the OPUS and DC Business editions. Both
+  give the same API rights (manual section 6, DC Business section 5): Core API
+  for Installateur or Administrator, Base API for Administrator only.
+  **[Ref]**
+- **[Assumption]** The exact `role` values of the login answer for roles other
+  than `admin`, and whether an adjusted rights matrix changes the Core API
+  access, are not documented.
+
+### 14.4 Legacy ports 8080 and 8099
+
+- Before WebUI 2026 the Core API (port 8080) and the Base API (port 8099) were
+  reachable directly over HTTP. With WebUI 2026 both run behind the WebUI
+  (HTTPS on port 443, user login). On the same gateway, paths, parameters and
+  answers stay the same behind the prefix; only address and login change
+  (manual). This does not cover older firmware (see §14.1). The ports 8080 and 8099 stay
+  reachable for a transition period, can be switched on and off under
+  Admin → APIs, and are removed with the next update (WebUI manual,
+  section 6; DC Business section 5). No firmware version or date is given.
+  **[Ref]**
+- Integration today: an entry of the earlier generation keeps using HTTP on
+  its stored port. When that port stops answering, the health probe fails and
+  the entry checks for a WebUI 2026 gateway at the same address (§9, last
+  item); nothing is switched over without the user. **[Code][Test]**
+
+### 14.5 Open ports
+
+- WebUI manual, section 7 (DC Business section 6): reachable in the local
+  network are 443 (WebUI),
+  80 (information page for the certificate download), 8086 (InfluxDB, behind
+  the WebUI login), 1883 and 9001 (MQTT), 22222 (host maintenance) and the
+  SimpleAPI port (7070 or 9090) only while it is switched on. The gateway
+  firewall blocks the internal Core, Base and database ports at start (DC
+  Business also Node-RED and Grafana).
+  **[Ref]**
+- The integration needs only TCP 443 or the entered port (WebUI 2026) or the
+  configured HTTP port (earlier generation, 8080 by default) from Home
+  Assistant to the gateway, plus mDNS (UDP 5353) for discovery. An entry on
+  the default port 8080 also probes 443 when it looks for a WebUI 2026
+  gateway (`discovery.async_detect_webui_2026`). **[Code]**
+
+### 14.6 Endpoints the integration never calls
+
+These calls change the gateway, restart it or start radio traffic for every
+device. The integration does not send them, and a change that adds one needs
+its own decision. Paths as in the REST documentation (firmware 2.1.002+); on
+earlier firmware the same routes without the prefix are avoided as well
+(design decision). **[Ref][Code]**
+
+| Call | Effect (REST documentation) |
+|------|-----------------------------|
+| `/api/base/system/reboot` | Restarts the gateway at once. A `GET` on this path restarts it too |
+| `/api/base/system/reset` | Resets user devices, HomeKit or Alexa data |
+| `/api/base/system/factoryReset` | Factory reset (needs the serial number and the reset button) |
+| `PUT /api/core/system/radio/baseId` | Writes to the EnOcean chip and restarts the gateway |
+| `GET /api/core/devices?refresh=true` | Reads every directly reachable device again over the radio |
+| `POST /api/base/system/processes` | Switches or restarts gateway processes |
+| `POST /api/base/system/config/…` | Changes gateway settings |
+| Network and radio writes of the Base API | Restart the gateway, the WLAN interface or services |
+| `PUT /api/core/devices/discover` | Starts a device search |
+
+Further documented writes (learn mode, adding, adopting or deleting a device,
+`learnIn`, measurement corrections, writing link tables) are not used either.
+`GET /api/base/system/release/status` returns only a result code, not a
+version, so it is no basis for a firmware check. **[Ref][Code]**
