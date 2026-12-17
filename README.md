@@ -30,7 +30,9 @@ Works with both OPUS gateways, the black **OPUS greenNet gateway** and the newer
   commands from the OPUS app or HomeKit. No cloud, no MQTT broker.
 - **Automatic discovery** of the gateway in the local network and of all
   devices paired with it; newly paired devices appear without a restart.
-  Devices the gateway has only found but not yet taken over are left out.
+  Devices the gateway has only found but not yet taken over are left out;
+  each one appears under Repairs and can be taken over from there after a
+  confirmation.
   Upgrades from the MQTT versions find the gateway on their own.
 - **Lights, switches, blinds, heating areas, sensors and window handles**, with
   per-button rocker events for automations.
@@ -273,6 +275,7 @@ All limitations: [docs/how-it-works.md](docs/how-it-works.md#known-limitations).
 | ✅ Released | 1.0 with the REST API instead of MQTT |
 | 🚧 In progress | Device settings as Home Assistant entities. Available: blind times, dimmer times and switch timers as numbers, switch operation mode, LED, external input, routing (off/on; switches and blinds) and repeater mode (switches, dimmers, blinds) as selects, link tables read-only. The universal dimmer 563.076 (recognised by its product ID) gets four ramp times, dimming limits and the dimming principle instead of the three times (writing not yet verified on hardware). Setting entities are created only for keys the device reports, and writing an unreported key is refused. Still open: function of rocker A and B and gateway diagnostics (see below) |
 | 🚧 Untested | HTTPS for gateways with WebUI 2026 is implemented, but was never tried on a real gateway |
+| 🚧 Untested | Taking over a device the gateway has found (Repairs), following the REST API documentation for firmware 2.1.002 or newer; never tried on a real gateway |
 | 🔍 Investigating | Adding and removing devices from Home Assistant |
 | 🔍 Investigating | The OPUS REG multifunction actuator (CPU D2-70-00, blind D2-05-04, heating circuit D2-34-20 / D2-74-20): the gateway has no profiles for them yet, so support follows with a firmware that provides them |
 | 💡 Idea | Write support for the read-only device profiles (valve position, mode, setpoint), only after it was tested on hardware |

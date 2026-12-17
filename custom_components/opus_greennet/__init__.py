@@ -372,6 +372,7 @@ async def async_setup_entry(
             _newer_generation_answers if generation == GENERATION_LEGACY else None
         ),
         write_access_allowed=lambda: setting_writes_allowed(entry),
+        config_entry_id=entry.entry_id,
     )
 
     try:

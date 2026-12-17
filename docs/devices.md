@@ -750,6 +750,29 @@ yet taken over in its web interface. The gateway marks them with
 `operable: false`. Home Assistant does not create them. Once the device is taken
 over on the gateway, the next device list adds it without a restart.
 
+Each such device appears under **Settings → System → Repairs** as *New device
+… found*. Select the notice to take it over from Home Assistant: enter the name
+the gateway stores for it (1 to 60 characters from `a-z`, `A-Z`, `0-9`, `_` and
+`-`; the name must be unique on the gateway) and select **Submit**. Home
+Assistant then sends one request, `POST /devices/{id}` with `operable: true` and
+the name, and nothing else (REST API 5.4; any other field is refused with code
+2005). The device is added from the gateway's answer.
+
+- Nothing is sent until you submit the form. Ignore the notice to leave the
+  device out.
+- The request is never repeated. Only a refusal by the gateway (a 4xx status,
+  for example a name already in use) says that the device was not taken over.
+  If the gateway does not answer, the connection breaks, or the answer is a 5xx
+  status or unreadable, the outcome is unknown and the dialog says so: check
+  the device list in the gateway's web interface before submitting again. A device the gateway
+  did take over clears the notice with the next device list.
+- The notice disappears once a device list reports the device as operable, and
+  comes back after a restart while it is not. A device that drops out of the
+  device list without being taken over keeps its notice until the next restart;
+  submitting it then is refused by the gateway.
+- Documented for gateway firmware 2.1.002 or newer and not yet tried on a real
+  gateway.
+
 - A device Home Assistant already has is never removed, even if the gateway
   later reports it as not operable.
 - Gateways that do not report the field behave as before: every listed device
