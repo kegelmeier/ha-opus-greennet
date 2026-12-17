@@ -157,7 +157,9 @@ while write access is off, a notice appears under **Settings → System → Repa
 and a change is refused with a message that says where to enable it. Command
 entities of a profile (for example the LEDs of a REG central unit) send a
 command, not a setting: write access does not block them, and they raise no
-notice. Entries set
+notice. Adding a device by its IoT label (WebUI 2026 only, see
+[devices](docs/devices.md#adding-a-device-by-its-iot-label)) also needs write
+access. Entries set
 up before this option existed keep writing: nothing changes for them, and the same
 dialog switches write access off if you want that.
 

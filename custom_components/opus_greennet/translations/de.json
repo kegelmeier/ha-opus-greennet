@@ -78,6 +78,47 @@
       "not_local_address": "Die angekündigte Adresse liegt nicht im lokalen Netzwerk und wird ignoriert."
     }
   },
+  "config_subentries": {
+    "device": {
+      "initiate_flow": {
+        "user": "Gerät hinzufügen"
+      },
+      "entry_type": "Gerät",
+      "step": {
+        "user": {
+          "title": "Gerät per IoT-Label hinzufügen",
+          "description": "Das Gateway legt das Gerät anhand des Labels auf dem Gerät oder der Verpackung an. Das Label wird einmal an das Gateway gesendet und nicht in Home Assistant gespeichert.",
+          "data": {
+            "iot_label": "IoT-Label",
+            "friendly_id": "Name"
+          },
+          "data_description": {
+            "iot_label": "Der Text des QR-Codes. Er muss die Geräte-ID (30S) und die Produkt-ID (1P) enthalten.",
+            "friendly_id": "1 bis 60 Zeichen: Buchstaben a–z und A–Z, Ziffern, _ und -. Keine Leerzeichen."
+          }
+        }
+      },
+      "error": {
+        "invalid_iot_label": "Gib das Label als eine Zeile ohne Leerzeichen ein.",
+        "device_already_known": "Das Gateway kennt dieses Gerät bereits. Ein erneutes Hinzufügen würde das vorhandene Gerät ändern.",
+        "invalid_friendly_id": "Verwende 1 bis 60 Zeichen: Buchstaben a–z und A–Z, Ziffern, _ und -.",
+        "iot_label_unreadable": "Das Gateway kann dieses Label nicht lesen.",
+        "iot_label_no_device_id": "Das Label enthält keine Geräte-ID (30S).",
+        "iot_label_no_product_id": "Das Label enthält keine Produkt-ID (1P).",
+        "unknown_product": "Das Gateway kennt das Produkt dieses Labels nicht.",
+        "friendly_id_taken": "Ein anderes Gerät trägt diesen Namen schon. Groß- und Kleinschreibung zählen dabei nicht.",
+        "add_device_rejected": "Das Gateway hat das Gerät abgelehnt (Status {status}, Code {code}).",
+        "add_device_result_unknown": "Das Gateway hat nicht geantwortet. Vielleicht hat es das Gerät trotzdem angelegt: Prüfe die Geräteliste in der Weboberfläche des Gateways, bevor du es erneut versuchst.",
+        "invalid_auth": "Das Gateway hat die Zugangsdaten abgelehnt.",
+        "login_expired": "Das Gateway verlangt eine neue Anmeldung und hat das Gerät nicht angelegt. Versuche es erneut."
+      },
+      "abort": {
+        "device_added": "Das Gateway hat das Gerät {friendly_id} angelegt. Es erscheint in Home Assistant, sobald das Gateway es meldet.",
+        "entry_not_loaded": "Das Gateway ist nicht verbunden. Versuche es erneut, sobald es verbunden ist.",
+        "write_access_disabled": "Ein Gerät hinzuzufügen schreibt auf das Gateway. Aktiviere zuerst den Schreibzugriff unter Konfigurieren."
+      }
+    }
+  },
   "options": {
     "step": {
       "init": {

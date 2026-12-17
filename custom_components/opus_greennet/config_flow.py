@@ -6,7 +6,7 @@ import ipaddress
 import logging
 import re
 from collections.abc import Mapping
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import probatio as vol
 from homeassistant.config_entries import (
@@ -14,7 +14,9 @@ from homeassistant.config_entries import (
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
+    ConfigSubentryFlow,
     OptionsFlow,
+    SubentryFlowResult,
 )
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
 from homeassistant.core import HomeAssistant, callback
@@ -35,6 +37,7 @@ from .api import (
     OpusPermissionError,
     OpusResponseError,
     OpusSetupRequiredError,
+    OpusTokenExpiredError,
 )
 from .const import (
     CONF_ALLOW_SETTING_WRITES,
@@ -59,7 +62,27 @@ from .discovery import (
 )
 from .write_access import async_update_write_access_issue, setting_writes_allowed
 
+if TYPE_CHECKING:
+    from .coordinator import OpusGreenNetCoordinator
+
 _LOGGER = logging.getLogger(__name__)
+
+# Adding a device by its IoT label (REST API 5.4).
+SUBENTRY_DEVICE: Final = "device"
+CONF_IOT_LABEL: Final = "iot_label"
+CONF_FRIENDLY_ID: Final = "friendly_id"
+# 1 to 60 characters from a-z, A-Z, 0-9, "_" and "-" (REST API 5.4).
+_FRIENDLY_ID_PATTERN: Final = re.compile(r"[A-Za-z0-9_-]{1,60}")
+# The REST API names no length; this only refuses an obviously wrong paste.
+_MAX_IOT_LABEL_LENGTH: Final = 512
+# Documented ``header.code`` values of POST /devices -> (form field, error key).
+_ADD_DEVICE_ERRORS: Final[dict[int, tuple[str, str]]] = {
+    3200: (CONF_IOT_LABEL, "iot_label_unreadable"),
+    3201: (CONF_IOT_LABEL, "iot_label_no_device_id"),
+    3202: (CONF_IOT_LABEL, "iot_label_no_product_id"),
+    3807: (CONF_IOT_LABEL, "unknown_product"),
+    3102: (CONF_FRIENDLY_ID, "friendly_id_taken"),
+}
 
 PASSWORD_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 
@@ -163,6 +186,20 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
     def async_get_options_flow(config_entry: ConfigEntry) -> OpusGreenNetOptionsFlow:
         """Return the options flow (write access to device settings)."""
         return OpusGreenNetOptionsFlow()
+
+    @classmethod
+    @callback
+    def async_get_supported_subentry_types(
+        cls, config_entry: ConfigEntry
+    ) -> dict[str, type[ConfigSubentryFlow]]:
+        """Offer adding a device only on a WebUI 2026 gateway.
+
+        The REST API documentation that describes it covers firmware 2.1.002
+        and newer; a gateway of the earlier generation keeps what it had.
+        """
+        if config_entry.data.get(CONF_GENERATION) != GENERATION_WEBUI_2026:
+            return {}
+        return {SUBENTRY_DEVICE: AddDeviceSubentryFlow}
 
     _discovered_host: str | None = None
     # What a validated WebUI 2026 gateway adds to the connection data (port,
@@ -603,4 +640,100 @@ class OpusGreenNetOptionsFlow(OptionsFlow):
                     ): bool
                 }
             ),
+        )
+
+
+def _label_problem(label: str) -> bool:
+    """Return whether a label cannot be sent at all (empty, too long, control)."""
+    return (
+        not label
+        or len(label) > _MAX_IOT_LABEL_LENGTH
+        or not all(char.isprintable() and not char.isspace() for char in label)
+    )
+
+
+def _label_device_id(label: str) -> str | None:
+    """Return the device ID of the label's ``30S`` part, upper case, if any."""
+    for part in label.split("+"):
+        if part[:3].upper() == "30S" and len(part) > 3:
+            return part[3:].upper()
+    return None
+
+
+class AddDeviceSubentryFlow(ConfigSubentryFlow):
+    """Create a device on the gateway from its IoT label and a name.
+
+    Needs a loaded entry with write access. The label is typed into the form and
+    sent to the gateway once; it is not stored (the flow ends without a
+    subentry), not logged and not shown again. A device the gateway already
+    knows is not sent: the gateway would change it instead of adding one.
+    """
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Ask for the label and the name, then create the device."""
+        entry = self._get_entry()
+        if entry.state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="entry_not_loaded")
+        if not setting_writes_allowed(entry):
+            return self.async_abort(reason="write_access_disabled")
+        coordinator: OpusGreenNetCoordinator = entry.runtime_data.coordinator
+        errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
+        friendly_id = ""
+        if user_input is not None:
+            label = str(user_input[CONF_IOT_LABEL]).strip()
+            friendly_id = str(user_input[CONF_FRIENDLY_ID]).strip()
+            known = {device_id.upper() for device_id in coordinator.devices}
+            if _label_problem(label):
+                errors[CONF_IOT_LABEL] = "invalid_iot_label"
+            elif _label_device_id(label) in known:
+                errors[CONF_IOT_LABEL] = "device_already_known"
+            if not _FRIENDLY_ID_PATTERN.fullmatch(friendly_id):
+                errors[CONF_FRIENDLY_ID] = "invalid_friendly_id"
+            if not errors:
+                try:
+                    await coordinator.async_add_device(label, friendly_id)
+                except OpusAuthError:
+                    errors["base"] = "invalid_auth"
+                except OpusTokenExpiredError:
+                    errors["base"] = "login_expired"
+                except OpusConnectionError:
+                    # Sent, but no answer: the gateway may have created it.
+                    errors["base"] = "add_device_result_unknown"
+                except OpusResponseError as err:
+                    code = err.gateway_code
+                    if err.status is None:
+                        # No readable status (invalid or oversized answer): the
+                        # gateway may have created the device.
+                        errors["base"] = "add_device_result_unknown"
+                    elif code is not None and code in _ADD_DEVICE_ERRORS:
+                        field, error = _ADD_DEVICE_ERRORS[code]
+                        errors[field] = error
+                    else:
+                        # Status and code only: the gateway text may repeat the
+                        # label.
+                        errors["base"] = "add_device_rejected"
+                        placeholders = {
+                            "status": str(err.status),
+                            "code": "-" if code is None else str(code),
+                        }
+                else:
+                    return self.async_abort(
+                        reason="device_added",
+                        description_placeholders={"friendly_id": friendly_id},
+                    )
+        return self.async_show_form(
+            step_id="user",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_IOT_LABEL): TextSelector(
+                        TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                    ),
+                    vol.Required(CONF_FRIENDLY_ID, default=friendly_id): str,
+                }
+            ),
+            errors=errors,
+            description_placeholders=placeholders or None,
         )
