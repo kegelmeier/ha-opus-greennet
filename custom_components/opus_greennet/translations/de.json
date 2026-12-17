@@ -1139,6 +1139,31 @@
     "device_deleted_on_gateway": {
       "title": "Gerät am Gateway gelöscht: {device_name}",
       "description": "Das Gateway meldet, dass das Gerät {device_name} ({device_id}) gelöscht wurde. Seine Entitäten bleiben nicht verfügbar; Namen, Entitäts-IDs und Einstellungen bleiben erhalten.\n\nWird das Gerät mit derselben ID wieder am Gateway angelegt, ist es wieder verfügbar und dieser Hinweis verschwindet. Brauchst du es nicht mehr, öffne das Gerät in Home Assistant und wähle Löschen. Das entfernt es nur aus Home Assistant und sendet nichts an das Gateway."
+    },
+    "new_device": {
+      "title": "Neues Gerät {name} ({device_id}) gefunden",
+      "fix_flow": {
+        "step": {
+          "adopt": {
+            "title": "{name} ({device_id}) übernehmen",
+            "description": "Das Gateway hat das Gerät {device_id} gefunden, aber noch nicht übernommen. Deshalb zeigt Home Assistant es nicht an. Beim Übernehmen wird es am Gateway betriebsbereit, wie in der Weboberfläche des Gateways, und erscheint in Home Assistant.\n\nGib den Namen ein, unter dem das Gateway das Gerät speichert, und wähle Absenden. Die Anfrage wird einmal gesendet und nicht wiederholt. Wenn das Gerät nicht dazugehören soll, ignoriere diesen Hinweis.",
+            "data": {
+              "friendly_id": "Name am Gateway"
+            },
+            "data_description": {
+              "friendly_id": "1 bis 60 Zeichen: Buchstaben a-z und A-Z, Ziffern, _ und -. Kein anderes Gerät am Gateway darf den Namen schon tragen."
+            }
+          }
+        },
+        "error": {
+          "invalid_friendly_id": "Verwende 1 bis 60 Zeichen: Buchstaben a-z und A-Z, Ziffern, _ und -."
+        },
+        "abort": {
+          "adoption_failed": "Das Gerät wurde nicht übernommen: {error}",
+          "adoption_outcome_unknown": "Das Gateway hat die Übernahme nicht bestätigt; sie kann trotzdem stattgefunden haben: {error}\n\nPrüfe die Geräteliste in der Weboberfläche des Gateways, bevor du erneut absendest. Wurde das Gerät übernommen, verschwindet der Hinweis mit der nächsten Geräteliste.",
+          "not_loaded": "Der Integrationseintrag dieses Gateways ist nicht geladen. Lade ihn und versuche es erneut."
+        }
+      }
     }
   },
   "selector": {

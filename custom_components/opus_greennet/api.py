@@ -812,7 +812,11 @@ class OpusGatewayClient:
         *,
         timeout: float = REQUEST_TIMEOUT,
     ) -> JsonObject:
-        """POST a JSON body and return the acknowledgement document."""
+        """POST a JSON body and return the answer document.
+
+        Like every request other than a plain read, it is sent once and never
+        repeated.
+        """
         return await self._async_request("POST", path, body, timeout)
 
     async def _async_request(

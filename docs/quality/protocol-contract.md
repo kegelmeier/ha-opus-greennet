@@ -79,6 +79,7 @@ software, logs and recorded device lists of a gateway with firmware 1.21.30
 | `GET /devices/{id}/parameters` | Service (ReCom) | **[HW]** |
 | `POST /system/receiveMode` | Buttons *Start learn mode* / *Stop learn mode*, firmware 1.21 or newer only, with write access | Body `{"receiveMode": "learnMode"}` or `"normalMode"` (no envelope, exact spelling), no `baseId`; the answer reports the mode now in force; learn mode ends after 180 s (REST API 4.1). Sent once, never repeated; only the answer to the newest request changes what is shown, and an answer arriving after unloading changes nothing **[Code][Test]**. On 1.21.30 `learnMode` and `normalMode` were each answered with HTTP 200 and the new mode, and `GET` read the same mode back; the end after 180 s was not observed **[HW]** |
 | `GET /devices/{id}/linkTables` | Service (ReCom, read only) | Same structure as the `linkTables` block of the device object plus `lastUpdateTime`; `outbound` names the gateway itself **[HW]** |
+| `POST /devices/{id}` | Taking over a found device (Repairs, after the user submits the form) | Body `{"device": {"operable": true, "friendlyId": "<name>"}}` and nothing else (REST API 5.4: any other field is code 2005); sent once, never repeated; the `device` object of the answer is applied like a list entry **[Ref][Code][Test]**; on firmware 1.21.x **[Assumption]** |
 
 The device object of `GET /devices` and of the stream snapshot carries the same
 `linkTables` block for actuators (37 of them in the recorded list), without a
@@ -359,6 +360,10 @@ checked **[Code][Test]**.
   `"deleted": true`. **[Ref]** Not observed on firmware 1.21.x. The
   integration applies such a document like a device list entry (§3) and does
   not read `deleted` yet. **[Code]**
+- Taking over a found device (`POST /devices/{id}` with `operable: true`): taken
+  from the REST API documentation for firmware 2.1.002 or newer; whether
+  firmware 1.21.x reports found devices with `operable: false` and accepts the
+  request is open.
 - Text writes of `operationMode`, `functionExternalInput`, `functionRockerA/B`
   and `ledChannel`, a text write on other device types, and the answer to an
   invalid text value (only `ledColor` on one D2-01-01 was verified).

@@ -1139,6 +1139,31 @@
     "device_deleted_on_gateway": {
       "title": "Device deleted at the gateway: {device_name}",
       "description": "The gateway reports that device {device_name} ({device_id}) was deleted. Its entities stay unavailable; their names, entity IDs and settings are kept.\n\nIf the device is added to the gateway again with the same ID, it becomes available again and this notice disappears. If you no longer need it, open the device in Home Assistant and choose Delete. This only removes it from Home Assistant and sends nothing to the gateway."
+    },
+    "new_device": {
+      "title": "New device {name} ({device_id}) found",
+      "fix_flow": {
+        "step": {
+          "adopt": {
+            "title": "Take over {name} ({device_id})",
+            "description": "The gateway has found the device {device_id} but has not taken it over yet, so Home Assistant does not show it. Taking it over makes it operable on the gateway, like in the gateway's web interface, and adds it to Home Assistant.\n\nEnter the name the gateway stores for the device and select Submit. The request is sent once and not repeated. To leave the device out, ignore this notice.",
+            "data": {
+              "friendly_id": "Name on the gateway"
+            },
+            "data_description": {
+              "friendly_id": "1 to 60 characters: letters a-z and A-Z, digits, _ and -. The name must not be used by another device on the gateway."
+            }
+          }
+        },
+        "error": {
+          "invalid_friendly_id": "Use 1 to 60 characters: letters a-z and A-Z, digits, _ and -."
+        },
+        "abort": {
+          "adoption_failed": "The device was not taken over: {error}",
+          "adoption_outcome_unknown": "The gateway did not confirm the takeover, and it may have taken place anyway: {error}\n\nCheck the device list in the gateway's web interface before submitting again. If the device was taken over, the notice disappears with the next device list.",
+          "not_loaded": "The integration entry of this gateway is not loaded. Load it and try again."
+        }
+      }
     }
   },
   "selector": {

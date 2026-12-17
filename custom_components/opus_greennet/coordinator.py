@@ -77,6 +77,9 @@ from .const import (
     DOMAIN,
     GATEWAY_ERROR_KEYS,
     GATEWAY_SETPOINT_LIMITS,
+    ISSUE_DATA_CONFIG_ENTRY_ID,
+    ISSUE_DATA_DEVICE_ID,
+    ISSUE_NEW_DEVICE,
     KEY_ANGLE,
     KEY_CHANNEL,
     KEY_DIMMER,
@@ -554,8 +557,12 @@ class OpusGreenNetCoordinator:
         on_auth_failed: Callable[[], None] | None = None,
         generation_check: Callable[[], Awaitable[bool]] | None = None,
         write_access_allowed: Callable[[], bool] | None = None,
+        config_entry_id: str | None = None,
     ) -> None:
         """Initialize the coordinator.
+
+        ``config_entry_id`` links the notice for a device the gateway found but
+        has not taken over to its entry; without it no notice is shown.
 
         ``write_access_allowed`` tells whether device settings may be written
         (the option of the config entry); without it they may.
@@ -567,6 +574,7 @@ class OpusGreenNetCoordinator:
         self.hass = hass
         self.client = client
         self.eag_id = eag_id
+        self._config_entry_id = config_entry_id
         self.devices: dict[str, EnOceanDevice] = {}
         self.gateway_info: JsonObject = {}
         self.gateway_uptime: str | None = None
@@ -1331,7 +1339,9 @@ class OpusGreenNetCoordinator:
             # (REST API 5.3, 5.4): no new device in Home Assistant. A missing
             # field keeps today's behaviour; a registered device stays.
             _LOGGER.debug("Skipping OPUS device %s: not operable yet", device_id)
+            self._offer_adoption(device_id, data)
             return
+        self._withdraw_adoption(device_id)
         self._unknown_devices.pop(device_id, None)
         listed = EnOceanDevice(
             device_id=device_id,
@@ -1456,6 +1466,66 @@ class OpusGreenNetCoordinator:
 
     def _deleted_issue_id(self, device_id: str) -> str:
         return f"{ISSUE_DEVICE_DELETED}_{self.eag_id}_{device_id}"
+
+    def _adoption_issue_id(self, device_id: str) -> str | None:
+        if self._config_entry_id is None:
+            return None
+        return f"{ISSUE_NEW_DEVICE}_{self._config_entry_id}_{device_id}"
+
+    @callback
+    def _offer_adoption(self, device_id: str, data: JsonObject) -> None:
+        """Show a found, not yet adopted device under Repairs.
+
+        The notice is not persistent: every device list decides again. Its fix
+        flow takes the device over after a confirmation; showing it sends
+        nothing to the gateway.
+        """
+        if (issue_id := self._adoption_issue_id(device_id)) is None:
+            return
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id,
+            data={
+                ISSUE_DATA_CONFIG_ENTRY_ID: self._config_entry_id,
+                ISSUE_DATA_DEVICE_ID: device_id,
+            },
+            is_fixable=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_NEW_DEVICE,
+            translation_placeholders={
+                "device_id": device_id,
+                "name": protocol.metadata_text(data.get("friendlyId")) or device_id,
+            },
+        )
+
+    @callback
+    def _withdraw_adoption(self, device_id: str) -> None:
+        """Clear the notice once the device is operable or known."""
+        if (issue_id := self._adoption_issue_id(device_id)) is not None:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+
+    async def async_adopt_device(self, device_id: str, friendly_id: str) -> None:
+        """Take over a device the gateway found (REST API 5.4).
+
+        One ``POST /devices/{id}`` with ``operable: true`` and the required
+        ``friendlyId``, nothing else: the gateway answers an unknown field with
+        code 2005. It is sent once and never repeated, whatever the outcome.
+        The device object in the answer is applied like a device list; without
+        one the next device list adds the device.
+        """
+        path = OpusGatewayClient.device_path(device_id)
+        body = {"device": {"operable": True, "friendlyId": friendly_id}}
+        answer = await self._async_radio_request(
+            device_id,
+            lambda: self.client.async_post(path, body),
+            priority=PRIORITY_COMMAND,
+            kind="device_adoption",
+            values={"friendlyId": friendly_id},
+        )
+        adopted = as_object(answer.get("device"))
+        if adopted is not None and adopted.get("deviceId") == device_id:
+            self._apply_device_object(adopted, authoritative=False)
 
     def _is_registered_device(self, device_id: str) -> bool:
         """Return whether Home Assistant already has this child device."""
