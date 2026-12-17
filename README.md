@@ -159,10 +159,10 @@ while write access is off, a notice appears under **Settings → System → Repa
 and a change is refused with a message that says where to enable it. Command
 entities of a profile (for example the LEDs of a REG central unit) send a
 command, not a setting: write access does not block them, and they raise no
-notice. Taking over a discovered device in Repairs and adding a device by its IoT label (WebUI 2026 only, see
-[devices](docs/devices.md#adding-a-device-by-its-iot-label)) also need write
-access. Entries set up before this option existed keep writing: nothing changes for them, and the same
-dialog switches write access off if you want that.
+notice. Taking over a discovered device in Repairs and adding a device by
+[IoT label](docs/devices.md#adding-a-device-by-its-iot-label) (WebUI 2026)
+also need write access. Older entries keep their existing write access.
+Use the same dialog to switch it off.
 
 ### Gateways with WebUI 2026
 
@@ -262,8 +262,7 @@ diagnostics** on the integration entry). More in
 - The gateway API before WebUI 2026 is plain HTTP with basic authentication (no
   TLS). Keep the gateway in a trusted network; new or changed addresses must be
   local, for both generations.
-- Devices cannot be added to or removed from the gateway yet, and some device
-  settings (the function of rocker A and B) are not offered yet (see [Roadmap](#roadmap)).
+- Manual pairing by EURID and EEP and the rocker A and B settings are not available (see [Roadmap](#roadmap)).
 
 All limitations: [docs/how-it-works.md](docs/how-it-works.md#known-limitations).
 
@@ -275,7 +274,7 @@ All limitations: [docs/how-it-works.md](docs/how-it-works.md#known-limitations).
 | 🚧 In progress | Device settings as Home Assistant entities. Available: blind times, dimmer times and switch timers as numbers, switch operation mode, LED, external input, routing (off/on; switches and blinds) and repeater mode (switches, dimmers, blinds) as selects, link tables read-only. The universal dimmer 563.076 (recognised by its product ID) gets four ramp times, dimming limits and the dimming principle instead of the three times (writing not yet verified on hardware). Setting entities are created only for keys the device reports, and writing an unreported key is refused. Still open: function of rocker A and B and gateway diagnostics (see below) |
 | 🚧 Untested | HTTPS for gateways with WebUI 2026 is implemented, but was never tried on a real gateway |
 | 🚧 Untested | Taking over a device the gateway has found (Repairs), following the REST API documentation for firmware 2.1.002 or newer; never tried on a real gateway |
-| 🔍 Investigating | Adding and removing devices from Home Assistant |
+| 🚧 Beta | Learn mode, QR onboarding and taking over discovered devices with write access |
 | 🔍 Investigating | The OPUS REG multifunction actuator (CPU D2-70-00, blind D2-05-04, heating circuit D2-34-20 / D2-74-20): the gateway has no profiles for them yet, so support follows with a firmware that provides them |
 | 💡 Idea | Write support for the read-only device profiles (valve position, mode, setpoint), only after it was tested on hardware |
 

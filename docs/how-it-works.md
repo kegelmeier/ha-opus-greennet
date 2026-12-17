@@ -187,7 +187,7 @@ cancels the queued commands instead of replaying them after recovery.
 - The signal strength is the direct link to the gateway, without repeaters. The
   gateway reports no radio path, so the integration cannot show which repeater
   serves a device (see [Devices](devices.md)).
-- Use the gateway interface for pairing and removal. Some settings are
+- Device management requires write access. Some settings are
   available only as actions (see the [roadmap](../README.md#roadmap)).
 - Quiet devices are never removed automatically.
 - The automated tests use a simulated gateway; physical devices are verified in
@@ -208,6 +208,9 @@ endpoint is unsupported, the integration checks gateway health through
 ```
 GET  /system/info                      # Gateway identity (EURID) and version
 GET  /system/uptime                    # Health check
+POST /system/receiveMode               # Start or stop learn mode
+POST /devices                          # Add by IoT label (WebUI 2026)
+POST /devices/{deviceId}               # Take over a discovered device
 GET  /devices                          # Device list with current state
 GET  /devices/stream                   # Event stream: device list, then telegrams
 GET  /devices/{deviceId}               # One device (late discovery)
