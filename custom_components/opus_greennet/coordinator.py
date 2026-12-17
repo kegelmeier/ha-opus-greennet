@@ -37,7 +37,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from time import monotonic, time
-from typing import Any
+from typing import Any, Final
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -71,6 +71,7 @@ from .const import (
     COVER_MOVEMENT_GRACE_SECONDS,
     COVER_RECONCILIATION_DELAYS,
     DOMAIN,
+    GATEWAY_ERROR_KEYS,
     KEY_ANGLE,
     KEY_CHANNEL,
     KEY_DIMMER,
@@ -268,6 +269,13 @@ def mask_gateway_identifiers(text: str, *identifiers: object) -> str:
                 re.escape(identifier), "<gateway-id>", text, flags=re.IGNORECASE
             )
     return text
+
+
+# A request the gateway rejected: the general message and the messages of the
+# documented error codes. Every one of them is handled as a rejection.
+REQUEST_REJECTED_KEYS: Final = frozenset(
+    {"request_rejected", *GATEWAY_ERROR_KEYS.values()}
+)
 
 
 def request_error(key: str, device_id: str, reason: str = "") -> HomeAssistantError:
@@ -1994,12 +2002,16 @@ class OpusGreenNetCoordinator:
             return request_error("request_timeout", device_id)
         if isinstance(err, OpusConnectionError):
             return request_error("gateway_unavailable", device_id)
-        reason = err.reason if isinstance(err, OpusResponseError) else str(err)
+        key = "request_rejected"
+        if isinstance(err, OpusResponseError):
+            reason = err.reason
+            if err.gateway_code is not None:
+                key = GATEWAY_ERROR_KEYS.get(err.gateway_code, key)
+        else:
+            reason = str(err)
         # The reason is shown in the UI and kept as the device's last command
         # error (diagnostics): the gateway text may name the gateway.
-        return request_error(
-            "request_rejected", device_id, self.mask_gateway_identifiers(reason)
-        )
+        return request_error(key, device_id, self.mask_gateway_identifiers(reason))
 
     def _check_request_valid(self, device_id: str, generation: tuple[int, int]) -> None:
         outage, device_generation = generation
@@ -2274,7 +2286,7 @@ class OpusGreenNetCoordinator:
                     before_send=snapshot_feedback,
                 )
             except HomeAssistantError as err:
-                if err.translation_key == "request_rejected" and device is not None:
+                if err.translation_key in REQUEST_REJECTED_KEYS and device is not None:
                     device.last_command_error = (
                         err.translation_placeholders or {}
                     ).get("reason") or "rejected"
@@ -2908,7 +2920,7 @@ class OpusGreenNetCoordinator:
                 )
             except HomeAssistantError as err:
                 # A rejected write: whether the device got the value is unknown.
-                if err.translation_key != "request_rejected":
+                if err.translation_key not in REQUEST_REJECTED_KEYS:
                     raise
                 raise request_error(
                     "parameter_write_failed", device_id, _step_reason(key, err)
@@ -2918,7 +2930,7 @@ class OpusGreenNetCoordinator:
             except HomeAssistantError as err:
                 # Written, but the outcome could not be read back. A rejected
                 # read-back means the write was accepted and may be stored.
-                if err.translation_key == "request_rejected":
+                if err.translation_key in REQUEST_REJECTED_KEYS:
                     raise request_error(
                         "parameter_read_back_failed",
                         device_id,
@@ -2989,7 +3001,7 @@ class OpusGreenNetCoordinator:
                     values={KEY_REPEATER_STATE: option},
                 )
             except HomeAssistantError as err:
-                if err.translation_key != "request_rejected":
+                if err.translation_key not in REQUEST_REJECTED_KEYS:
                     raise
                 raise request_error(
                     "parameter_write_failed",
@@ -2999,7 +3011,7 @@ class OpusGreenNetCoordinator:
             try:
                 document = await self.async_get_repeater_state(device_id)
             except HomeAssistantError as err:
-                if err.translation_key != "request_rejected":
+                if err.translation_key not in REQUEST_REJECTED_KEYS:
                     raise
                 raise request_error(
                     "parameter_read_back_failed",
