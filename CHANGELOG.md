@@ -2,6 +2,48 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.0b3] - 2026-12-18
+
+### Device onboarding
+
+- With write access enabled, start or stop learn mode on gateway firmware 1.21 or newer. Use **Settings → System → Repairs** to take over a device the gateway has discovered.
+- On WebUI 2026, choose **Add device** and enter the text from the device’s QR code. The integration checks the gateway’s full device list, including devices awaiting adoption, before sending the label. It does not store the label.
+- Removing a device in Home Assistant still leaves it on the gateway. This beta does not support gateway deletion.
+
+### Upgrading to WebUI 2026
+
+**Reconfigure** and reauthentication now leave the password blank for existing HTTP connections. Enter port 443 and the credentials you use for the gateway’s web interface. If you’re staying on HTTP, re-enter your existing API password when prompted.
+
+[One v1.2.0 installation](https://github.com/kegelmeier/ha-opus-greennet/issues/170#issuecomment-7823307187) kept all 306 entities when switching to HTTPS. Motion events and switching resumed after a gateway reboot. The gateway still reported firmware 1.21.34. Measurement corrections continue to require reported firmware 2.1.002 or newer.
+
+### Contributors
+
+- @fubu2k contributed learn mode, IoT label onboarding and device adoption.
+- @nlsrchtr tested migration and reconnect on hardware and reported the password issue.
+- @DC-KZaiser shared the official gateway documentation and clarified the [WebUI rollout](https://github.com/kegelmeier/ha-opus-greennet/issues/203#issuecomment-7833379312).
+
+## [1.3.0b2] - 2026-12-17
+
+### Gateway compatibility and reliability
+
+- WebUI 2026 now distinguishes missing permissions, incomplete setup, startup delays and login throttling. Connection checks close temporary sessions. Retrying setup respects the gateway's login cooldown.
+- The event stream recognises the gateway's connection limit. Devices deleted on the gateway become unavailable while keeping their Home Assistant settings. Newly discovered devices awaiting adoption stay hidden.
+- Thermostats use the setpoint limits reported by the gateway. Remote management diagnostics include session results and signal strength.
+- The new read-only action `opus_greennet.get_device_measurement_corrections` reads measurement corrections on firmware 2.1.002 or newer.
+
+This beta includes the status query from beta 1. Adding and deleting devices on the gateway remain outside this build. WebUI 2026 still needs hardware verification. Based on contributions from fubu2k.
+
+## [1.3.0b1] - 2026-12-14
+
+### Added
+
+- `opus_greennet.query_device_status` requests an update from an actuator, for example after stopping a blind at a wall switch. Select the output channel and gateway as needed. Home Assistant updates the entity when the device reports its state. (#187)
+
+### Changed
+
+- The README links directly to the existing blueprint imports. (#175)
+- The gateway restart documentation includes a field observation for firmware 1.21.31. (#62, #187)
+
 ## [1.2.0] - 2026-12-14
 
 This release adds on-demand settings reads, routing and repeater controls, and radio diagnostics. It also brings thermostat and dimmer support, blind controls, and fixes for credential handling and unconfirmed switch commands. Thanks to @fubu2k, @florian-hartung, and the beta testers.
