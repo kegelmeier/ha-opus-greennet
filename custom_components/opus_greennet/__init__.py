@@ -13,9 +13,11 @@ from homeassistant.const import (
     CONF_PASSWORD,
     CONF_PORT,
     CONF_USERNAME,
+    EVENT_HOMEASSISTANT_STOP,
     Platform,
 )
 from homeassistant.core import (
+    Event,
     HomeAssistant,
     ServiceCall,
     ServiceResponse,
@@ -23,6 +25,7 @@ from homeassistant.core import (
 )
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
+    ConfigEntryError,
     ConfigEntryNotReady,
     ServiceValidationError,
 )
@@ -40,6 +43,7 @@ from .api import (
     OpusAuthError,
     OpusConnectionError,
     OpusGatewayClient,
+    OpusPermissionError,
 )
 from .config_flow import entry_title, former_entry_title
 from .const import (
@@ -331,6 +335,20 @@ async def async_setup_entry(
             fingerprint=entry.data.get(CONF_CERTIFICATE_FINGERPRINT),
         )
 
+        # Every login stays on the gateway as a session for 30 days unless it
+        # is ended. The callbacks run after async_unload_entry stopped the
+        # coordinator, and also when this setup fails after a login (each
+        # retry logs in anew); Home Assistant does not unload entries when it
+        # stops. The logout is sent at most once, so a plain listener is
+        # enough (a one-time listener cannot be removed after it fired).
+        async def _async_logout_on_stop(_event: Event) -> None:
+            await client.async_logout()
+
+        entry.async_on_unload(client.async_logout)
+        entry.async_on_unload(
+            hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, _async_logout_on_stop)
+        )
+
     async def _newer_generation_answers() -> bool:
         return (
             await async_detect_webui_2026(
@@ -359,6 +377,15 @@ async def async_setup_entry(
         await coordinator.async_unload()
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key="invalid_auth"
+        ) from err
+    except OpusPermissionError as err:
+        # Logged in, but the user's role is not allowed (REST API 2.4): a new
+        # login does not help and retrying only opens more gateway sessions.
+        await coordinator.async_unload()
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="insufficient_role",
+            translation_placeholders={"role": err.role or "-"},
         ) from err
     except GatewayMismatchError as err:
         await coordinator.async_unload()
