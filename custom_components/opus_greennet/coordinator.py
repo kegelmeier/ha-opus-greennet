@@ -61,6 +61,7 @@ from .api import (
     OpusAuthError,
     OpusConnectionError,
     OpusGatewayClient,
+    OpusPermissionError,
     OpusResponseError,
     OpusTimeoutError,
     PriorityLock,
@@ -904,7 +905,8 @@ class OpusGreenNetCoordinator:
         changes availability. A pause from ``stream_retry_delay`` follows every
         stream; ``failures`` is reset only by a stream that stayed open for at
         least ``STREAM_MIN_HEALTHY_SECONDS``. Rejected credentials end the
-        reader without another attempt.
+        reader without another attempt, and so does a role that may not read
+        the stream (403 on WebUI 2026); that asks for no new login.
         """
         failures = 0
         while self._is_current_stream(generation):
@@ -940,6 +942,18 @@ class OpusGreenNetCoordinator:
                     self._stream_connected = False
                     if not self._resolve_first_device_list(err):
                         self._handle_auth_failure()
+                return
+            except OpusPermissionError as err:
+                if self._is_current_stream(generation):
+                    self._stream_connected = False
+                    if not self._resolve_first_device_list(err):
+                        self._set_gateway_available(False)
+                        _LOGGER.warning(
+                            "OPUS gateway %s refused the event stream for the "
+                            "user's role (%s); reload the entry after changing it",
+                            log_eurid(self.eag_id),
+                            err.role or "-",
+                        )
                 return
             except OpusApiError as err:
                 _LOGGER.debug(

@@ -166,8 +166,10 @@ WebUI 2026 serves the device API and event stream under `/api/core` over HTTPS
 on port 443. Use the user and password of the gateway's web interface. The
 manufacturer's REST description guarantees every call for the `admin` role;
 its WebUI manual also allows the device API for the Installateur role and does
-not list Verwalter or Basic User for any API. This connection path is awaiting
-verification on a WebUI 2026 gateway.
+not list Verwalter or Basic User for any API. If the gateway accepts the login
+but refuses a request for the user's role (HTTP 403), setup shows the reported
+role and asks for another user instead of a new password. This connection path
+is awaiting verification on a WebUI 2026 gateway.
 
 The manufacturer documents WebUI 2026 and its REST API
 [online](https://enocean-gateway.eu/images/documents/Documentation/de/index.html).

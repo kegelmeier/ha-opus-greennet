@@ -33,6 +33,7 @@ from custom_components.opus_greennet.api import (
     OpusConnectionError,
     OpusGatewayClient,
     OpusNotReadyError,
+    OpusPermissionError,
     OpusRateLimitedError,
     OpusResponseError,
     OpusSetupRequiredError,
@@ -232,15 +233,45 @@ def test_a_rejected_token_is_a_connection_problem_not_a_credential_problem():
     assert not issubclass(OpusTokenExpiredError, OpusAuthError)
 
 
-async def test_403_is_an_authentication_error():
-    """Forbidden for the role: asking for a new token does not help."""
-    session = FakeSession(FakeResponse(200, LOGIN_OK), FakeResponse(403, ""))
+async def test_403_after_a_login_is_a_permission_error_not_a_new_login():
+    """REST API 2.4: 403 means the role is not allowed; the token stays valid."""
+    session = FakeSession(
+        FakeResponse(200, json.dumps({"token": TOKEN, "role": "viewer"})),
+        FakeResponse(403, ""),
+        FakeResponse(),
+    )
     client = _new(session)
 
-    with pytest.raises(OpusAuthError) as raised:
+    with pytest.raises(OpusPermissionError) as raised:
         await client.async_get("/system/info")
 
-    assert not isinstance(raised.value, OpusTokenExpiredError)
+    assert raised.value.role == "viewer"
+    assert not isinstance(raised.value, OpusAuthError | OpusTokenExpiredError)
+    assert session.calls[1].url == "https://192.168.1.5:443/api/core/system/info"
+    # Not repeated, and the next request reuses the token without a login.
+    await client.async_get("/system/info")
+    assert [call.method for call in session.calls] == ["POST", "GET", "GET"]
+    assert session.calls[-1].headers == {"Authorization": f"Bearer {TOKEN}"}
+
+
+@pytest.mark.parametrize("role", [None, 5, "", "x" * 33, "admin<br>", "a b"])
+async def test_a_missing_or_odd_role_is_reported_as_unknown(role):
+    login: dict[str, Any] = {"token": TOKEN}
+    if role is not None:
+        login["role"] = role
+    session = FakeSession(FakeResponse(200, json.dumps(login)), FakeResponse(403, ""))
+
+    with pytest.raises(OpusPermissionError) as raised:
+        await _new(session).async_get("/system/info")
+
+    assert raised.value.role is None
+
+
+async def test_403_on_the_earlier_generation_stays_an_authentication_error():
+    session = FakeSession(FakeResponse(403, ""))
+
+    with pytest.raises(OpusAuthError):
+        await _legacy(session).async_get("/system/info")
 
 
 @pytest.mark.parametrize("status", [401, 403])

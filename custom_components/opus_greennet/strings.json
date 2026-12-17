@@ -64,6 +64,7 @@
       "invalid_host": "Enter only the gateway's IP address or host name, without http://, port or path.",
       "host_not_local": "Enter an address in your local network (private, link-local, VPN or the network Home Assistant is in). The gateway only speaks unencrypted HTTP, so public addresses are not supported. If a host name fails, enter the gateway's IPv4 address.",
       "invalid_auth": "The gateway rejected the username or password.",
+      "insufficient_role": "The gateway accepted the login, but this user's role (reported role: {role}) may not use the API. Sign in with a user that has the admin role.",
       "unsupported_gateway": "The device at this address did not answer like an OPUS gateway.",
       "setup_required": "The gateway has no user yet. Set up the user in the gateway's WebUI first, then try again.",
       "wrong_gateway": "This address belongs to a different gateway than {eag_id}.",
@@ -824,6 +825,9 @@
     },
     "invalid_configuration": {
       "message": "The configuration for {device_id} was not sent to the gateway: {reason}."
+    },
+    "insufficient_role": {
+      "message": "The OPUS gateway accepted the login, but the user's role (reported role: {role}) may not use the API. Sign in again with a user that has the admin role."
     },
     "invalid_auth": {
       "message": "The OPUS gateway rejected the configured credentials."
