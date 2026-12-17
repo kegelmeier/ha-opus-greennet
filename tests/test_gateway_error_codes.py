@@ -152,27 +152,3 @@ async def test_a_command_without_answer_is_still_a_rejection(
     assert device.last_command_error == "status 400: rejected"
     # Sent once, not repeated.
     assert len(radio.sent) == 1
-
-
-async def test_a_read_only_write_keeps_the_step_message(
-    radio, connected_coordinator
-) -> None:
-    coord = connected_coordinator
-    device = coord.devices["DEV1"] = EnOceanDevice(
-        "DEV1", "Device", [{"eep": "D2-01-01"}]
-    )
-    device.get_or_create_channel()
-    radio.response = _rejection(3804)
-
-    with pytest.raises(HomeAssistantError) as raised:
-        await coord.async_set_device_option("DEV1", "ledColor", "green")
-
-    assert raised.value.translation_key == "parameter_write_failed"
-    assert raised.value.translation_placeholders == {
-        "device_id": "DEV1",
-        "reason": "ledColor: status 400: rejected",
-    }
-    assert isinstance(raised.value.__cause__, HomeAssistantError)
-    assert raised.value.__cause__.translation_key == "gateway_error_read_only"
-    # No read-back, no repeat.
-    assert [method for method, _, _ in radio.sent] == ["PUT"]

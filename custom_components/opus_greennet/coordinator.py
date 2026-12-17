@@ -312,6 +312,32 @@ def _step_reason(key: str, err: HomeAssistantError) -> str:
     return f"{key}: {reason}" if reason else key
 
 
+# Codes with which the gateway refuses a setting write as invalid (HTTP 400):
+# the setting was not written, so the reason replaces "parameter_write_failed".
+_SETTING_REFUSED_KEYS: Final = frozenset(
+    {
+        GATEWAY_ERROR_KEYS[3804],
+        GATEWAY_ERROR_KEYS[4010],
+        GATEWAY_ERROR_KEYS[4011],
+        GATEWAY_ERROR_KEYS[4012],
+    }
+)
+
+
+def _write_step_error(
+    device_id: str, key: str, err: HomeAssistantError
+) -> HomeAssistantError:
+    """Translate a rejected setting write.
+
+    A refused write keeps the gateway's reason. Any other rejection, radio
+    failures included, leaves open whether the device got the value.
+    """
+    reason = _step_reason(key, err)
+    if err.translation_key in _SETTING_REFUSED_KEYS:
+        return request_error(err.translation_key, device_id, reason)
+    return request_error("parameter_write_failed", device_id, reason)
+
+
 # Older values a confirmed setting keeps for the protection, at most.
 _SETTING_GUARD_STALE_VALUES = 4
 
@@ -2906,8 +2932,10 @@ class OpusGreenNetCoordinator:
 
         A rejection by the gateway says different things for the two steps: a
         rejected write means the device may or may not have the value
-        (``parameter_write_failed``), a rejected read-back means the write was
-        accepted and the value may be stored (``parameter_read_back_failed``).
+        (``parameter_write_failed``), unless the gateway refused it as invalid
+        (its own message, see ``_write_step_error``); a rejected read-back
+        means the write was accepted and the value may be stored
+        (``parameter_read_back_failed``).
         A read-back that fails otherwise is ``parameter_not_confirmed``; a
         failed write keeps its own message. Neither step is repeated. The
         caller holds the device's setting lock.
@@ -2919,12 +2947,10 @@ class OpusGreenNetCoordinator:
                     {"configuration": {"parameters": [{"key": key, "value": value}]}},
                 )
             except HomeAssistantError as err:
-                # A rejected write: whether the device got the value is unknown.
+                # A rejected write: refused, or unknown whether the device got it.
                 if err.translation_key not in REQUEST_REJECTED_KEYS:
                     raise
-                raise request_error(
-                    "parameter_write_failed", device_id, _step_reason(key, err)
-                ) from err
+                raise _write_step_error(device_id, key, err) from err
             try:
                 return await self.async_get_device_configuration(device_id)
             except HomeAssistantError as err:
@@ -3003,11 +3029,7 @@ class OpusGreenNetCoordinator:
             except HomeAssistantError as err:
                 if err.translation_key not in REQUEST_REJECTED_KEYS:
                     raise
-                raise request_error(
-                    "parameter_write_failed",
-                    device_id,
-                    _step_reason(KEY_REPEATER_STATE, err),
-                ) from err
+                raise _write_step_error(device_id, KEY_REPEATER_STATE, err) from err
             try:
                 document = await self.async_get_repeater_state(device_id)
             except HomeAssistantError as err:
