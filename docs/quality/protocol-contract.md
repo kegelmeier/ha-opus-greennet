@@ -77,6 +77,7 @@ software, logs and recorded device lists of a gateway with firmware 1.21.30
 | `PUT /devices/{id}/state` | Commands, status queries | Body `{"state": {"functions": [...]}}`; answers in ~30 ms **[HW]** |
 | `GET/PUT /devices/{id}/configuration` | Services (ReCom) | Several seconds over the radio (8 s observed) **[HW]**. A **text value** is accepted too (`{"key": "ledColor", "value": "green"}`), changed on the device and confirmed by reading back (`ledColor` on one D2-01-01, firmware 1.21.30) |
 | `GET /devices/{id}/parameters` | Service (ReCom) | **[HW]** |
+| `POST /system/receiveMode` | Buttons *Start learn mode* / *Stop learn mode*, firmware 1.21 or newer only, with write access | Body `{"receiveMode": "learnMode"}` or `"normalMode"` (no envelope, exact spelling), no `baseId`; the answer reports the mode now in force; learn mode ends after 180 s (REST API 4.1). Sent once, never repeated **[Code][Test]**. On 1.21.30 `learnMode` and `normalMode` were each answered with HTTP 200 and the new mode, and `GET` read the same mode back; the end after 180 s was not observed **[HW]** |
 | `GET /devices/{id}/linkTables` | Service (ReCom, read only) | Same structure as the `linkTables` block of the device object plus `lastUpdateTime`; `outbound` names the gateway itself **[HW]** |
 
 The device object of `GET /devices` and of the stream snapshot carries the same
@@ -339,7 +340,8 @@ checked **[Code][Test]**.
 `opus_greennet_device_discovered_<EAG>` (payload: device),
 `opus_greennet_device_state_update_<EAG>_<DEV>` (payload: device),
 `opus_greennet_availability_update_<EAG>` (no payload),
-`opus_greennet_device_removed_<EAG>` (payload: `device_id`).
+`opus_greennet_device_removed_<EAG>` (payload: `device_id`),
+`opus_greennet_learn_mode_update_<EAG>` (no payload).
 
 ## 12. Not verified on hardware
 
