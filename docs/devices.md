@@ -718,6 +718,31 @@ battery percentage is invented when the gateway publishes none.
   was lifted since the last read; a lower limit above the upper one is
   ignored. The limits are documented for gateway firmware 2.1.002 or later.
 
+## Gateway learn mode
+
+Only for gateway firmware 1.21 or newer (the version the gateway reports in
+its system information); older firmware gets none of these entities. The REST
+API documentation describes learn mode for firmware 2.1.002; on 1.21.30,
+starting and ending it with the same request was checked on a gateway. Other
+1.21 versions were not checked. The gateway
+device then has:
+
+- **Start learn mode** (button, configuration): the gateway accepts teach-in
+  telegrams of new devices. Learn mode ends by itself after 180 seconds; a
+  second press starts the 180 seconds again.
+- **Stop learn mode** (button, configuration): ends learn mode at once.
+- **Learn mode ends** (sensor, diagnostic): when learn mode ends; Home
+  Assistant shows the time left. It is set only when the gateway's answer
+  reports `learnMode`, cleared when it reports `normalMode` or when the 180
+  seconds are over, and empty after a restart of Home Assistant.
+
+Both buttons send one request each (`POST /system/receiveMode`, REST API 4.1)
+and never repeat it. Without an answer the outcome is reported as unknown and
+the sensor keeps what it showed. The buttons are refused (nothing is sent) while
+write access to device settings is off. The integration never sets the `baseId`
+parameter, so the gateway keeps its default for the sender address of newly
+taught-in devices. Adopting or naming a taught-in device is not part of this.
+
 ## Newly found devices
 
 The gateway's device list can also hold devices it has found but that were not
@@ -725,10 +750,57 @@ yet taken over in its web interface. The gateway marks them with
 `operable: false`. Home Assistant does not create them. Once the device is taken
 over on the gateway, the next device list adds it without a restart.
 
+Each such device appears under **Settings → System → Repairs** as *New device
+… found*. Enable write access under **Configure**. Select the notice to take it over from Home Assistant: enter the name
+the gateway stores for it (1 to 60 characters from `a-z`, `A-Z`, `0-9`, `_` and
+`-`; the name must be unique on the gateway) and select **Submit**. Home
+Assistant then sends one request, `POST /devices/{id}` with `operable: true` and
+the name, and nothing else (REST API 5.4; any other field is refused with code
+2005). The device is added from the gateway's answer.
+
+- Nothing is sent until you submit the form. Ignore the notice to leave the
+  device out.
+- The request is never repeated. Only a refusal by the gateway (a 4xx status,
+  for example a name already in use) says that the device was not taken over.
+  If the gateway does not answer, the connection breaks, or the answer is a 5xx
+  status or unreadable, the outcome is unknown and the dialog says so: check
+  the device list in the gateway's web interface before submitting again. A device the gateway
+  did take over clears the notice with the next device list.
+- The notice disappears once a device list reports the device as operable, and
+  comes back after a restart while it is not. A device that drops out of the
+  device list without being taken over keeps its notice until the next restart;
+  submitting it then is refused by the gateway.
+- Documented for gateway firmware 2.1.002 or newer and not yet tried on a real
+  gateway.
+
 - A device Home Assistant already has is never removed, even if the gateway
   later reports it as not operable.
 - Gateways that do not report the field behave as before: every listed device
   is created.
+
+## Adding a device by its IoT label
+
+Only for gateways with WebUI 2026 and only with write access enabled. Open
+**Settings → Devices & services → Opus GreenNet Bridge** and choose **Add
+device**. Enter the text of the device's QR code (the IoT label; it needs the
+device ID `30S` and the product ID `1P`) and a name of 1 to 60 characters
+(letters, digits, `_` and `-`). The gateway creates the device
+(`POST /api/core/devices`, REST API 5.4).
+
+- The label is sent once and is not stored, logged or shown again. It can carry
+  the device's remote management code.
+- Before sending the label, the integration checks a fresh list from the
+  gateway, including devices awaiting adoption. It compares the eight-digit
+  device ID even when the label uses four leading padding zeros. A duplicate,
+  ambiguous ID or incomplete inventory stops the request because the gateway
+  can overwrite an existing device. Avoid adding the same device from another
+  client at the same time.
+- The gateway's refusals appear in the form: unreadable label (3200), no device
+  ID (3201), no product ID (3202), unknown product (3807), name already used
+  (3102). Other refusals show the status and the code.
+- If the gateway does not answer, nothing is sent again. Check the device list
+  in the gateway's web interface before you try again.
+- The device appears in Home Assistant once the gateway reports it.
 
 ## Removing or replacing a device
 

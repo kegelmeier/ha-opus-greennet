@@ -66,6 +66,7 @@ from .api import (
     OpusResponseError,
     OpusStreamLimitError,
     OpusTimeoutError,
+    OpusTokenExpiredError,
     PriorityLock,
     gateway_uptime_value,
     response_status,
@@ -77,6 +78,9 @@ from .const import (
     DOMAIN,
     GATEWAY_ERROR_KEYS,
     GATEWAY_SETPOINT_LIMITS,
+    ISSUE_DATA_CONFIG_ENTRY_ID,
+    ISSUE_DATA_DEVICE_ID,
+    ISSUE_NEW_DEVICE,
     KEY_ANGLE,
     KEY_CHANNEL,
     KEY_DIMMER,
@@ -144,8 +148,13 @@ SIGNAL_DEVICE_STATE_UPDATE = f"{DOMAIN}_device_state_update"
 SIGNAL_AVAILABILITY_UPDATE = f"{DOMAIN}_availability_update"
 SIGNAL_GATEWAY_UPTIME_UPDATE = f"{DOMAIN}_gateway_uptime_update"
 SIGNAL_GATEWAY_INFO_UPDATE = f"{DOMAIN}_gateway_info_update"
+SIGNAL_LEARN_MODE_UPDATE = f"{DOMAIN}_learn_mode_update"
 
 GATEWAY_HEALTH_INTERVAL = timedelta(seconds=60)
+# Learn mode of the gateway (REST API 4.1, firmware 1.21 or newer): it ends
+# by itself after 180 seconds, and every start restarts the 180 seconds.
+RECEIVE_MODE_PATH = "/system/receiveMode"
+LEARN_MODE_DURATION = timedelta(seconds=180)
 # A gateway of the earlier generation that fails this many health probes in a
 # row is asked whether a WebUI 2026 gateway answers at its address now (it was
 # updated). The question is repeated at most this often; it sends no
@@ -467,6 +476,10 @@ def _same_setting(left: object, right: object) -> bool:
     )
 
 
+class DeviceInventoryError(OpusApiError):
+    """The gateway inventory could not be checked before creation."""
+
+
 class GatewayMismatchError(OpusApiError):
     """The configured address answers with a different gateway identity."""
 
@@ -553,6 +566,9 @@ class OpusGreenNetCoordinator:
     ) -> None:
         """Initialize the coordinator.
 
+        ``config_entry_id`` links the notice for a device the gateway found but
+        has not taken over to its entry; without it no notice is shown.
+
         ``write_access_allowed`` tells whether device settings may be written
         (the option of the config entry); without it they may.
 
@@ -607,7 +623,16 @@ class OpusGreenNetCoordinator:
         self._telegram_metadata_at: dict[str, float] = {}
         # One settings write (with its read-back) per device at a time.
         self._setting_locks: dict[str, asyncio.Lock] = {}
+        self._add_device_lock = asyncio.Lock()
         self._probe_task: asyncio.Task[None] | None = None
+        # When learn mode ends, as far as the gateway confirmed its start; None
+        # while it is not known to be on. Shown only, never sent anywhere.
+        self.learn_mode_ends_at: datetime | None = None
+        self._learn_mode_timer: Callable[[], None] | None = None
+        # Incremented before every learn mode request: start and stop may run
+        # in parallel, and only the answer to the newest request changes what
+        # is shown (an older answer arriving later is dropped).
+        self._learn_mode_generation = 0
         self._refresh_task: asyncio.Task[None] | None = None
         # When ``gateway_info`` was last read from the gateway (ISO, UTC).
         self.gateway_info_read_at: str | None = None
@@ -766,6 +791,7 @@ class OpusGreenNetCoordinator:
         self._set_gateway_available(False)
         for device_id in list(self._deleted_devices):
             self._clear_device_deleted(device_id)
+        self._cancel_learn_mode_timer()
         for cancel in self._timers:
             cancel()
         self._timers.clear()
@@ -1319,7 +1345,9 @@ class OpusGreenNetCoordinator:
             # (REST API 5.3, 5.4): no new device in Home Assistant. A missing
             # field keeps today's behaviour; a registered device stays.
             _LOGGER.debug("Skipping OPUS device %s: not operable yet", device_id)
+            self._offer_adoption(device_id, data)
             return
+        self._withdraw_adoption(device_id)
         self._unknown_devices.pop(device_id, None)
         listed = EnOceanDevice(
             device_id=device_id,
@@ -1405,6 +1433,8 @@ class OpusGreenNetCoordinator:
         to the gateway.
         """
         device_id = data.get("deviceId")
+        if isinstance(device_id, str):
+            self._withdraw_adoption(device_id)
         if (
             not isinstance(device_id, str)
             or (device := self.devices.get(device_id)) is None
@@ -1444,6 +1474,68 @@ class OpusGreenNetCoordinator:
 
     def _deleted_issue_id(self, device_id: str) -> str:
         return f"{ISSUE_DEVICE_DELETED}_{self.eag_id}_{device_id}"
+
+    def _adoption_issue_id(self, device_id: str) -> str | None:
+        if self._config_entry_id is None:
+            return None
+        return f"{ISSUE_NEW_DEVICE}_{self._config_entry_id}_{device_id}"
+
+    @callback
+    def _offer_adoption(self, device_id: str, data: JsonObject) -> None:
+        """Show a found, not yet adopted device under Repairs.
+
+        The notice is not persistent: every device list decides again. Its fix
+        flow takes the device over after a confirmation; showing it sends
+        nothing to the gateway.
+        """
+        if (issue_id := self._adoption_issue_id(device_id)) is None:
+            return
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id,
+            data={
+                ISSUE_DATA_CONFIG_ENTRY_ID: self._config_entry_id,
+                ISSUE_DATA_DEVICE_ID: device_id,
+            },
+            is_fixable=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_NEW_DEVICE,
+            translation_placeholders={
+                "device_id": device_id,
+                "name": protocol.metadata_text(data.get("friendlyId")) or device_id,
+            },
+        )
+
+    @callback
+    def _withdraw_adoption(self, device_id: str) -> None:
+        """Clear the notice once the device is operable or known."""
+        if (issue_id := self._adoption_issue_id(device_id)) is not None:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+
+    async def async_adopt_device(self, device_id: str, friendly_id: str) -> None:
+        """Take over a device the gateway found (REST API 5.4).
+
+        One ``POST /devices/{id}`` with ``operable: true`` and the required
+        ``friendlyId``, nothing else: the gateway answers an unknown field with
+        code 2005. It is sent once and never repeated, whatever the outcome.
+        The device object in the answer is applied like a device list; without
+        one the next device list adds the device.
+        """
+        self._require_write_access(device_id)
+        path = OpusGatewayClient.device_path(device_id)
+        body = {"device": {"operable": True, "friendlyId": friendly_id}}
+        answer = await self._async_radio_request(
+            device_id,
+            lambda: self.client.async_post(path, body),
+            priority=PRIORITY_COMMAND,
+            kind="device_adoption",
+            before_send=lambda: self._require_write_access(device_id),
+            values={"friendlyId": friendly_id},
+        )
+        adopted = as_object(answer.get("device"))
+        if adopted is not None and adopted.get("deviceId") == device_id:
+            self._apply_device_object(adopted, authoritative=False)
 
     def _is_registered_device(self, device_id: str) -> bool:
         """Return whether Home Assistant already has this child device."""
@@ -2779,6 +2871,54 @@ class OpusGreenNetCoordinator:
                 translation_placeholders={"device_id": device_id},
             )
 
+    async def _async_inventory_contains(self, device_id: str) -> bool:
+        """Check the complete list, including devices awaiting adoption."""
+        try:
+            document = await self.client.async_get("/devices")
+        except OpusAuthError, OpusTokenExpiredError, OpusPermissionError:
+            raise
+        except OpusApiError as err:
+            raise DeviceInventoryError("Could not read the device list") from err
+        devices = document.get("devices")
+        if not isinstance(devices, list):
+            raise DeviceInventoryError("Missing device list")
+        for item in devices:
+            entry = as_object(item) or {}
+            device = as_object(entry.get("device", entry)) or {}
+            identifier = device.get("deviceId")
+            if not isinstance(identifier, str) or not identifier.strip():
+                raise DeviceInventoryError("Incomplete device list")
+            if identifier.strip().upper() == device_id:
+                return True
+        return False
+
+    async def async_add_device(
+        self, iot_label: str, friendly_id: str, device_id: str
+    ) -> bool:
+        """Create a device on the gateway from its IoT label (REST API 5.4).
+
+        The request is sent once and never repeated: after a timeout the gateway
+        may already have created the device. The label carries the device's
+        remote management code, so it is neither logged nor kept. Nothing is
+        added here; the gateway's own device documents decide what appears.
+        """
+        async with self._add_device_lock:
+            self._require_write_access(device_id)
+            try:
+                # POST updates an existing ID. Serialize the read and write,
+                # and recheck local stream updates and consent after the read.
+                if await self._async_inventory_contains(device_id) or any(
+                    known.upper() == device_id for known in self.devices
+                ):
+                    return False
+                self._require_write_access(device_id)
+                body = {"device": {"iotLabel": iot_label, "friendlyId": friendly_id}}
+                await self.client.async_post("/devices", body)
+            except OpusAuthError:
+                self._handle_auth_failure()
+                raise
+            return True
+
     async def async_set_device_configuration(
         self, device_id: str, config: WireMapping
     ) -> None:
@@ -2810,6 +2950,95 @@ class OpusGreenNetCoordinator:
     def _note_setting_write(self, device_id: str) -> None:
         """Count a configuration write step of a device (see ``_setting_writes``)."""
         self._setting_writes[device_id] = self._setting_writes.get(device_id, 0) + 1
+
+    async def async_set_learn_mode(self, active: bool) -> None:
+        """Start or end the learn mode of the gateway.
+
+        One ``POST /system/receiveMode`` (REST API 4.1), never repeated and
+        without ``baseId``. Only a ``receiveMode`` the gateway reports in its
+        answer changes what is shown: ``learnMode`` shows the end 180 seconds
+        from now, ``normalMode`` clears it. Without such an answer the shown
+        state stays and the outcome is reported as unclear; learn mode ends by
+        itself anyway. The answer to an older request (a newer press was sent
+        meanwhile) and any answer after unloading change nothing shown.
+        """
+        if not protocol.learn_mode_supported(self.gateway_info.get("version")):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="learn_mode_not_supported"
+            )
+        if self._write_access_allowed is not None and not self._write_access_allowed():
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="learn_mode_write_access_disabled",
+            )
+        wanted = "learnMode" if active else "normalMode"
+        self._learn_mode_generation += 1
+        generation = self._learn_mode_generation
+        try:
+            document = await self.client.async_post(
+                RECEIVE_MODE_PATH, {"receiveMode": wanted}
+            )
+        except (OpusTimeoutError, OpusConnectionError) as err:
+            # The gateway may have taken it: nothing is sent again.
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="learn_mode_unclear"
+            ) from err
+        except OpusApiError as err:
+            if isinstance(err, OpusAuthError):
+                self._handle_auth_failure()
+            reason = err.reason if isinstance(err, OpusResponseError) else str(err)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="learn_mode_rejected",
+                translation_placeholders={
+                    "reason": self.mask_gateway_identifiers(reason)
+                },
+            ) from err
+        if self._unloaded or generation != self._learn_mode_generation:
+            return
+        reported = document.get("receiveMode")
+        if reported == "learnMode":
+            self._show_learn_mode(dt_util.utcnow() + LEARN_MODE_DURATION)
+        elif reported == "normalMode":
+            self._show_learn_mode(None)
+        else:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="learn_mode_unclear"
+            )
+        if reported != wanted:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="learn_mode_rejected",
+                translation_placeholders={"reason": str(reported)},
+            )
+
+    @callback
+    def _show_learn_mode(self, ends_at: datetime | None) -> None:
+        """Show when learn mode ends and clear it at that moment."""
+        self._cancel_learn_mode_timer()
+        self.learn_mode_ends_at = ends_at
+        if ends_at is not None:
+
+            @callback
+            def _ended(_now: datetime) -> None:
+                # A timer of an earlier start never ends a restarted learn mode.
+                if self.learn_mode_ends_at is not ends_at:
+                    return
+                self._learn_mode_timer = None
+                self.learn_mode_ends_at = None
+                async_dispatcher_send(
+                    self.hass, f"{SIGNAL_LEARN_MODE_UPDATE}_{self.eag_id}"
+                )
+
+            self._learn_mode_timer = async_call_later(
+                self.hass, LEARN_MODE_DURATION.total_seconds(), _ended
+            )
+        async_dispatcher_send(self.hass, f"{SIGNAL_LEARN_MODE_UPDATE}_{self.eag_id}")
+
+    def _cancel_learn_mode_timer(self) -> None:
+        if self._learn_mode_timer is not None:
+            self._learn_mode_timer()
+            self._learn_mode_timer = None
 
     async def async_reread_device_settings(
         self, device_id: str, *, priority: int = PRIORITY_QUERY

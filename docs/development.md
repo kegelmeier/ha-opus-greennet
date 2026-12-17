@@ -21,13 +21,14 @@ custom_components/opus_greennet/
 ├── readings.py           # Read-only readings of profiles without a dedicated model (from the gateway catalog)
 ├── wire.py               # Typed JSON boundary helpers
 ├── write_access.py       # Opt-in for writing device settings (option, notice in Repairs)
+├── repairs.py            # Repair flows (taking over a device the gateway found)
 ├── enocean_device.py     # Device and channel data model
 ├── entity.py             # Shared entity and device-registry behaviour
 ├── diagnostics.py        # Redacted diagnostics
 ├── light.py, switch.py, cover.py, climate.py, lock.py
 ├── sensor.py, binary_sensor.py, binary_sensor_descriptions.py
 ├── event.py              # Rocker switches and actuator buttons
-├── button.py             # Reference-run buttons for D2-05 blinds
+├── button.py             # Reference-run, read-settings and gateway learn-mode buttons
 ├── number.py             # Time and threshold settings (blinds, dimmers, switches)
 ├── select.py             # Selectable settings of D2-01 switches
 ├── services.yaml         # Action definitions

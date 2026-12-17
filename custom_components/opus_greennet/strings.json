@@ -78,6 +78,49 @@
       "not_local_address": "The announced address is not in the local network and is ignored."
     }
   },
+  "config_subentries": {
+    "device": {
+      "initiate_flow": {
+        "user": "Add device"
+      },
+      "entry_type": "Device",
+      "step": {
+        "user": {
+          "title": "Add a device by its IoT label",
+          "description": "The gateway creates the device from the label on the device or its packaging. The label is sent to the gateway once and is not stored in Home Assistant.",
+          "data": {
+            "iot_label": "IoT label",
+            "friendly_id": "Name"
+          },
+          "data_description": {
+            "iot_label": "The text of the QR code. It must contain the device ID (30S) and the product ID (1P).",
+            "friendly_id": "1 to 60 characters: letters a–z and A–Z, digits, _ and -. No spaces."
+          }
+        }
+      },
+      "error": {
+        "invalid_iot_label": "Enter the label as one line without spaces.",
+        "device_already_known": "The gateway already knows this device. Adding it again would change the existing device.",
+        "invalid_friendly_id": "Use 1 to 60 characters: letters a–z and A–Z, digits, _ and -.",
+        "iot_label_unreadable": "The gateway cannot read this label.",
+        "iot_label_no_device_id": "The label does not contain a device ID (30S).",
+        "iot_label_no_product_id": "The label does not contain a product ID (1P).",
+        "unknown_product": "The gateway does not know the product of this label.",
+        "friendly_id_taken": "Another device already uses this name. Upper and lower case do not count.",
+        "add_device_rejected": "The gateway refused the device (status {status}, code {code}).",
+        "inventory_unavailable": "Could not check the gateway device list. No device was added.",
+        "permission_denied": "The gateway does not allow this user to perform this action.",
+        "add_device_result_unknown": "The gateway did not answer. It may have created the device anyway: check the device list in the gateway's web interface before you try again.",
+        "invalid_auth": "The gateway rejected the credentials.",
+        "login_expired": "The gateway asked for a new login and did not add the device. Try again."
+      },
+      "abort": {
+        "device_added": "The gateway added the device {friendly_id}. It appears in Home Assistant once the gateway reports it.",
+        "entry_not_loaded": "The gateway is not connected. Try again once it is.",
+        "write_access_disabled": "Adding a device writes to the gateway. Enable write access first under Configure."
+      }
+    }
+  },
   "options": {
     "step": {
       "init": {
@@ -279,6 +322,9 @@
       },
       "gateway_uptime": {
         "name": "Uptime"
+      },
+      "learn_mode_end": {
+        "name": "Learn mode ends"
       },
       "gateway_eurid": {
         "name": "EURID"
@@ -662,6 +708,12 @@
       },
       "read_settings": {
         "name": "Read settings"
+      },
+      "learn_mode_start": {
+        "name": "Start learn mode"
+      },
+      "learn_mode_stop": {
+        "name": "Stop learn mode"
       }
     },
     "event": {
@@ -926,6 +978,18 @@
     "write_access_disabled": {
       "message": "{device_id}: Not written. Write access to device settings is not enabled. Enable it under Settings → Devices & services → Opus GreenNet → Configure."
     },
+    "learn_mode_not_supported": {
+      "message": "Learn mode is only available from gateway firmware 1.21 on."
+    },
+    "learn_mode_write_access_disabled": {
+      "message": "Learn mode not changed. Write access to device settings is not enabled. Enable it under Settings → Devices & services → Opus GreenNet → Configure."
+    },
+    "learn_mode_rejected": {
+      "message": "The gateway did not change the learn mode: {reason}"
+    },
+    "learn_mode_unclear": {
+      "message": "The gateway did not confirm the learn mode. Whether it is on is unknown; it ends by itself after at most 180 seconds. Nothing was sent again."
+    },
     "setting_conflict_upper_limit_below_lower_limit": {
       "message": "{device_id}: Not written. The upper dimming limit would be lower than the lower dimming limit. Change the other setting first, or press Read settings if a shown value is outdated."
     },
@@ -1094,6 +1158,33 @@
     "device_deleted_on_gateway": {
       "title": "Device deleted at the gateway: {device_name}",
       "description": "The gateway reports that device {device_name} ({device_id}) was deleted. Its entities stay unavailable; their names, entity IDs and settings are kept.\n\nIf the device is added to the gateway again with the same ID, it becomes available again and this notice disappears. If you no longer need it, open the device in Home Assistant and choose Delete. This only removes it from Home Assistant and sends nothing to the gateway."
+    },
+    "new_device": {
+      "title": "New device {name} ({device_id}) found",
+      "fix_flow": {
+        "step": {
+          "adopt": {
+            "title": "Take over {name} ({device_id})",
+            "description": "The gateway has found the device {device_id} but has not taken it over yet, so Home Assistant does not show it. Taking it over makes it operable on the gateway, like in the gateway's web interface, and adds it to Home Assistant.\n\nEnter the name the gateway stores for the device and select Submit. The request is sent once and not repeated. To leave the device out, ignore this notice.",
+            "data": {
+              "friendly_id": "Name on the gateway"
+            },
+            "data_description": {
+              "friendly_id": "1 to 60 characters: letters a-z and A-Z, digits, _ and -. The name must not be used by another device on the gateway."
+            }
+          }
+        },
+        "error": {
+          "invalid_friendly_id": "Use 1 to 60 characters: letters a-z and A-Z, digits, _ and -."
+        },
+        "abort": {
+          "write_access_disabled": "Enable write access under Configure before taking over a device.",
+          "no_longer_pending": "The device is no longer awaiting adoption. Nothing was sent.",
+          "adoption_failed": "The device was not taken over: {error}",
+          "adoption_outcome_unknown": "The gateway did not confirm the takeover, and it may have taken place anyway: {error}\n\nCheck the device list in the gateway's web interface before submitting again. If the device was taken over, the notice disappears with the next device list.",
+          "not_loaded": "The integration entry of this gateway is not loaded. Load it and try again."
+        }
+      }
     }
   },
   "selector": {

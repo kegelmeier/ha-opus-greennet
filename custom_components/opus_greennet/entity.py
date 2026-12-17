@@ -15,7 +15,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_registry import EntityRegistry
 
-from .const import DOMAIN
+from .const import DOMAIN, ISSUE_DATA_CONFIG_ENTRY_ID
 from .coordinator import (
     SIGNAL_AVAILABILITY_UPDATE,
     SIGNAL_DEVICE_STATE_UPDATE,
@@ -34,8 +34,8 @@ ISSUE_NON_LOCAL_ADDRESS: Final = "non_local_gateway_address"
 # Repair issue shown while an entry still uses plain HTTP although its gateway
 # reports firmware 2.x, whose old HTTP port goes away with a firmware update.
 ISSUE_LEGACY_PORT_SUNSET: Final = "legacy_port_sunset"
-# Issue data key linking an issue to the config entry that raised it.
-ISSUE_DATA_CONFIG_ENTRY_ID: Final = "config_entry_id"
+# Issue data key linking an issue to the config entry that raised it
+# (``ISSUE_DATA_CONFIG_ENTRY_ID``, defined in const and imported here).
 
 
 def freeze_projection(value: object) -> Hashable:
