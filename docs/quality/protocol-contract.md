@@ -78,6 +78,7 @@ software, logs and recorded device lists of a gateway with firmware 1.21.30
 | `GET/PUT /devices/{id}/configuration` | Services (ReCom) | Several seconds over the radio (8 s observed) **[HW]**. A **text value** is accepted too (`{"key": "ledColor", "value": "green"}`), changed on the device and confirmed by reading back (`ledColor` on one D2-01-01, firmware 1.21.30) |
 | `GET /devices/{id}/parameters` | Service (ReCom) | **[HW]** |
 | `POST /system/receiveMode` | Buttons *Start learn mode* / *Stop learn mode*, firmware 1.21 or newer only, with write access | Body `{"receiveMode": "learnMode"}` or `"normalMode"` (no envelope, exact spelling), no `baseId`; the answer reports the mode now in force; learn mode ends after 180 s (REST API 4.1). Sent once, never repeated; only the answer to the newest request changes what is shown, and an answer arriving after unloading changes nothing **[Code][Test]**. On 1.21.30 `learnMode` and `normalMode` were each answered with HTTP 200 and the new mode, and `GET` read the same mode back; the end after 180 s was not observed **[HW]** |
+| `GET /devices/{id}/keyOverrides` | Service (read only, on request) | Object per measurement with `factor`, `offset`, `decimalPlaces`, `unit` (REST API 1.0, section 5.5, firmware 2.1.002 or later). Only these four fields with a value of the documented type are passed on; an invalid field is left out, a missing block reads as no corrections. Queued like a radio request with the ReCom timeout, because the documentation does not say whether the gateway asks the device. Firmware 1.21.30 answers HTTP 400 with code 2000 (unknown path) **[HW]**, so the action is refused before any request unless `systemInfo.version` names firmware 2.1.002 or newer (first three dotted numbers; no version, older or unknown means refused) **[Code][Test]**. `PUT` replaces the whole list and is not used **[Ref][Code][Test]** |
 | `GET /devices/{id}/linkTables` | Service (ReCom, read only) | Same structure as the `linkTables` block of the device object plus `lastUpdateTime`; `outbound` names the gateway itself **[HW]** |
 | `POST /devices/{id}` | Taking over a found device (Repairs, after the user submits the form) | Body `{"device": {"operable": true, "friendlyId": "<name>"}}` and nothing else (REST API 5.4: any other field is code 2005); sent once, never repeated; the `device` object of the answer is applied like a list entry **[Ref][Code][Test]**; on firmware 1.21.x **[Assumption]** |
 
@@ -334,7 +335,8 @@ had registered. **[HW][Test]**
 `opus_greennet.set_device_configuration`, `opus_greennet.get_device_parameters`
 (response only), `opus_greennet.get_device_link_tables` (response only; the
 gateway's own EURID in the answer is replaced by `gateway`, and no write action
-exists **[Code][Test]**), `opus_greennet.reload_entry`. All are admin services with an
+exists **[Code][Test]**), `opus_greennet.get_device_measurement_corrections`
+(response only, read only), `opus_greennet.reload_entry`. All are admin services with an
 optional `config_entry_id`. `set_device_configuration` refuses a body that is
 not encodable JSON, nested deeper than 16 levels or larger than 64 KiB with the
 translated error `invalid_configuration` before any request is queued

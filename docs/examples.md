@@ -303,6 +303,21 @@ response_variable: links
 `outbound` the devices it reports to; the gateway itself appears as `gateway`.
 This action only reads. Link tables are changed with the OPUS app.
 
+### Check the measurement corrections of a sensor
+
+```yaml
+action: opus_greennet.get_device_measurement_corrections
+data:
+  device_id: AABB1122
+response_variable: corrections
+```
+
+`corrections.keyOverrides` lists each measurement the gateway can correct,
+for example `temperature`, with its `factor`, `offset`, `decimalPlaces` and
+`unit`. A measurement without a stored correction shows factor 1 and offset 0.
+The action only reads; corrections are changed in the gateway's web interface.
+It needs gateway firmware 2.1.002 or later and is refused on older firmware.
+
 ## Use cases
 
 - **Local, cloud-free control of an OPUS installation.** Home Assistant talks to
