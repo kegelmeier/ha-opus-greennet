@@ -99,7 +99,7 @@ default is `output=formatted`. Line framing was verified on a gateway with
 firmware 1.21.30; `direction` and `levelOfDetail` are deliberately not
 requested. Firmware that ignores the parameters answers in the older multi-line
 or pretty-printed format, which the same reader handles. If the gateway answers the request
-with any other status than 200 (except rejected credentials and 429), the
+with any other status than 200 (except 401, 403, 429 and the stream limit 409 with code 8700), the
 integration asks once more without the parameter. Once that plain stream
 delivers, the choice is remembered until the gateway restarts, when line
 delimiting is offered again. Timeouts and connection errors never switch the
@@ -187,9 +187,8 @@ cancels the queued commands instead of replaying them after recovery.
 - The signal strength is the direct link to the gateway, without repeaters. The
   gateway reports no radio path, so the integration cannot show which repeater
   serves a device (see [Devices](devices.md)).
-- Devices cannot be added to or removed from the gateway from Home Assistant
-  yet, and device settings are only available as actions (see the
-  [roadmap](../README.md#roadmap)).
+- Use the gateway interface for pairing and removal. Some settings are
+  available only as actions (see the [roadmap](../README.md#roadmap)).
 - Quiet devices are never removed automatically.
 - The automated tests use a simulated gateway; physical devices are verified in
   beta testing.
@@ -198,7 +197,7 @@ cancels the queued commands instead of replaying them after recovery.
 
 The integration implements the client side of the EnOcean Alliance
 [EnOcean over IP REST API](https://www.enocean-alliance.org/ip/) with the
-gateway's basic authentication. Every answer is a JSON document with a
+gateway's basic authentication on older firmware and bearer tokens on WebUI 2026. Core responses use JSON with a
 `header.httpStatus`; the integration checks the HTTP status and the gateway
 status separately.
 
@@ -217,6 +216,7 @@ PUT  /devices/{deviceId}/state         # Commands and status queries
 GET  /devices/{deviceId}/configuration # ReCom: stored configuration
 PUT  /devices/{deviceId}/configuration # ReCom: write configuration
 GET  /devices/{deviceId}/parameters    # ReCom: supported parameters
+GET  /devices/{deviceId}/keyOverrides  # Measurement corrections (read only, 2.1.002+)
 GET  /devices/{deviceId}/linkTables    # ReCom: link tables (read only)
 ```
 
@@ -276,11 +276,13 @@ Details, with the source of each statement, are in
   30 days and extended by use. The documented login errors are 400 (password
   missing), 401 (wrong user or password), 409 (gateway not set up), 429 (too
   many attempts, with a waiting time) and 503 (gateway starting); a 403 on an
-  API call means the user's role lacks the right. A login answered 401 or 403,
-  and a 403 on an API call, make Home Assistant ask you to sign in again; a
-  401 on an API call only drops the token, and the next request logs in
-  again. The other login errors fail that attempt without their own handling
-  yet, and no request is repeated.
+  API call indicates insufficient privileges. Login 401 or 403 prompts for
+  credentials. On a Core API 401 the client discards the token and logs in on
+  the next request. A 409 asks you to complete setup in the gateway WebUI.
+  A 429 delays login across setup retries for the same host and port. A 503
+  signals that the gateway is starting. Failed commands are never replayed.
+  The integration tries to log out after validation, on entry unload and at
+  shutdown.
 - **Roles.** The REST description guarantees all calls only for `admin`. The
   WebUI manual allows the Core API, which is all the integration uses, for
   Installateur and Administrator.
