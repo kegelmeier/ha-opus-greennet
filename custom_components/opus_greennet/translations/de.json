@@ -837,6 +837,24 @@
     "request_rejected": {
       "message": "Das Gateway hat die Anfrage für {device_id} abgelehnt: {reason}"
     },
+    "gateway_error_no_answer": {
+      "message": "Das Gerät {device_id} hat auf die Funkanfrage des Gateways nicht geantwortet ({reason}). Der Ausgang ist unbekannt; prüfe das Gerät, bevor du es erneut versuchst."
+    },
+    "gateway_error_invalid_answer": {
+      "message": "Das Gateway hat von {device_id} eine ungültige Antwort erhalten ({reason}). Der Ausgang ist unbekannt; prüfe das Gerät, bevor du es erneut versuchst."
+    },
+    "gateway_error_weak_signal": {
+      "message": "Das Gateway hat {device_id} mit zu schwachem Signal empfangen ({reason}). Der Ausgang ist unbekannt; prüfe das Gerät, bevor du es erneut versuchst."
+    },
+    "gateway_error_read_only": {
+      "message": "Das Gateway hat die Anfrage für {device_id} abgelehnt: Das Gerät oder der Kanal ist schreibgeschützt ({reason})."
+    },
+    "gateway_error_invalid_value": {
+      "message": "Das Gateway hat die Anfrage für {device_id} abgelehnt: Ein Wert ist ungültig, zu lang oder außerhalb des erlaubten Bereichs ({reason})."
+    },
+    "gateway_error_unknown_parameter": {
+      "message": "Das Gateway hat die Anfrage für {device_id} abgelehnt: Der Parameter ist unbekannt ({reason})."
+    },
     "request_timeout": {
       "message": "Das Gateway hat die Anfrage für {device_id} nicht bestätigt. Der Ausgang ist unbekannt; prüfe das Gerät, bevor du es erneut versuchst."
     },
