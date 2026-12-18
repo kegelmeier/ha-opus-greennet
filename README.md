@@ -91,7 +91,7 @@ Details per device type: [docs/devices.md](docs/devices.md).
 | | Requirement |
 |---|---|
 | Home Assistant | 2026.11.0 or newer |
-| Gateway | OPUS greenNet (`OPUS-GW`) and OPUS IQ-DOT (`OPUS-IQ-DOT`). Firmware 1.21.30 to 1.21.34 was tested over HTTP on port 8080. [WebUI 2026](#gateways-with-webui-2026) uses HTTPS on port 443 and is awaiting hardware verification; the manufacturer's REST description applies from firmware 2.1.002. |
+| Gateway | OPUS greenNet (`OPUS-GW`) and OPUS IQ-DOT (`OPUS-IQ-DOT`). Firmware 1.21.30 to 1.21.34 was tested over HTTP on port 8080. [WebUI 2026](#gateways-with-webui-2026) was tested over HTTPS on port 443 with integration v1.2.0 and reported firmware 1.21.34. The manufacturer documents the current REST API from firmware 2.1.002. |
 | Network | Home Assistant and the gateway in the same local network. Discovery uses mDNS; without it (for example Docker without host networking) enter the address once |
 | Devices | Paired with the gateway in the OPUS app |
 
@@ -172,8 +172,14 @@ manufacturer's REST description guarantees every call for the `admin` role;
 its WebUI manual also allows the device API for the Installateur role and does
 not list Verwalter or Basic User for any API. If the gateway accepts the login
 but refuses a request for the user's role (HTTP 403), setup shows the reported
-role and asks for another user instead of a new password. This connection path
-is awaiting verification on a WebUI 2026 gateway.
+role and asks for another user instead of a new password.
+
+In a [hardware report on v1.2.0](https://github.com/kegelmeier/ha-opus-greennet/issues/170#issuecomment-7823307187),
+a user switched from HTTP to HTTPS with an Installateur account and kept all
+306 entities. Motion events and switching worked again after a gateway reboot
+without another login. The gateway still reported firmware 1.21.34 and API
+2.6.9.0. WebUI access alone does not establish support for newer features
+such as measurement corrections.
 
 The manufacturer documents WebUI 2026 and its REST API
 [online](https://enocean-gateway.eu/images/documents/Documentation/de/index.html).
@@ -208,8 +214,9 @@ are in [docs/how-it-works.md](docs/how-it-works.md#vendor-documentation).
   password is stored in the entry like before. A rejected token is requested
   again with the next request; the request that met the rejection is not
   repeated.
-- An existing entry whose gateway was updated asks to sign in again at the next
-  start of the integration. Devices and entities are kept.
+- After a [gateway upgrade](docs/upgrading.md#switching-to-webui-2026), choose
+  **Reconfigure** on the existing entry. Enter port 443 and the username and
+  password of the web interface. The old API password is no longer filled in.
 - If the gateway reports firmware 2.x but the entry still connects over HTTP,
   a notice appears under **Settings → System → Repairs**: a coming firmware
   update removes the old HTTP port. Choose **Reconfigure** and enter port 443
@@ -272,7 +279,7 @@ All limitations: [docs/how-it-works.md](docs/how-it-works.md#known-limitations).
 |--------|-------|
 | ✅ Released | 1.0 with the REST API instead of MQTT |
 | 🚧 In progress | Device settings as Home Assistant entities. Available: blind times, dimmer times and switch timers as numbers, switch operation mode, LED, external input, routing (off/on; switches and blinds) and repeater mode (switches, dimmers, blinds) as selects, link tables read-only. The universal dimmer 563.076 (recognised by its product ID) gets four ramp times, dimming limits and the dimming principle instead of the three times (writing not yet verified on hardware). Setting entities are created only for keys the device reports, and writing an unreported key is refused. Still open: function of rocker A and B and gateway diagnostics (see below) |
-| 🚧 Untested | HTTPS for gateways with WebUI 2026 is implemented, but was never tried on a real gateway |
+| ✅ Hardware tested | WebUI 2026 migration, certificate confirmation, event stream, switching and reconnect with v1.2.0 |
 | 🚧 Untested | Taking over a device the gateway has found (Repairs), following the REST API documentation for firmware 2.1.002 or newer; never tried on a real gateway |
 | 🚧 Beta | Learn mode, QR onboarding and taking over discovered devices with write access |
 | 🔍 Investigating | The OPUS REG multifunction actuator (CPU D2-70-00, blind D2-05-04, heating circuit D2-34-20 / D2-74-20): the gateway has no profiles for them yet, so support follows with a firmware that provides them |

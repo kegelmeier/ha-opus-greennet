@@ -20,7 +20,7 @@
       },
       "reauth_confirm": {
         "title": "Mit Gateway {eag_id} verbinden",
-        "description": "Gib die Adresse und die API-Zugangsdaten von Gateway {eag_id} ein. Mit einer früheren Version dieser Integration eingerichtete Gateways waren über MQTT verbunden; diese Version verbindet sich direkt mit dem Gateway. Mit seinen Standard-Zugangsdaten wurde es im lokalen Netzwerk nicht gefunden. Gib deshalb einmalig seine Adresse ein, oder das Passwort, falls du es geändert hast. Alle Geräte und Entitäten bleiben erhalten.",
+        "description": "Melde dich erneut am Gateway {eag_id} an. Geräte und Entitäten bleiben erhalten. Nach einem Wechsel zu WebUI 2026 gib Port 443 und die Zugangsdaten der Weboberfläche ein. Das bisherige API-Passwort ist oft die EURID.",
         "data": {
           "host": "Host",
           "port": "Port",
@@ -36,7 +36,7 @@
       },
       "reconfigure": {
         "title": "Verbindung zu Gateway {eag_id} ändern",
-        "description": "Ändere die Adresse oder die API-Zugangsdaten von Gateway {eag_id}.",
+        "description": "Ändere die Adresse oder die API-Zugangsdaten von Gateway {eag_id}. Nach einem Wechsel zu WebUI 2026 gib Port 443 und die Zugangsdaten der Weboberfläche ein. Das bisherige API-Passwort ist oft die EURID.",
         "data": {
           "host": "Host",
           "port": "Port",
@@ -68,7 +68,8 @@
       "unsupported_gateway": "Das Gerät unter dieser Adresse hat nicht wie ein OPUS-Gateway geantwortet.",
       "setup_required": "Auf dem Gateway ist noch kein Benutzer eingerichtet. Richte ihn zuerst im WebUI des Gateways ein und versuche es dann erneut.",
       "wrong_gateway": "Diese Adresse gehört zu einem anderen Gateway als {eag_id}.",
-      "unknown": "Unerwarteter Fehler"
+      "unknown": "Unerwarteter Fehler",
+      "password_required": "Gib das Passwort für den ausgewählten Gateway-Benutzer ein."
     },
     "abort": {
       "already_configured": "Dieses Gateway ist bereits eingerichtet. Seine Verbindungseinstellungen wurden aktualisiert.",

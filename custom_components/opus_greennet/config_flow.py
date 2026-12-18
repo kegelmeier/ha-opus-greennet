@@ -236,6 +236,9 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         self._extra = {}
         self._certificate_review = None
         self._certificate_gateway = "" if known is None else known.get(CONF_EAG_ID, "")
+        if not user_input[CONF_PASSWORD]:
+            errors[CONF_PASSWORD] = "password_required"
+            return None
         host = user_input[CONF_HOST].strip()
         if not _is_host(host):
             errors[CONF_HOST] = "invalid_host"
@@ -545,8 +548,15 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_update_reload_and_abort(
                     entry, data={**data, **_connection_data(user_input), **self._extra}
                 )
-        # The vendor default password is the gateway's EURID.
-        defaults = {CONF_PASSWORD: eag_id, **entry_data, **(user_input or {})}
+        defaults = {**entry_data, **(user_input or {})}
+        # A legacy entry can switch to HTTPS even with port 8080 selected.
+        # Detection happens after submission. Never suggest the old REST
+        # password on this form, including after a failed migration.
+        if entry_data.get(CONF_GENERATION) != GENERATION_WEBUI_2026:
+            defaults.pop(CONF_PASSWORD, None)
+            if CONF_HOST not in entry_data and user_input is None:
+                # A former MQTT entry has no REST connection to migrate.
+                defaults[CONF_PASSWORD] = eag_id
         return self.async_show_form(
             step_id=step_id,
             data_schema=_connection_schema(defaults),

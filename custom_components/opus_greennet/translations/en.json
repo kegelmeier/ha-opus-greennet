@@ -20,7 +20,7 @@
       },
       "reauth_confirm": {
         "title": "Connect to gateway {eag_id}",
-        "description": "Enter the address and API credentials of gateway {eag_id}. Gateways set up with an earlier version of this integration were connected through MQTT; this version connects to the gateway directly. The gateway could not be found in the local network with its default credentials, so enter its address once, or the password if you changed it. All devices and entities are kept.",
+        "description": "Reconnect to gateway {eag_id}. Your devices and entities will be kept. After upgrading to WebUI 2026, enter port 443 and the username and password you use to sign in to the web interface. The old API password is often the gateway EURID.",
         "data": {
           "host": "Host",
           "port": "Port",
@@ -36,7 +36,7 @@
       },
       "reconfigure": {
         "title": "Change the connection to gateway {eag_id}",
-        "description": "Update the address or API credentials of gateway {eag_id}.",
+        "description": "Update the address or API credentials of gateway {eag_id}. After upgrading to WebUI 2026, enter port 443 and the username and password you use to sign in to the web interface. The old API password is often the gateway EURID.",
         "data": {
           "host": "Host",
           "port": "Port",
@@ -68,7 +68,8 @@
       "unsupported_gateway": "The device at this address did not answer like an OPUS gateway.",
       "setup_required": "The gateway has no user yet. Set up the user in the gateway's WebUI first, then try again.",
       "wrong_gateway": "This address belongs to a different gateway than {eag_id}.",
-      "unknown": "Unexpected error"
+      "unknown": "Unexpected error",
+      "password_required": "Enter the password for the selected gateway user."
     },
     "abort": {
       "already_configured": "This gateway is already configured. Its connection settings were updated.",

@@ -91,12 +91,17 @@ async def test_action_refuses_an_unknown_device_without_a_request(
 
 @pytest.mark.parametrize(
     "version",
-    ["OPUS-IQ-DOT v1.21.30_2025-07-31T10:52:05Z", "OPUS-GW 2.1.001", "OPUS-GW test"],
+    [
+        "OPUS-IQ-DOT v1.21.30_2025-07-31T10:52:05Z",
+        "OPUS-GW 2.1.001",
+        "OPUS-GW test",
+        "OPUS-GW v1.21.34",
+    ],
 )
 async def test_older_or_unknown_firmware_is_refused_without_a_request(
     hass: HomeAssistant, answering_gateway: FakeGateway, version: str
 ) -> None:
-    answering_gateway.system_info = {"version": version}
+    answering_gateway.system_info = {"version": version, "apiVersion": "2.6.9.0"}
     await _setup_entry(hass, answering_gateway)
     with pytest.raises(ServiceValidationError) as error:
         await hass.services.async_call(

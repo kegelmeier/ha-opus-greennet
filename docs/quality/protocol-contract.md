@@ -22,7 +22,15 @@ software, logs and recorded device lists of a gateway with firmware 1.21.30
   self-signed certificate pinned by its SHA-256 fingerprint
   (`certificate_fingerprint`), user login and token. `GET /auth/setup-status`
   (no login) tells the generation apart. Source: vendor description of the
-  ConfigTool. WebUI 2026 is awaiting hardware verification. **[Ref][Code][Test]**
+  ConfigTool. **[Ref][Code][Test]**
+  - [Field report on v1.2.0](https://github.com/kegelmeier/ha-opus-greennet/issues/170#issuecomment-7823307187)
+    confirmed migration from 8080 to 443, certificate pinning, login as
+    Installateur, motion events, D2-01 switching and reconnection after a
+    reboot. The gateway reported firmware 1.21.34 and API 2.6.9.0.
+    This report covers neither onboarding nor measurement corrections.
+    The [Core API](https://docs.digital-concepts.eu/api/en/basis/index.html#get-apicoredevicesidkeyoverrides)
+    documents no separate capability flag for the corrections endpoint.
+    Keep the firmware check independent of WebUI detection and API version.
   - The MyOPUS app uses `POST /auth/login` with
     `{"username", "password"}` and answers `{"token": "..."}`; the token is sent
     as `Authorization: Bearer <token>`. The device and system routes are under
@@ -363,8 +371,8 @@ checked **[Code][Test]**.
   2.1.002 and later (REST documentation 5.7): the gateway sends one when a
   device is created, changed or deleted, and a deleted device carries
   `"deleted": true`. **[Ref]** Not observed on firmware 1.21.x. The
-  integration applies such a document like a device list entry (§3) and does
-  not read `deleted` yet. **[Code]**
+  integration handles `deleted: true` as a removal notice and preserves
+  the local device and its entity IDs (§3). **[Code][Test]**
 - Taking over a found device (`POST /devices/{id}` with `operable: true`): taken
   from the REST API documentation for firmware 2.1.002 or newer; whether
   firmware 1.21.x reports found devices with `operable: false` and accepts the

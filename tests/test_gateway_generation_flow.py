@@ -389,6 +389,50 @@ async def test_a_changed_certificate_is_confirmed_before_anything_is_sent(hass):
     assert call.args[1]["certificate_fingerprint"] == OTHER_FINGERPRINT
 
 
+def _suggested_password(form):
+    field = next(key for key in form["data_schema"].schema if str(key) == "password")
+    return field.description.get("suggested_value")
+
+
+@pytest.mark.parametrize("old_password", [EAG_ID, "private-legacy-password"])
+async def test_reconfigure_never_suggests_legacy_password(hass, old_password):
+    entry = await _add(hass, {**LEGACY_DATA, "password": old_password})
+    form = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={
+            "source": config_entries.SOURCE_RECONFIGURE,
+            "entry_id": entry.entry_id,
+        },
+    )
+    assert _suggested_password(form) is None
+    configure = hass.config_entries.flow.async_configure
+    credentials = {**USER_INPUT, "port": 443}
+    with _detect(ENDPOINT) as detect, _read(OpusAuthError("denied"), EAG_ID) as read:
+        result = await configure(form["flow_id"], {**credentials, "password": ""})
+        assert result["errors"] == {"password": "password_required"}
+        detect.assert_not_awaited()
+        result = await configure(form["flow_id"], credentials)
+        retry = await _confirm_first_contact(hass, result, read)
+        assert retry["errors"] == {"base": "invalid_auth"}
+        assert _suggested_password(retry) is None
+        assert entry.data["password"] == old_password
+        result = await configure(
+            form["flow_id"], {**credentials, "password": "new-password"}
+        )
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data["generation"] == "webui2026"
+    assert entry.data["password"] == "new-password"
+    assert entry.data["certificate_fingerprint"] == FINGERPRINT
+    assert entry.unique_id == EAG_ID
+
+
+async def test_legacy_reauth_does_not_suggest_the_eurid(hass):
+    entry = await _add(hass, dict(LEGACY_DATA))
+    flow = await _reauth(hass, entry)
+    form = await hass.config_entries.flow.async_configure(flow["flow_id"])
+    assert _suggested_password(form) is None
+
+
 async def test_an_updated_gateway_asks_for_its_new_login_and_keeps_its_data(hass):
     entry = await _add(hass, dict(LEGACY_DATA))
     flow = await _reauth(hass, entry)
