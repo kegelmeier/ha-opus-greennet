@@ -246,7 +246,24 @@
         "name": "Settings read"
       },
       "wall_switch_links": {
-        "name": "Wall switch links"
+        "name": "Wall switch links",
+        "state_attributes": {
+          "inbound_max_size": {
+            "name": "Wall switch links: maximum entries"
+          },
+          "inbound_current_length": {
+            "name": "Wall switch links: used entries"
+          },
+          "outbound_max_size": {
+            "name": "Outbound links: maximum entries"
+          },
+          "outbound_current_length": {
+            "name": "Outbound links: used entries"
+          },
+          "capacity_read_at": {
+            "name": "Capacity read"
+          }
+        }
       },
       "illuminance": {
         "name": "Illuminance"
@@ -827,6 +844,9 @@
     "invalid_auth": {
       "message": "The OPUS gateway rejected the configured credentials."
     },
+    "link_table_capacity_not_supported": {
+      "message": "The capacity of the link tables can only be read from gateway firmware 2.1.002 on."
+    },
     "no_loaded_config_entry": {
       "message": "No Opus GreenNet gateway is loaded."
     },
@@ -905,6 +925,20 @@
         }
       },
       "name": "Get device configuration"
+    },
+    "get_device_link_table_capacity": {
+      "description": "Reads how many entries the link tables of an EnOcean device can hold and how many are used. The values also appear as attributes of the Wall switch links sensor. Read only; the request may use the radio.",
+      "fields": {
+        "config_entry_id": {
+          "description": "Gateway to use. Select one when more than one gateway is loaded.",
+          "name": "Gateway"
+        },
+        "device_id": {
+          "description": "EURID of the EnOcean device.",
+          "name": "Device ID"
+        }
+      },
+      "name": "Get link table capacity"
     },
     "get_device_link_tables": {
       "description": "Reads the link tables stored on an EnOcean device through the ReCom API: the wall switches it listens to and the devices it reports to. Read only. The gateway's own address is shown as \"gateway\".",

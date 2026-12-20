@@ -408,6 +408,7 @@ def test_device_configuration_actions_are_for_administrators_only() -> None:
         "get_device_configuration",
         "set_device_configuration",
         "get_device_parameters",
+        "get_device_link_table_capacity",
         "get_device_link_tables",
     } <= admin_only
     # Moving a blind is an everyday action, not an administrator one.

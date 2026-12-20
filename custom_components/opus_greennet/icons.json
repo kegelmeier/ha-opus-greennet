@@ -260,6 +260,9 @@
     "get_device_configuration": {
       "service": "mdi:file-download-outline"
     },
+    "get_device_link_table_capacity": {
+      "service": "mdi:link-variant"
+    },
     "get_device_link_tables": {
       "service": "mdi:link-variant"
     },

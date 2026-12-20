@@ -3046,6 +3046,34 @@ class OpusGreenNetCoordinator:
         # mask_gateway_id keeps the type of a JSON object.
         return masked if isinstance(masked, dict) else document
 
+    async def async_get_device_link_table_capacity(self, device_id: str) -> JsonObject:
+        """Read how many entries the link tables of a device hold (read only).
+
+        Read only when asked and only from gateway firmware 2.1.002 on; older
+        or unknown firmware is refused before any request. A field missing in
+        the answer keeps the value known from an earlier read.
+        """
+        if not protocol.link_table_capacity_supported(self.gateway_info.get("version")):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="link_table_capacity_not_supported",
+            )
+        path = OpusGatewayClient.device_path(device_id, "linkTablesMetadata")
+        # Queued like a radio request: the documentation does not say whether
+        # the gateway asks the device, so this read never overlaps one.
+        document = await self._async_radio_request(
+            device_id,
+            lambda: self.client.async_get(path, timeout=RECOM_TIMEOUT),
+            priority=PRIORITY_QUERY,
+            kind="link_table_capacity_read",
+        )
+        tables = protocol.link_table_capacity(document)
+        device = self.get_device(device_id)
+        if device is not None and tables:
+            device.apply_link_table_capacity(tables, dt_util.utcnow())
+            self._dispatch_state(device)
+        return {"linkTablesMetadata": {side: {**t} for side, t in tables.items()}}
+
 
 def _is_device_list(document: JsonObject) -> bool:
     """Return whether a stream document is the complete device list."""

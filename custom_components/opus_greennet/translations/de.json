@@ -246,7 +246,24 @@
         "name": "Einstellungen gelesen"
       },
       "wall_switch_links": {
-        "name": "Wandtaster-Verknüpfungen"
+        "name": "Wandtaster-Verknüpfungen",
+        "state_attributes": {
+          "inbound_max_size": {
+            "name": "Wandtaster-Verknüpfungen: maximale Einträge"
+          },
+          "inbound_current_length": {
+            "name": "Wandtaster-Verknüpfungen: belegte Einträge"
+          },
+          "outbound_max_size": {
+            "name": "Ausgehende Verknüpfungen: maximale Einträge"
+          },
+          "outbound_current_length": {
+            "name": "Ausgehende Verknüpfungen: belegte Einträge"
+          },
+          "capacity_read_at": {
+            "name": "Kapazität gelesen"
+          }
+        }
       },
       "illuminance": {
         "name": "Beleuchtungsstärke"
@@ -827,6 +844,9 @@
     "invalid_auth": {
       "message": "Das OPUS-Gateway hat die konfigurierten Zugangsdaten abgelehnt."
     },
+    "link_table_capacity_not_supported": {
+      "message": "Die Kapazität der Linktabellen lässt sich erst ab Gateway-Firmware 2.1.002 lesen."
+    },
     "no_loaded_config_entry": {
       "message": "Es ist kein Opus-GreenNet-Gateway geladen."
     },
@@ -905,6 +925,20 @@
         }
       },
       "name": "Gerätekonfiguration abrufen"
+    },
+    "get_device_link_table_capacity": {
+      "description": "Liest, wie viele Einträge die Linktabellen eines EnOcean-Geräts fassen und wie viele belegt sind. Die Werte erscheinen auch als Attribute des Sensors Wandtaster-Verknüpfungen. Nur lesend; die Abfrage kann über Funk laufen.",
+      "fields": {
+        "config_entry_id": {
+          "description": "Zu verwendendes Gateway. Auswahl erforderlich, wenn mehrere Gateways geladen sind.",
+          "name": "Gateway"
+        },
+        "device_id": {
+          "description": "EURID des EnOcean-Geräts.",
+          "name": "Geräte-ID"
+        }
+      },
+      "name": "Kapazität der Linktabellen abrufen"
     },
     "get_device_link_tables": {
       "description": "Liest die auf einem EnOcean-Gerät gespeicherten Linktabellen über die ReCom-API: die Wandtaster, auf die es hört, und die Geräte, an die es meldet. Nur lesend. Die eigene Adresse des Gateways wird als \"gateway\" angezeigt.",

@@ -907,6 +907,20 @@ class OpusGreenNetWallSwitchLinksSensor(OpusGreenNetBaseSensor):
         tables = self._device.link_tables
         return None if tables is None else len(tables.inbound)
 
+    @property
+    def extra_state_attributes(self) -> dict[str, object] | None:
+        """Show the capacity of the link tables once it was read on request."""
+        capacity = self._device.link_table_capacity
+        if capacity is None:
+            return None
+        return {
+            "inbound_max_size": capacity.inbound_max_size,
+            "inbound_current_length": capacity.inbound_current_length,
+            "outbound_max_size": capacity.outbound_max_size,
+            "outbound_current_length": capacity.outbound_current_length,
+            "capacity_read_at": capacity.read_at,
+        }
+
 
 class OpusGreenNetSettingSensor(OpusGreenNetBaseSensor):
     """A time or threshold stored on the device, shown read only.

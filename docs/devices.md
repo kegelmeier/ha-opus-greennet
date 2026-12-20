@@ -695,6 +695,12 @@ battery percentage is invented when the gateway publishes none.
   the value stays unknown instead of 0. The downloaded diagnostics list the
   same table per device (device addresses redacted); the integration never
   writes link tables.
+  After the `get_device_link_table_capacity` action (see [Actions](#actions))
+  the sensor also has the attributes `inbound_max_size`,
+  `inbound_current_length`, `outbound_max_size`, `outbound_current_length` and
+  `capacity_read_at`, and the diagnostics list the same values. They are never
+  read automatically, show the last read and are empty again after a reload or
+  restart.
 - Climate activity uses actuator feedback where available; enabling a heating
   zone does not by itself mean it is heating.
 
@@ -726,6 +732,7 @@ device (fictional example: `AABB1122`). Select a gateway with
 | `opus_greennet.get_device_configuration` | `device_id` | Admin only. Read the configuration stored on a device (ReCom) |
 | `opus_greennet.set_device_configuration` | `device_id`, `configuration` | Admin only. Write configuration to a device (ReCom). The integration checks only that the object can be sent as JSON (string keys, finite numbers, at most 16 levels and 64 KiB) and refuses anything else before a request is queued; the content is not interpreted |
 | `opus_greennet.get_device_parameters` | `device_id` | Admin only. Read the parameters a device supports (ReCom) |
+| `opus_greennet.get_device_link_table_capacity` | `device_id` | Admin only. Read how many entries the link tables of a device can hold (`maxSize`) and how many are used (`currentLength`), for `inbound` and `outbound`. Read only when called, gateway firmware 2.1.002 or newer only: older or unknown firmware is refused without a request. The documentation does not say whether the gateway asks the device over the radio, so the request is treated like one that does |
 | `opus_greennet.get_device_link_tables` | `device_id` | Admin only. Read the link tables stored on a device (ReCom): `inbound` lists the wall switches it listens to (with rocker and central on/off flags), `outbound` the devices it reports to. The gateway's own address is shown as `gateway`. Read only: there is deliberately no action to write link tables, because a wrong table can cut a device off its wall switches |
 | `opus_greennet.reload_entry` | optional `config_entry_id` | Admin only. Reload the integration without restarting Home Assistant |
 

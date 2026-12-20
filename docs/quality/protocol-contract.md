@@ -74,6 +74,7 @@ software, logs and recorded device lists of a gateway with firmware 1.21.30
 | `GET /devices/{id}` | Late discovery of a device that sends telegrams but was missing from the list | Retried at most once per hour per device **[Code][Test]** |
 | `PUT /devices/{id}/state` | Commands, status queries | Body `{"state": {"functions": [...]}}`; answers in ~30 ms **[HW]** |
 | `GET/PUT /devices/{id}/configuration` | Services (ReCom) | Several seconds over the radio (8 s observed) **[HW]**. A **text value** is accepted too (`{"key": "ledColor", "value": "green"}`), changed on the device and confirmed by reading back (`ledColor` on one D2-01-01, firmware 1.21.30) |
+| `GET /devices/{id}/linkTablesMetadata` | Service (read only, on request) | `maxSize` and `currentLength` of `inbound` and `outbound` (REST API 1.0, section 5.5, firmware 2.1.002 or later) **[Ref]**; not yet read on a gateway. Other fields are ignored, a missing or invalid number keeps the known value. Section 5.5 names a radio read only for `linkTables` and says nothing for this path, so it is queued like a radio request with the ReCom timeout and never repeated. Refused before any request unless `systemInfo.version` names firmware 2.1.002 or newer **[Code][Test]** |
 | `GET /devices/{id}/parameters` | Service (ReCom) | **[HW]** |
 | `GET /devices/{id}/linkTables` | Service (ReCom, read only) | Same structure as the `linkTables` block of the device object plus `lastUpdateTime`; `outbound` names the gateway itself **[HW]** |
 
@@ -314,6 +315,7 @@ had registered. **[HW][Test]**
 ## 10. Services (public, unchanged)
 
 `opus_greennet.get_device_configuration` (response only),
+`opus_greennet.get_device_link_table_capacity` (response only, read only),
 `opus_greennet.set_device_configuration`, `opus_greennet.get_device_parameters`
 (response only), `opus_greennet.get_device_link_tables` (response only; the
 gateway's own EURID in the answer is replaced by `gateway`, and no write action
