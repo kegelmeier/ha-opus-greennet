@@ -2,9 +2,9 @@ name: Tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'beta/**']
   pull_request:
-    branches: [main]
+    branches: [main, 'beta/**']
   workflow_dispatch:
   schedule:
     - cron: "17 6 * * 1"
