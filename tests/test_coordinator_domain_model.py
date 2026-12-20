@@ -45,6 +45,8 @@ RUNTIME_FIELDS = {
     "_switch_estimates",
     # Gateway profile read at setup; dropped when the announced EEPs change.
     "profile",
+    # Size of the link tables, read on request only; a list does not carry it.
+    "link_table_capacity",
     # Read time of the settings: a list moves it forward only, never back past
     # a "Read settings" made since (see apply_listed_metadata).
     "settings_read_at",

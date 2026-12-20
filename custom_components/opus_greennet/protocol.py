@@ -96,6 +96,27 @@ def firmware_major_version(value: object) -> int | None:
     return int(match.group(1))
 
 
+# The first three dot-separated numbers of a firmware text, wherever they start:
+# "OPUS-IQ-DOT v1.21.30_2025-07-31T10:52:05Z" (read on hardware) or
+# "GATEWAY v2.1.002" (REST API example). Kept apart from the major version above,
+# which also accepts "v2.0". Bounded for the same reason.
+_FIRMWARE_RELEASE = re.compile(r"(?<![\d.])(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?!\d)")
+
+
+def _firmware_at_least(version: object, minimum: tuple[int, int, int]) -> bool:
+    """Return whether the gateway's ``version`` text names this firmware or newer.
+
+    A text without three dot-separated numbers counts as older or unknown
+    firmware, so a feature that needs ``minimum`` is not offered.
+    """
+    if not isinstance(version, str):
+        return False
+    match = _FIRMWARE_RELEASE.search(version)
+    if match is None:
+        return False
+    return tuple(int(part) for part in match.groups()) >= minimum
+
+
 def metadata_text(value: object) -> str:
     """Return a device metadata field as text.
 
@@ -376,6 +397,46 @@ def _linked_devices(value: object) -> tuple[LinkedDevice, ...]:
     return tuple(linked)
 
 
+# Gateway firmware for which the REST API 1.0 documents ``linkTablesMetadata``
+# (section 5.5). Whether older firmware knows the path is not documented.
+LINK_TABLE_CAPACITY_MIN_FIRMWARE = (2, 1, 2)
+# Far above any real table; a larger number from the gateway is not believed
+# (Home Assistant cannot serialize integers beyond 64 bits).
+LINK_TABLE_CAPACITY_MAX = 0xFFFF
+
+
+def link_table_capacity_supported(version: object) -> bool:
+    """Return whether the reported firmware documents ``linkTablesMetadata``.
+
+    A text without three dot-separated numbers counts as unknown firmware.
+    """
+    return _firmware_at_least(version, LINK_TABLE_CAPACITY_MIN_FIRMWARE)
+
+
+def link_table_capacity(data: WireMapping) -> dict[str, dict[str, int]]:
+    """Read ``maxSize`` and ``currentLength`` of a ``linkTablesMetadata`` document.
+
+    Only whole numbers from 0 to 65535 are kept, per table. A missing or invalid
+    field is left out, never replaced by a default.
+    """
+    metadata = as_object(data.get("linkTablesMetadata")) or {}
+    capacity: dict[str, dict[str, int]] = {}
+    for side in ("inbound", "outbound"):
+        table = as_object(metadata.get(side)) or {}
+        values: dict[str, int] = {}
+        for key in ("maxSize", "currentLength"):
+            value = table.get(key)
+            if (
+                isinstance(value, int)
+                and not isinstance(value, bool)
+                and 0 <= value <= LINK_TABLE_CAPACITY_MAX
+            ):
+                values[key] = value
+        if values:
+            capacity[side] = values
+    return capacity
+
+
 def link_tables(data: WireMapping) -> LinkTables | None:
     """Read the ``linkTables`` block of a device object.
 
@@ -428,10 +489,6 @@ def mask_gateway_id(value: JsonValue, gateway_id: str) -> JsonValue:
 # 2.1.002 and newer; firmware 1.21.30 answers HTTP 400 with code 2000 (unknown
 # path, read on 2026-12-17).
 KEY_OVERRIDES_MIN_FIRMWARE = (2, 1, 2)
-# The first three dot-separated numbers of the firmware text, wherever they
-# start: "OPUS-IQ-DOT v1.21.30_2025-07-31T10:52:05Z" (read on hardware) or
-# "GATEWAY v2.1.002" (REST API example).
-_KEY_OVERRIDES_FIRMWARE = re.compile(r"(?<![\d.])(\d+)\.(\d+)\.(\d+)")
 
 
 def key_overrides_supported(version: object) -> bool:
@@ -440,13 +497,7 @@ def key_overrides_supported(version: object) -> bool:
     A version text without three dot-separated numbers counts as older or
     unknown firmware, so nothing is read from it.
     """
-    if not isinstance(version, str):
-        return False
-    match = _KEY_OVERRIDES_FIRMWARE.search(version)
-    if match is None:
-        return False
-    found = tuple(int(part) for part in match.groups())
-    return found >= KEY_OVERRIDES_MIN_FIRMWARE
+    return _firmware_at_least(version, KEY_OVERRIDES_MIN_FIRMWARE)
 
 
 # Fields of one measurement correction (REST API 1.0, section 5.5).
@@ -762,10 +813,6 @@ def command_signature(functions: Sequence[WireFunction]) -> frozenset[object]:
 # on 1.21.30 learnMode and normalMode were switched and read back with the
 # same body (2026-12-17). Other 1.21.x versions are assumed to behave alike.
 LEARN_MODE_MIN_FIRMWARE = (1, 21, 0)
-# The first three dot-separated numbers of the version text, wherever they
-# start: a gateway reports for example "OPUS-IQ-DOT v1.21.30_2025-07-31T10:52:05Z"
-# (firmware 1.21.30, read 2026-12-17).
-_LEARN_MODE_FIRMWARE_VERSION = re.compile(r"(?<![\d.])(\d+)\.(\d+)\.(\d+)")
 
 
 def learn_mode_supported(version: object) -> bool:
@@ -775,10 +822,4 @@ def learn_mode_supported(version: object) -> bool:
     (``OPUS-IQ-DOT v1.21.30_…`` or ``2.1.002``); a text without them is
     treated as an older or unknown firmware.
     """
-    if not isinstance(version, str):
-        return False
-    match = _LEARN_MODE_FIRMWARE_VERSION.search(version)
-    if match is None:
-        return False
-    found = tuple(int(part) for part in match.groups())
-    return found >= LEARN_MODE_MIN_FIRMWARE
+    return _firmware_at_least(version, LEARN_MODE_MIN_FIRMWARE)
