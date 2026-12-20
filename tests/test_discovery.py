@@ -15,6 +15,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 from zeroconf import IPVersion, ServiceStateChange
 
+from custom_components.opus_greennet.api import OpusConnectionError
 from custom_components.opus_greennet.const import DOMAIN
 from custom_components.opus_greennet.coordinator import OpusGreenNetCoordinator
 from custom_components.opus_greennet.discovery import (
@@ -265,6 +266,48 @@ async def test_discovery_updates_a_changed_address_of_an_unreachable_gateway(
     await gateway.wait_for_stream()
     assert entry.data["host"] == "127.0.0.1"
     assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_an_unreachable_announced_address_is_offered_as_a_new_gateway(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    with patch.object(gateway, "host", "localhost"):
+        entry = await setup_bridge(hass, gateway)
+    await hass.config_entries.async_unload(entry.entry_id)
+    with (
+        patch(
+            f"{CONFIG_FLOW}.async_resolve_host",
+            AsyncMock(return_value=[ip_address("192.0.2.9")]),
+        ),
+        patch(
+            f"{CONFIG_FLOW}.async_read_gateway_id",
+            AsyncMock(side_effect=OpusConnectionError("unreachable")),
+        ),
+    ):
+        result = await _discover(hass, "127.0.0.1")
+        assert result["step_id"] == "adopt_address"
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert entry.data["host"] == "localhost"
+
+
+async def test_a_removed_entry_leaves_the_announced_gateway_as_a_new_one(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    with patch.object(gateway, "host", "localhost"):
+        entry = await setup_bridge(hass, gateway)
+    await hass.config_entries.async_unload(entry.entry_id)
+    with patch(
+        f"{CONFIG_FLOW}.async_resolve_host",
+        AsyncMock(return_value=[ip_address("192.0.2.9")]),
+    ):
+        result = await _discover(hass, "127.0.0.1")
+    assert result["step_id"] == "adopt_address"
+    await hass.config_entries.async_remove(entry.entry_id)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
 
 
 async def test_discovery_updates_the_address_of_a_loaded_gateway_that_is_down(
