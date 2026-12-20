@@ -39,6 +39,7 @@ from custom_components.opus_greennet.api import (
     OpusSetupRequiredError,
     OpusTokenExpiredError,
     async_probe_webui_2026,
+    async_probe_webui_2026_status,
     async_read_certificate_fingerprint,
 )
 
@@ -562,6 +563,16 @@ async def test_the_setup_status_is_read_without_credentials_or_certificate_check
     assert not hasattr(call, "headers")
 
 
+def _connector_error(os_error: OSError) -> aiohttp.ClientConnectorError:
+    return aiohttp.ClientConnectorError(
+        SimpleNamespace(host="192.168.1.5", port=443, ssl=False), os_error
+    )
+
+
+_REFUSED = _connector_error(ConnectionRefusedError(111, "refused"))
+_UNREACHABLE = _connector_error(OSError(113, "no route to host"))
+
+
 @pytest.mark.parametrize(
     "outcome",
     [
@@ -578,6 +589,35 @@ async def test_anything_else_is_not_a_webui_2026_gateway(outcome):
     assert (
         await async_probe_webui_2026(FakeSession(outcome), "192.168.1.5", 443) is False
     )  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        FakeResponse(404, "{}"),
+        FakeResponse(200, "{}"),
+        FakeResponse(200, "<html>"),
+        _REFUSED,
+    ],
+)
+async def test_a_clear_answer_says_there_is_no_webui_2026_gateway(outcome):
+    session = FakeSession(outcome)
+    assert await async_probe_webui_2026_status(session, "192.168.1.5", 443) is False  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        TimeoutError(),
+        aiohttp.ServerTimeoutError("slow"),
+        aiohttp.ServerDisconnectedError(),
+        aiohttp.ClientOSError(104, "connection reset"),
+        _UNREACHABLE,
+    ],
+)
+async def test_a_disturbed_probe_is_inconclusive(outcome):
+    session = FakeSession(outcome)
+    assert await async_probe_webui_2026_status(session, "192.168.1.5", 443) is None  # type: ignore[arg-type]
 
 
 class _Writer:

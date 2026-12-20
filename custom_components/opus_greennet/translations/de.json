@@ -57,6 +57,10 @@
       "certificate_new": {
         "title": "Gateway-Zertifikat bestätigen",
         "description": "Das Gateway unter {host} verwendet WebUI 2026 und zeigt ein selbstsigniertes Zertifikat, das Home Assistant nicht prüfen kann. Es wird gemerkt, spätere Verbindungen akzeptieren nur dieses Zertifikat. Es wurde noch nichts an das Gateway gesendet. Fingerabdruck (SHA-256): {fingerprint}. Fahre nur fort, wenn es dein Gateway ist; vergleiche den Fingerabdruck wenn möglich mit dem in der Weboberfläche des Gateways."
+      },
+      "adopt_address": {
+        "title": "Neue Gateway-Adresse übernehmen?",
+        "description": "Unter {host} hat sich ein OPUS-Gateway im Netzwerk gemeldet, während der Eintrag „{title}“ sein Gateway nicht erreicht. Bestätigst du, fragt Home Assistant diese Adresse mit den gespeicherten Zugangsdaten an. Gateways vor WebUI 2026 senden das Passwort unverschlüsselt. Bestätige nur, wenn du die neue Adresse erwartest. Meldet sich dort ein anderes Gateway, wird es als neues angeboten."
       }
     },
     "error": {
@@ -76,7 +80,8 @@
       "reauth_successful": "Die Verbindung zum Gateway wurde aktualisiert.",
       "reconfigure_successful": "Die Verbindung zum Gateway wurde aktualisiert.",
       "not_ipv4_address": "Es werden nur Gateways mit einer IPv4-Adresse unterstützt.",
-      "not_local_address": "Die angekündigte Adresse liegt nicht im lokalen Netzwerk und wird ignoriert."
+      "not_local_address": "Die angekündigte Adresse liegt nicht im lokalen Netzwerk und wird ignoriert.",
+      "address_updated": "Die Adresse des Gateways wurde aktualisiert."
     }
   },
   "config_subentries": {
@@ -292,7 +297,27 @@
         "name": "Einstellungen gelesen"
       },
       "wall_switch_links": {
-        "name": "Wandtaster-Verknüpfungen"
+        "name": "Wandtaster-Verknüpfungen",
+        "state_attributes": {
+          "inbound_max_size": {
+            "name": "Wandtaster-Verknüpfungen: maximale Einträge"
+          },
+          "inbound_current_length": {
+            "name": "Wandtaster-Verknüpfungen: belegte Einträge"
+          },
+          "outbound_max_size": {
+            "name": "Ausgehende Verknüpfungen: maximale Einträge"
+          },
+          "outbound_current_length": {
+            "name": "Ausgehende Verknüpfungen: belegte Einträge"
+          },
+          "capacity_read_at": {
+            "name": "Kapazität gelesen"
+          }
+        }
+      },
+      "transmit_modes": {
+        "name": "Übertragungsmodi"
       },
       "illuminance": {
         "name": "Beleuchtungsstärke"
@@ -884,7 +909,7 @@
       "message": "Gerät {device_id} wurde auf dem ausgewählten Gateway nicht gefunden."
     },
     "gateway_address_required": {
-      "message": "Diese Version verbindet sich direkt statt über MQTT mit dem OPUS-Gateway. Gib die Adresse des Gateways ein, um fortzufahren."
+      "message": "Diese Version verbindet sich direkt statt über MQTT mit dem OPUS-Gateway. Gib die Adresse und das Passwort des Gateways ein oder bestätige sie, um fortzufahren."
     },
     "gateway_unavailable": {
       "message": "Das OPUS-Gateway ist nicht erreichbar. Prüfe seine Netzwerkverbindung und versuche es erneut."
@@ -903,6 +928,9 @@
     },
     "invalid_auth": {
       "message": "Das OPUS-Gateway hat die konfigurierten Zugangsdaten abgelehnt."
+    },
+    "link_table_capacity_not_supported": {
+      "message": "Die Kapazität der Linktabellen lässt sich erst ab Gateway-Firmware 2.1.002 lesen."
     },
     "no_loaded_config_entry": {
       "message": "Es ist kein Opus-GreenNet-Gateway geladen."
@@ -1012,6 +1040,20 @@
         }
       },
       "name": "Gerätekonfiguration abrufen"
+    },
+    "get_device_link_table_capacity": {
+      "description": "Liest, wie viele Einträge die Linktabellen eines EnOcean-Geräts fassen und wie viele belegt sind. Die Werte erscheinen auch als Attribute des Sensors Wandtaster-Verknüpfungen. Nur lesend; die Abfrage kann über Funk laufen.",
+      "fields": {
+        "config_entry_id": {
+          "description": "Zu verwendendes Gateway. Auswahl erforderlich, wenn mehrere Gateways geladen sind.",
+          "name": "Gateway"
+        },
+        "device_id": {
+          "description": "EURID des EnOcean-Geräts.",
+          "name": "Geräte-ID"
+        }
+      },
+      "name": "Kapazität der Linktabellen abrufen"
     },
     "get_device_link_tables": {
       "description": "Liest die auf einem EnOcean-Gerät gespeicherten Linktabellen über die ReCom-API: die Wandtaster, auf die es hört, und die Geräte, an die es meldet. Nur lesend. Die eigene Adresse des Gateways wird als \"gateway\" angezeigt.",

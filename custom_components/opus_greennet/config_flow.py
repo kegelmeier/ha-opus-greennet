@@ -204,6 +204,10 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         return {SUBENTRY_DEVICE: AddDeviceSubentryFlow}
 
     _discovered_host: str | None = None
+    # The serial number an announcement carried, and the configured entry of
+    # the earlier generation whose new address the user is asked to confirm.
+    _discovered_serial: str | None = None
+    _adopt_entry_id: str | None = None
     # What a validated WebUI 2026 gateway adds to the connection data (port,
     # generation, certificate); empty for a gateway of the earlier generation.
     _extra: dict[str, Any]
@@ -268,7 +272,15 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         )
         endpoint: GatewayEndpoint | None = None
         if not webui_port:
-            endpoint = await async_detect_webui_2026(self.hass, host, port)
+            try:
+                endpoint = await async_detect_webui_2026(
+                    self.hass, host, port, strict=True
+                )
+            except OpusConnectionError:
+                # The probe was disturbed: credentials are not sent over plain
+                # HTTP on the strength of a missing answer.
+                errors["base"] = "cannot_connect"
+                return None
             webui_port = endpoint is not None
         if not webui_port:
             try:
@@ -441,24 +453,68 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
                 self.hass, entry.data.get(CONF_HOST), discovery_info.ip_address
             ):
                 return self.async_abort(reason="already_configured")
+        self._discovered_host = host
+        self._discovered_serial = discovery_info.properties.get("serial")
+        self.context["title_placeholders"] = {"host": host}
         for entry in self._async_current_entries(include_ignore=False):
-            # The stored credentials go to the announced address, which nothing
-            # has verified yet. A gateway that answers at its configured
-            # address does not need a new one, so only an entry that cannot
-            # reach its gateway (or has none yet) is tried.
+            # Nothing has verified the announced address yet. A gateway that
+            # answers at its configured address does not need a new one, so
+            # only an entry that cannot reach its gateway (or has none yet) is
+            # considered.
             if _gateway_answers(entry):
                 continue
-            if await self._async_adopt_address(entry.entry_id, host):
-                return self.async_abort(reason="already_configured")
+            if entry.data.get(CONF_CERTIFICATE_FINGERPRINT):
+                # A WebUI 2026 entry is pinned to its certificate: a device
+                # that cannot present it fails the TLS handshake before any
+                # credential is sent, so its address is updated directly.
+                if await self._async_adopt_address(entry.entry_id, host):
+                    return self.async_abort(reason="already_configured")
+            elif self._adopt_entry_id is None:
+                # An entry of the earlier generation would send its password
+                # unencrypted to whoever announced the service: the user
+                # confirms the address first.
+                self._adopt_entry_id = entry.entry_id
+        if self._adopt_entry_id is not None:
+            return await self.async_step_adopt_address()
+        return await self._async_offer_discovered_gateway()
+
+    async def _async_offer_discovered_gateway(self) -> ConfigFlowResult:
+        """Offer the announced gateway as a new one."""
         # The announcement carries no EURID; its serial number keeps an
         # ignored gateway ignored. The entry itself is keyed by the EURID.
-        serial = discovery_info.properties.get("serial")
-        if serial:
-            await self.async_set_unique_id(f"serial-{serial}")
+        if self._discovered_serial:
+            await self.async_set_unique_id(f"serial-{self._discovered_serial}")
             self._abort_if_unique_id_configured()
-        self._discovered_host = host
-        self.context["title_placeholders"] = {"host": host}
         return await self.async_step_user()
+
+    async def async_step_adopt_address(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask before a configured gateway is looked for at an announced address.
+
+        Any device in the local network can announce the service. Only after
+        the user confirmed the address are the entry's credentials (or the
+        vendor defaults of a former MQTT entry) sent there.
+        """
+        entry_id = self._adopt_entry_id
+        host = self._discovered_host
+        entry = (
+            None
+            if entry_id is None
+            else self.hass.config_entries.async_get_entry(entry_id)
+        )
+        if entry is None or host is None:
+            return await self._async_offer_discovered_gateway()
+        if user_input is None:
+            return self.async_show_form(
+                step_id="adopt_address",
+                description_placeholders={"title": entry.title, "host": host},
+            )
+        if await self._async_adopt_address(entry.entry_id, host):
+            return self.async_abort(reason="address_updated")
+        # Not the configured gateway: it is offered as a new one.
+        self._adopt_entry_id = None
+        return await self._async_offer_discovered_gateway()
 
     async def _async_adopt_address(self, entry_id: str, host: str) -> bool:
         """Point a configured entry to ``host`` if its gateway answers there."""

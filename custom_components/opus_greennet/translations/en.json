@@ -57,6 +57,10 @@
       "certificate_new": {
         "title": "Confirm the gateway certificate",
         "description": "The gateway at {host} uses WebUI 2026 and presents a self-signed certificate that Home Assistant cannot check. It will be remembered, and later connections accept only this certificate. Nothing was sent to the gateway yet. Fingerprint (SHA-256): {fingerprint}. Continue only if this is your gateway; compare the fingerprint with the one in the gateway's web interface if you can."
+      },
+      "adopt_address": {
+        "title": "Use the new gateway address?",
+        "description": "An OPUS gateway announced itself at {host} while the entry \"{title}\" cannot reach its gateway. If you confirm, Home Assistant asks this address with the stored credentials. Gateways before WebUI 2026 send the password unencrypted. Confirm only if you expect the new address. If another gateway answers there, it is offered as a new one."
       }
     },
     "error": {
@@ -76,7 +80,8 @@
       "reauth_successful": "The gateway connection was updated.",
       "reconfigure_successful": "The gateway connection was updated.",
       "not_ipv4_address": "Only gateways with an IPv4 address are supported.",
-      "not_local_address": "The announced address is not in the local network and is ignored."
+      "not_local_address": "The announced address is not in the local network and is ignored.",
+      "address_updated": "The gateway address was updated."
     }
   },
   "config_subentries": {
@@ -292,7 +297,27 @@
         "name": "Settings read"
       },
       "wall_switch_links": {
-        "name": "Wall switch links"
+        "name": "Wall switch links",
+        "state_attributes": {
+          "inbound_max_size": {
+            "name": "Wall switch links: maximum entries"
+          },
+          "inbound_current_length": {
+            "name": "Wall switch links: used entries"
+          },
+          "outbound_max_size": {
+            "name": "Outbound links: maximum entries"
+          },
+          "outbound_current_length": {
+            "name": "Outbound links: used entries"
+          },
+          "capacity_read_at": {
+            "name": "Capacity read"
+          }
+        }
+      },
+      "transmit_modes": {
+        "name": "Transmit modes"
       },
       "illuminance": {
         "name": "Illuminance"
@@ -884,7 +909,7 @@
       "message": "Device {device_id} was not discovered on the selected gateway."
     },
     "gateway_address_required": {
-      "message": "This version connects to the OPUS gateway directly instead of through MQTT. Enter the gateway's address to continue."
+      "message": "This version connects to the OPUS gateway directly instead of through MQTT. Enter or confirm the gateway's address and password to continue."
     },
     "gateway_unavailable": {
       "message": "The OPUS gateway is unavailable. Check its network connection and try again."
@@ -903,6 +928,9 @@
     },
     "invalid_auth": {
       "message": "The OPUS gateway rejected the configured credentials."
+    },
+    "link_table_capacity_not_supported": {
+      "message": "The capacity of the link tables can only be read from gateway firmware 2.1.002 on."
     },
     "no_loaded_config_entry": {
       "message": "No Opus GreenNet gateway is loaded."
@@ -1012,6 +1040,20 @@
         }
       },
       "name": "Get device configuration"
+    },
+    "get_device_link_table_capacity": {
+      "description": "Reads how many entries the link tables of an EnOcean device can hold and how many are used. The values also appear as attributes of the Wall switch links sensor. Read only; the request may use the radio.",
+      "fields": {
+        "config_entry_id": {
+          "description": "Gateway to use. Select one when more than one gateway is loaded.",
+          "name": "Gateway"
+        },
+        "device_id": {
+          "description": "EURID of the EnOcean device.",
+          "name": "Device ID"
+        }
+      },
+      "name": "Get link table capacity"
     },
     "get_device_link_tables": {
       "description": "Reads the link tables stored on an EnOcean device through the ReCom API: the wall switches it listens to and the devices it reports to. Read only. The gateway's own address is shown as \"gateway\".",

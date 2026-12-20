@@ -126,6 +126,9 @@
       "wall_switch_links": {
         "default": "mdi:link-variant"
       },
+      "transmit_modes": {
+        "default": "mdi:access-point-network"
+      },
       "gateway_eurid": {
         "default": "mdi:identifier"
       },
@@ -268,6 +271,9 @@
   "services": {
     "get_device_configuration": {
       "service": "mdi:file-download-outline"
+    },
+    "get_device_link_table_capacity": {
+      "service": "mdi:link-variant"
     },
     "get_device_link_tables": {
       "service": "mdi:link-variant"

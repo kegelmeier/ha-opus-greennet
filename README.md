@@ -69,6 +69,8 @@ Every device also has a diagnostic **Last seen** time, and the gateway's own
 device shows when it started (**Uptime**). Signal strength and Last seen are
 disabled by default because they change with every telegram; enable them where
 you need them.
+A **Transmit modes** sensor (also disabled by default, read only) shows the
+gateway's transmit switches per function.
 
 The gateway's device information shows its **serial number** (as reported by
 `/system/info`, not the EURID). Further diagnostic sensors show the
@@ -333,6 +335,7 @@ written by the integration on hardware so far**: try a single device first.
 | Repeater mode (blinds) | Select | ✅ 24 blinds of a second installation: *off* on four blinds that had a repeater (two at level 2, two at level 1), level 2 on one blind and back to *off*, read back each time; the repeater indicator of the MyOPUS app disappeared. Whether the radio behaviour changes at level 2 was not verified |
 | ViNET Router (switches) | Select | ✅ *on* on 28 of 28 switches of a second installation (the gateway reported *on*); whether routing takes place was not verified |
 | ViNET routing (blinds) | Action `set_device_configuration` | ✅ 0.3 s accepted and read back by 22 of 24 blinds of a second installation; two did not answer radio configuration requests at first |
+| Link table capacity (maximum and used entries) | Action `get_device_link_table_capacity`, sensor attributes, diagnostics | read only, on request; gateway firmware 2.1.002 or later only, not yet read on such a gateway |
 | Link tables (wall switch links) | Action, sensor, diagnostics | read only, read on hardware |
 | Measurement corrections (factor, offset, decimal places, unit) | Action `get_device_measurement_corrections` | read only; gateway firmware 2.1.002 or later only (1.21.30 does not know the endpoint), not yet read on such a gateway |
 

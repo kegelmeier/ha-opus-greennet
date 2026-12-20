@@ -309,7 +309,7 @@ async def test_the_default_port_is_asked_without_credentials_before_basic_auth(h
     """A gateway that was updated must never get its new password over HTTP."""
     order: list[str] = []
 
-    async def detect(*args: Any) -> GatewayEndpoint | None:
+    async def detect(*args: Any, **kwargs: Any) -> GatewayEndpoint | None:
         order.append("detect")
         return None
 
@@ -643,7 +643,9 @@ async def test_a_role_without_permission_at_setup_asks_for_no_new_login(hass):
 DISCOVERY = "custom_components.opus_greennet.discovery"
 
 
-async def _detect_with(hass, port: int, *, probe=True, fingerprint=FINGERPRINT):
+async def _detect_with(
+    hass, port: int, *, probe=True, fingerprint=FINGERPRINT, strict=False
+):
     probe_mock = AsyncMock(return_value=probe)
     if isinstance(fingerprint, BaseException):
         read_mock = AsyncMock(side_effect=fingerprint)
@@ -651,10 +653,10 @@ async def _detect_with(hass, port: int, *, probe=True, fingerprint=FINGERPRINT):
         read_mock = AsyncMock(return_value=fingerprint)
     with (
         patch(f"{DISCOVERY}.async_get_clientsession", return_value=MagicMock()),
-        patch(f"{DISCOVERY}.async_probe_webui_2026", probe_mock),
+        patch(f"{DISCOVERY}.async_probe_webui_2026_status", probe_mock),
         patch(f"{DISCOVERY}.async_read_certificate_fingerprint", read_mock),
     ):
-        found = await async_detect_webui_2026(hass, "192.168.1.5", port)
+        found = await async_detect_webui_2026(hass, "192.168.1.5", port, strict=strict)
     return found, probe_mock, read_mock
 
 
@@ -679,6 +681,42 @@ async def test_a_failed_handshake_is_no_gateway(hass, error):
     found, _, _ = await _detect_with(hass, 8080, fingerprint=error)
 
     assert found is None
+
+
+async def test_an_inconclusive_probe_is_no_answer_when_strict(hass):
+    found, _, read = await _detect_with(hass, 8080, probe=None)
+    assert found is None
+    read.assert_not_awaited()
+
+    with pytest.raises(OpusConnectionError):
+        await _detect_with(hass, 8080, probe=None, strict=True)
+    # A clear "no" stays a plain None.
+    found, _, _ = await _detect_with(hass, 8080, probe=False, strict=True)
+    assert found is None
+
+
+@pytest.mark.parametrize("error", [OpusConnectionError("x"), OpusResponseError("x")])
+async def test_an_unreadable_certificate_of_a_webui_2026_answer_is_an_error_when_strict(
+    hass, error
+):
+    with pytest.raises(OpusConnectionError):
+        await _detect_with(hass, 8080, fingerprint=error, strict=True)
+
+
+async def test_a_disturbed_probe_sends_no_password_over_http(hass):
+    """An on-path device that only breaks the TLS probe gets no credentials."""
+    read = AsyncMock(return_value=EAG_ID)
+    with (
+        patch(
+            f"{CONFIG_FLOW}.async_detect_webui_2026",
+            AsyncMock(side_effect=OpusConnectionError("no clear answer")),
+        ),
+        patch(f"{CONFIG_FLOW}.async_read_gateway_id", read),
+    ):
+        result = await _user(hass, USER_INPUT)
+
+    assert result["errors"] == {"base": "cannot_connect"}
+    read.assert_not_awaited()
 
 
 async def test_reading_the_identity_uses_the_generation_of_the_data(hass):
@@ -780,11 +818,45 @@ async def test_an_earlier_generation_entry_stays_one_on_a_new_address(hass):
 
     with _read(EAG_ID) as read:
         result = await _announce(hass, "192.168.1.9")
+        # Nothing is sent before the user confirmed the address.
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "adopt_address"
+        read.assert_not_awaited()
+        assert entry.data == LEGACY_DATA
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
 
-    assert result["reason"] == "already_configured"
+    assert result["reason"] == "address_updated"
     (call,) = read.await_args_list
     assert "generation" not in call.args[1]
     assert entry.data == {**LEGACY_DATA, "host": "192.168.1.9"}
+
+
+async def test_an_unconfirmed_address_gets_no_credentials_of_an_earlier_generation(
+    hass,
+):
+    """Any device can announce the service; the password stays until confirmed."""
+    entry = await _add(hass, LEGACY_DATA)
+    _gateway_down(entry)
+
+    with _read(EAG_ID) as read:
+        result = await _announce(hass, "192.168.1.9")
+        hass.config_entries.flow.async_abort(result["flow_id"])
+
+    read.assert_not_awaited()
+    assert entry.data == LEGACY_DATA
+
+
+async def test_a_confirmed_address_with_another_gateway_is_offered_as_new(hass):
+    entry = await _add(hass, LEGACY_DATA)
+    _gateway_down(entry)
+
+    with _read("CCDD0022"):
+        result = await _announce(hass, "192.168.1.9")
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert entry.data == LEGACY_DATA
 
 
 async def test_a_reachable_new_generation_entry_sends_nothing_to_an_announcement(

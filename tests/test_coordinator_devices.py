@@ -108,6 +108,28 @@ def test_missing_name_falls_back_to_device_id(coord, dispatch) -> None:
     assert device.friendly_id == "DEV1"
 
 
+def test_discovery_log_line_cannot_be_split_by_gateway_text(
+    coord, dispatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Gateway ids and names are logged without line breaks or controls."""
+    forged = "DEV\n2026-01-01 ERROR (MainThread) [homeassistant] forged"
+    with caplog.at_level("INFO", logger=MODULE):
+        coord._apply_device_object(
+            {
+                "deviceId": forged,
+                "friendlyId": "Lamp\r\u2028\x1b[31m",
+                "eeps": [{"eep": "D2-01-01"}],
+            },
+            authoritative=True,
+        )
+
+    messages = [r.getMessage() for r in caplog.records if "discovered" in r.message]
+    assert len(messages) == 1
+    assert all(char.isprintable() for char in messages[0])
+    # The device itself keeps its id: only the log line is cleaned.
+    assert forged in coord.devices
+
+
 def test_device_document_creates_unknown_device(coord, dispatch) -> None:
     coord._handle_document(
         {

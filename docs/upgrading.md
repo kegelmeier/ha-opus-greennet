@@ -35,18 +35,19 @@ directions).
 
 1. Update the integration and restart Home Assistant.
 2. At the first start the entry looks for its gateway in the local network
-   (mDNS, a few seconds). It tests every OPUS gateway it finds with the vendor
-   default credentials (user `admin`, password = the EURID the entry already
-   knows) and takes the one that reports the same EURID. The entry then loads
-   with all existing entities; there is nothing to enter.
-3. Only if that fails, the entry reports **Re-authentication required**:
-   - **Gateway not found** (for example Docker without host networking):
-     enter its IP address. Port (`8080`), user (`admin`) and password (the
-     EURID) are prefilled.
-   - **Password changed:** the address is filled in; enter the password.
+   (mDNS, a few seconds). If exactly one OPUS gateway is announced, its address
+   is stored. Nothing is sent to it yet: an announcement proves nothing, and
+   the entry only knows the vendor default password.
+3. The entry reports **Re-authentication required**. Port (`8080`), user
+   (`admin`) and password (the EURID) are prefilled:
+   - **Gateway found:** the address is filled in as well. Check it and
+     confirm; change the password if you changed it on the gateway.
+   - **Gateway not found** (for example Docker without host networking, or
+     several gateways in the network): enter its IP address.
 
-   If the gateway is announced later, discovery completes the entry on its own
-   and the re-authentication disappears.
+   The entry then loads with all existing entities. If the gateway is
+   announced later, **Discovered** offers to use its address; after you
+   confirm, the entry is completed and the re-authentication disappears.
 4. Optional, once everything works: remove the OPUS connection block from your
    Mosquitto configuration (for example `/share/mosquitto/opus_bridge.conf`)
    and restart the broker. Keep the MQTT broker and integration only if other

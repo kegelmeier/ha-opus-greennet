@@ -109,6 +109,7 @@ from .const import (
     UNLOCK_NOT_ALLOWED,
     VALUE_UNKNOWN,
     log_eurid,
+    log_text,
 )
 from .discovery import async_gateway_address
 from .enocean_device import DeviceProfile, EnOceanDevice, RemanSession
@@ -1363,6 +1364,7 @@ class OpusGreenNetCoordinator:
             dbm=EnOceanDevice._parse_integer(data.get("dbm")),
             reman_state=protocol.reman_state(data),
             link_tables=protocol.link_tables(data),
+            transmit_modes=protocol.transmit_modes(data),
             settings_read_at=protocol.configuration_read_time(data),
             reported_settings=protocol.configuration_keys(data),
         )
@@ -1409,9 +1411,9 @@ class OpusGreenNetCoordinator:
         if not was_known:
             _LOGGER.info(
                 "Device discovered: %s (%s) - EEPs: %s - Type: %s",
-                device.friendly_id,
-                device_id,
-                [eep.get("eep") for eep in device.eeps],
+                log_text(device.friendly_id),
+                log_text(device_id),
+                [log_text(eep.get("eep")) for eep in device.eeps],
                 device.entity_type,
             )
             async_dispatcher_send(
@@ -2140,7 +2142,7 @@ class OpusGreenNetCoordinator:
             self.last_cover_runs[key] = run
             _LOGGER.info(
                 "OPUS cover %s channel %s: %s run from %s %% to %s %% took %.1f s",
-                device_id,
+                log_text(device_id),
                 key[1],
                 run.direction,
                 "?" if run.start_position is None else run.start_position,
@@ -2186,7 +2188,7 @@ class OpusGreenNetCoordinator:
         if device is not None and device.expire_switch_estimate(channel_id) and notify:
             _LOGGER.warning(
                 "OPUS device %s channel %s did not confirm its switch state",
-                device_id,
+                log_text(device_id),
                 channel_id,
             )
             self._dispatch_state(device)
@@ -2591,7 +2593,7 @@ class OpusGreenNetCoordinator:
                     # A missing acknowledgement only fails this entity action.
                     _LOGGER.warning(
                         "OPUS device %s did not acknowledge a %s within the timeout",
-                        device_id,
+                        log_text(device_id),
                         "status query" if is_query else "command",
                     )
                 raise
@@ -3532,6 +3534,34 @@ class OpusGreenNetCoordinator:
         masked = protocol.mask_gateway_id(document, self.eag_id)
         # mask_gateway_id keeps the type of a JSON object.
         return masked if isinstance(masked, dict) else document
+
+    async def async_get_device_link_table_capacity(self, device_id: str) -> JsonObject:
+        """Read how many entries the link tables of a device hold (read only).
+
+        Read only when asked and only from gateway firmware 2.1.002 on; older
+        or unknown firmware is refused before any request. A field missing in
+        the answer keeps the value known from an earlier read.
+        """
+        if not protocol.link_table_capacity_supported(self.gateway_info.get("version")):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="link_table_capacity_not_supported",
+            )
+        path = OpusGatewayClient.device_path(device_id, "linkTablesMetadata")
+        # Queued like a radio request: the documentation does not say whether
+        # the gateway asks the device, so this read never overlaps one.
+        document = await self._async_radio_request(
+            device_id,
+            lambda: self.client.async_get(path, timeout=RECOM_TIMEOUT),
+            priority=PRIORITY_QUERY,
+            kind="link_table_capacity_read",
+        )
+        tables = protocol.link_table_capacity(document)
+        device = self.get_device(device_id)
+        if device is not None and tables:
+            device.apply_link_table_capacity(tables, dt_util.utcnow())
+            self._dispatch_state(device)
+        return {"linkTablesMetadata": {side: {**t} for side, t in tables.items()}}
 
 
 def _is_device_list(document: JsonObject) -> bool:

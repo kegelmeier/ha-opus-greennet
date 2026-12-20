@@ -71,7 +71,6 @@ from .discovery import (
     async_local_networks,
     async_locate_gateway,
     async_resolve_host,
-    default_connection,
     gateway_login_state,
     is_local_address,
 )
@@ -107,6 +106,7 @@ PLATFORMS: list[Platform] = [
 SERVICE_GET_DEVICE_CONFIG = "get_device_configuration"
 SERVICE_SET_DEVICE_CONFIG = "set_device_configuration"
 SERVICE_GET_DEVICE_PARAMS = "get_device_parameters"
+SERVICE_GET_DEVICE_LINK_TABLE_CAPACITY = "get_device_link_table_capacity"
 SERVICE_GET_DEVICE_LINK_TABLES = "get_device_link_tables"
 SERVICE_GET_DEVICE_KEY_OVERRIDES = "get_device_measurement_corrections"
 SERVICE_RELOAD_ENTRY = "reload_entry"
@@ -241,27 +241,23 @@ async def _async_locate_legacy_gateway(
 ) -> None:
     """Store the address of a former MQTT entry's gateway if it can be found.
 
-    A gateway that only rejected the default credentials is stored as well, so
-    the reauthentication form shows its address and only asks for the password.
+    Only the address is stored, no credentials: the reauthentication form
+    shows it and asks for the password, so nothing is sent to an announced
+    address the user has not confirmed.
     """
     eag_id = entry.data[CONF_EAG_ID]
-    located = await async_locate_gateway(hass, eag_id)
-    if located is None:
+    host = await async_locate_gateway(hass, eag_id)
+    if host is None:
         _LOGGER.info(
             "OPUS gateway %s was not found in the local network", log_eurid(eag_id)
         )
         return
-    if located.verified:
-        _LOGGER.info("OPUS gateway %s found in the local network", log_eurid(eag_id))
-    else:
-        _LOGGER.info(
-            "OPUS gateway %s probably found in the local network; it rejected "
-            "the default credentials",
-            log_eurid(eag_id),
-        )
-    hass.config_entries.async_update_entry(
-        entry, data={**entry.data, **default_connection(located.host, eag_id)}
+    _LOGGER.info(
+        "OPUS gateway %s probably found in the local network; the address "
+        "has to be confirmed",
+        log_eurid(eag_id),
     )
+    hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_HOST: host})
 
 
 async def async_migrate_entry(
@@ -294,7 +290,7 @@ async def async_setup_entry(
         # identifier. Look for the gateway in the local network first; the
         # reauthentication flow asks for the address only if it is not found.
         await _async_locate_legacy_gateway(hass, entry)
-    if CONF_HOST not in entry.data:
+    if CONF_HOST not in entry.data or CONF_PASSWORD not in entry.data:
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key="gateway_address_required"
         )
@@ -593,6 +589,14 @@ def _register_services(hass: HomeAssistant) -> None:
         _validate_service_device(coordinator, device_id)
         return await coordinator.async_get_device_parameters(device_id)
 
+    async def handle_get_device_link_table_capacity(
+        call: ServiceCall,
+    ) -> ServiceResponse:
+        coordinator = _coordinator_for_call(hass, call)
+        device_id = call.data[ATTR_DEVICE_ID]
+        _validate_service_device(coordinator, device_id)
+        return await coordinator.async_get_device_link_table_capacity(device_id)
+
     async def handle_get_device_link_tables(call: ServiceCall) -> ServiceResponse:
         coordinator = _coordinator_for_call(hass, call)
         device_id = call.data[ATTR_DEVICE_ID]
@@ -688,6 +692,14 @@ def _register_services(hass: HomeAssistant) -> None:
         DOMAIN,
         SERVICE_GET_DEVICE_PARAMS,
         handle_get_device_parameters,
+        schema=SERVICE_DEVICE_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        SERVICE_GET_DEVICE_LINK_TABLE_CAPACITY,
+        handle_get_device_link_table_capacity,
         schema=SERVICE_DEVICE_SCHEMA,
         supports_response=SupportsResponse.ONLY,
     )

@@ -32,12 +32,10 @@ from .api import (
     GENERATION_LEGACY,
     GENERATION_WEBUI_2026,
     GatewayLoginState,
-    OpusApiError,
-    OpusAuthError,
     OpusConnectionError,
     OpusGatewayClient,
     OpusResponseError,
-    async_probe_webui_2026,
+    async_probe_webui_2026_status,
     async_read_certificate_fingerprint,
 )
 from .const import (
@@ -46,6 +44,7 @@ from .const import (
     DEFAULT_PORT,
     DEFAULT_USERNAME,
     WEBUI_2026_PORT,
+    log_eurid,
 )
 from .wire import as_object
 
@@ -253,7 +252,7 @@ class GatewayEndpoint:
 
 
 async def async_detect_webui_2026(
-    hass: HomeAssistant, host: str, port: int
+    hass: HomeAssistant, host: str, port: int, *, strict: bool = False
 ) -> GatewayEndpoint | None:
     """Return the endpoint of a WebUI 2026 gateway at ``host``, if there is one.
 
@@ -261,14 +260,27 @@ async def async_detect_webui_2026(
     entered port. The default port of that generation (8080) stands for "not
     chosen", so the HTTPS port 443 is tried; any other port is tried as
     entered. No credentials are sent.
+
+    With ``strict``, an answer that does not settle the question raises
+    ``OpusConnectionError`` instead of returning None: a timeout or a lost
+    connection, or a WebUI 2026 answer whose certificate cannot be read. A
+    caller that would otherwise send credentials over plain HTTP uses it, so
+    a disturbed probe never counts as "no WebUI 2026 gateway here".
     """
     tls_port = WEBUI_2026_PORT if port == DEFAULT_PORT else port
     session = async_get_clientsession(hass)
-    if not await async_probe_webui_2026(session, host, tls_port):
+    status = await async_probe_webui_2026_status(session, host, tls_port)
+    if status is None and strict:
+        raise OpusConnectionError(f"No clear answer from {host} on port {tls_port}")
+    if not status:
         return None
     try:
         fingerprint = await async_read_certificate_fingerprint(host, tls_port)
-    except OpusConnectionError, OpusResponseError:
+    except (OpusConnectionError, OpusResponseError) as err:
+        if strict:
+            raise OpusConnectionError(
+                f"The certificate of {host} on port {tls_port} could not be read"
+            ) from err
         return None
     return GatewayEndpoint(tls_port, fingerprint)
 
@@ -327,33 +339,21 @@ async def async_browse_gateway_hosts(hass: HomeAssistant) -> list[str]:
     return hosts
 
 
-@dataclass(frozen=True, slots=True)
-class LocatedGateway:
-    """A gateway address found for a known EURID."""
+async def async_locate_gateway(hass: HomeAssistant, eag_id: str) -> str | None:
+    """Return the address of the only gateway announced in the local network.
 
-    host: str
-    # False: the only candidate rejected the default credentials, so its
-    # identity is unconfirmed; the user still has to enter the password.
-    verified: bool
-
-
-async def async_locate_gateway(
-    hass: HomeAssistant, eag_id: str
-) -> LocatedGateway | None:
-    """Find the address of gateway ``eag_id`` in the local network."""
+    Nothing is sent to it: an announcement is no proof of identity, and the
+    only credentials a former MQTT entry has are the vendor defaults (the
+    password is the EURID). The user confirms the address and enters the
+    password in the reauthentication form. With several announced gateways
+    the address cannot be attributed, so none is returned.
+    """
     hosts = await async_browse_gateway_hosts(hass)
-    rejected: list[str] = []
-    for host in hosts:
-        try:
-            found = await async_read_gateway_id(hass, default_connection(host, eag_id))
-        except OpusAuthError:
-            rejected.append(host)
-            continue
-        except OpusApiError as err:
-            _LOGGER.debug("Gateway candidate %s did not answer: %s", host, err)
-            continue
-        if found == eag_id:
-            return LocatedGateway(host, verified=True)
-    if len(hosts) == 1 and rejected:
-        return LocatedGateway(rejected[0], verified=False)
-    return None
+    if len(hosts) != 1:
+        _LOGGER.debug(
+            "%s gateways announced, none attributed to %s",
+            len(hosts),
+            log_eurid(eag_id),
+        )
+        return None
+    return hosts[0]
