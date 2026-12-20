@@ -25,6 +25,15 @@ def log_eurid(eag_id: object) -> str:
     return f"…{text[-EURID_LOG_VISIBLE_CHARS:]}"
 
 
+def log_text(value: object) -> str:
+    """Return gateway text (device ids, names) as one printable log line.
+
+    The gateway sends these values: line breaks, escape and other control
+    characters become a space, so a value cannot start a forged log line.
+    """
+    return "".join(char if char.isprintable() else " " for char in str(value))
+
+
 DEFAULT_PORT: Final = 8080
 DEFAULT_USERNAME: Final = "admin"
 
