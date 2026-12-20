@@ -376,6 +376,58 @@ def _linked_devices(value: object) -> tuple[LinkedDevice, ...]:
     return tuple(linked)
 
 
+# Gateway firmware for which the REST API 1.0 documents ``linkTablesMetadata``
+# (section 5.5). Whether older firmware knows the path is not documented.
+LINK_TABLE_CAPACITY_MIN_FIRMWARE = (2, 1, 2)
+# Far above any real table; a larger number from the gateway is not believed
+# (Home Assistant cannot serialize integers beyond 64 bits).
+LINK_TABLE_CAPACITY_MAX = 0xFFFF
+# The first three dot-separated numbers of the firmware text, for example
+# "OPUS-IQ-DOT v1.21.30_2025-07-31T10:52:05Z" or "GATEWAY v2.1.002". Their
+# length is bounded so gateway text cannot ask for a huge integer.
+_LINK_TABLE_CAPACITY_FIRMWARE = re.compile(
+    r"(?<![\d.])(\d{1,4})\.(\d{1,4})\.(\d{1,4})(?!\d)"
+)
+
+
+def link_table_capacity_supported(version: object) -> bool:
+    """Return whether the reported firmware documents ``linkTablesMetadata``.
+
+    A text without three dot-separated numbers counts as unknown firmware.
+    """
+    if not isinstance(version, str):
+        return False
+    match = _LINK_TABLE_CAPACITY_FIRMWARE.search(version)
+    if match is None:
+        return False
+    found = tuple(int(part) for part in match.groups())
+    return found >= LINK_TABLE_CAPACITY_MIN_FIRMWARE
+
+
+def link_table_capacity(data: WireMapping) -> dict[str, dict[str, int]]:
+    """Read ``maxSize`` and ``currentLength`` of a ``linkTablesMetadata`` document.
+
+    Only whole numbers from 0 to 65535 are kept, per table. A missing or invalid
+    field is left out, never replaced by a default.
+    """
+    metadata = as_object(data.get("linkTablesMetadata")) or {}
+    capacity: dict[str, dict[str, int]] = {}
+    for side in ("inbound", "outbound"):
+        table = as_object(metadata.get(side)) or {}
+        values: dict[str, int] = {}
+        for key in ("maxSize", "currentLength"):
+            value = table.get(key)
+            if (
+                isinstance(value, int)
+                and not isinstance(value, bool)
+                and 0 <= value <= LINK_TABLE_CAPACITY_MAX
+            ):
+                values[key] = value
+        if values:
+            capacity[side] = values
+    return capacity
+
+
 def link_tables(data: WireMapping) -> LinkTables | None:
     """Read the ``linkTables`` block of a device object.
 

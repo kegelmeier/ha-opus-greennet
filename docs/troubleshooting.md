@@ -162,7 +162,8 @@ Useful fields:
   - `at`: when the request ended (UTC).
   - `request`: `command` (a state command), `status_query`,
     `configuration_write`, `configuration_read` (also the read-back after a
-    write), `parameters_read`, `link_tables_read`, or `feedback`.
+    write), `parameters_read`, `link_tables_read`,
+    `link_table_capacity_read`, or `feedback`.
   - `priority`, `duration_ms` and `waited_ms` (time in the queue before the
     request was sent).
   - `values`: the keys and values that were sent. Text is shortened, nested
