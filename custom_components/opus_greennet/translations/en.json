@@ -57,6 +57,10 @@
       "certificate_new": {
         "title": "Confirm the gateway certificate",
         "description": "The gateway at {host} uses WebUI 2026 and presents a self-signed certificate that Home Assistant cannot check. It will be remembered, and later connections accept only this certificate. Nothing was sent to the gateway yet. Fingerprint (SHA-256): {fingerprint}. Continue only if this is your gateway; compare the fingerprint with the one in the gateway's web interface if you can."
+      },
+      "adopt_address": {
+        "title": "Use the new gateway address?",
+        "description": "An OPUS gateway announced itself at {host} while the entry \"{title}\" cannot reach its gateway. If you confirm, Home Assistant asks this address with the stored credentials. Gateways before WebUI 2026 send the password unencrypted. Confirm only if you expect the new address. If another gateway answers there, it is offered as a new one."
       }
     },
     "error": {
@@ -73,7 +77,8 @@
       "reauth_successful": "The gateway connection was updated.",
       "reconfigure_successful": "The gateway connection was updated.",
       "not_ipv4_address": "Only gateways with an IPv4 address are supported.",
-      "not_local_address": "The announced address is not in the local network and is ignored."
+      "not_local_address": "The announced address is not in the local network and is ignored.",
+      "address_updated": "The gateway address was updated."
     }
   },
   "options": {
@@ -813,7 +818,7 @@
       "message": "Device {device_id} was not discovered on the selected gateway."
     },
     "gateway_address_required": {
-      "message": "This version connects to the OPUS gateway directly instead of through MQTT. Enter the gateway's address to continue."
+      "message": "This version connects to the OPUS gateway directly instead of through MQTT. Enter or confirm the gateway's address and password to continue."
     },
     "gateway_unavailable": {
       "message": "The OPUS gateway is unavailable. Check its network connection and try again."
