@@ -91,7 +91,7 @@ Details per device type: [docs/devices.md](docs/devices.md).
 | | Requirement |
 |---|---|
 | Home Assistant | 2026.11.0 or newer |
-| Gateway | OPUS greenNet (`OPUS-GW`) and OPUS IQ-DOT (`OPUS-IQ-DOT`). Firmware 1.21.30 to 1.21.34 was tested over HTTP on port 8080. [WebUI 2026](#gateways-with-webui-2026) was tested over HTTPS on port 443 with integration v1.2.0 and reported firmware 1.21.34. The manufacturer documents the current REST API from firmware 2.1.002. |
+| Gateway | OPUS greenNet (`OPUS-GW`) and OPUS IQ-DOT (`OPUS-IQ-DOT`). Firmware 1.21.30 to 1.21.34 was tested over HTTP on port 8080. [WebUI 2026](#gateways-with-webui-2026) was tested over HTTPS on port 443 with integration v1.2.0 and firmware 2.1.002. The manufacturer documents the current REST API from firmware 2.1.002. |
 | Network | Home Assistant and the gateway in the same local network. Discovery uses mDNS; without it (for example Docker without host networking) enter the address once |
 | Devices | Paired with the gateway in the OPUS app |
 
@@ -177,9 +177,8 @@ role and asks for another user instead of a new password.
 In a [hardware report on v1.2.0](https://github.com/kegelmeier/ha-opus-greennet/issues/170#issuecomment-7823307187),
 a user switched from HTTP to HTTPS with an Installateur account and kept all
 306 entities. Motion events and switching worked again after a gateway reboot
-without another login. The gateway still reported firmware 1.21.34 and API
-2.6.9.0. WebUI access alone does not establish support for newer features
-such as measurement corrections.
+without another login. The [corrected report](https://github.com/kegelmeier/ha-opus-greennet/issues/170#issuecomment-7883529423) confirms firmware 2.1.002 and API 2.6.9.0 after the WebUI update.
+Measurement corrections require firmware 2.1.002 or newer.
 
 The manufacturer documents WebUI 2026 and its REST API
 [online](https://enocean-gateway.eu/images/documents/Documentation/de/index.html).

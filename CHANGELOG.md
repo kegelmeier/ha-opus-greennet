@@ -14,7 +14,7 @@ All notable changes to this project will be documented in this file.
 
 **Reconfigure** and reauthentication now leave the password blank for existing HTTP connections. Enter port 443 and the credentials you use for the gateway’s web interface. If you’re staying on HTTP, re-enter your existing API password when prompted.
 
-[One v1.2.0 installation](https://github.com/kegelmeier/ha-opus-greennet/issues/170#issuecomment-7823307187) kept all 306 entities when switching to HTTPS. Motion events and switching resumed after a gateway reboot. The gateway still reported firmware 1.21.34. Measurement corrections continue to require reported firmware 2.1.002 or newer.
+[One v1.2.0 installation](https://github.com/kegelmeier/ha-opus-greennet/issues/170#issuecomment-7823307187) kept all 306 entities when switching to HTTPS. Motion events and switching resumed after a gateway reboot. The [corrected report](https://github.com/kegelmeier/ha-opus-greennet/issues/170#issuecomment-7883529423) confirms firmware 2.1.002 and API 2.6.9.0 after the WebUI update. Measurement corrections continue to require reported firmware 2.1.002 or newer.
 
 ### Contributors
 
