@@ -591,23 +591,20 @@ async def test_anything_else_is_not_a_webui_2026_gateway(outcome):
     )  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize(
-    "outcome",
-    [
-        FakeResponse(404, "{}"),
-        FakeResponse(200, "{}"),
-        FakeResponse(200, "<html>"),
-        _REFUSED,
-    ],
-)
-async def test_a_clear_answer_says_there_is_no_webui_2026_gateway(outcome):
-    session = FakeSession(outcome)
+async def test_a_refused_port_allows_legacy_setup():
+    session = FakeSession(_REFUSED)
     assert await async_probe_webui_2026_status(session, "192.168.1.5", 443) is False  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
     "outcome",
     [
+        FakeResponse(404, "{}"),
+        FakeResponse(503, "{}"),
+        FakeResponse(200, "{}"),
+        FakeResponse(200, "<html>"),
+        aiohttp.ClientConnectorSSLError(None, OSError("TLS failure")),
+        aiohttp.ClientSSLError(None, OSError("TLS failure")),
         TimeoutError(),
         aiohttp.ServerTimeoutError("slow"),
         aiohttp.ServerDisconnectedError(),

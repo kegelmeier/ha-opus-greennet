@@ -1117,10 +1117,8 @@ async def async_probe_webui_2026_status(
     certificate is not checked here (it is not known yet); a successful answer
     only tells the generation apart from other devices.
 
-    True: a WebUI 2026 gateway answered. False: the port gave a clear answer
-    that it is none (connection refused, no TLS, another answer). None: the
-    probe was inconclusive (timeout, connection reset or lost), so it says
-    nothing about the generation.
+    True identifies WebUI 2026. False permits the legacy path. None means
+    the generation is uncertain and setup must withhold credentials.
     """
     url_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
     try:
@@ -1133,22 +1131,30 @@ async def async_probe_webui_2026_status(
             ),
         ) as response:
             if response.status != 200:
-                return False
+                return None
             text = await _read_bounded_text(response)
         data = as_object(parse_json(text)) or {}
-        return any(
+        if any(
             isinstance(data.get(key), bool)
             for key in ("setup_required", "setupRequired")
-        )
+        ):
+            return True
+        return None
+    except aiohttp.ClientConnectorSSLError as err:
+        # On an explicitly selected HTTP port a plain server answers our
+        # TLS handshake with HTTP. Other handshake failures are ambiguous.
+        if (
+            port != 443
+            and getattr(err.os_error, "reason", None) == "WRONG_VERSION_NUMBER"
+        ):
+            return False
+        return None
     except aiohttp.ClientSSLError:
-        # The port answers, but not with TLS: no WebUI 2026 service.
-        return False
+        return None
     except aiohttp.ClientConnectorError as err:
         return False if isinstance(err.os_error, ConnectionRefusedError) else None
-    except TimeoutError, aiohttp.ClientError:
+    except TimeoutError, aiohttp.ClientError, OpusApiError, ValueError:
         return None
-    except OpusApiError, ValueError:
-        return False
 
 
 async def async_probe_webui_2026(

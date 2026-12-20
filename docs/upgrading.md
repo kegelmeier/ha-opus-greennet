@@ -38,10 +38,10 @@ directions).
    (mDNS, a few seconds). If exactly one OPUS gateway is announced, its address
    is stored. Nothing is sent to it yet: an announcement proves nothing, and
    the entry only knows the vendor default password.
-3. The entry reports **Re-authentication required**. Port (`8080`), user
-   (`admin`) and password (the EURID) are prefilled:
-   - **Gateway found:** the address is filled in as well. Check it and
-     confirm; change the password if you changed it on the gateway.
+3. The entry reports **Re-authentication required**. Check the port and
+   username. Legacy defaults are port `8080`, username `admin` and the
+   gateway EURID in capital letters for the password.
+   - **Gateway found:** verify the suggested address and enter the password.
    - **Gateway not found** (for example Docker without host networking, or
      several gateways in the network): enter its IP address.
 

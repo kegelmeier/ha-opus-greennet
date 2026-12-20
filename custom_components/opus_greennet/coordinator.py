@@ -1335,7 +1335,9 @@ class OpusGreenNetCoordinator:
                 # A list requested before the deletion is older than it.
                 return
             self._clear_device_deleted(device_id)
-            _LOGGER.info("Device %s is listed by the gateway again", device_id)
+            _LOGGER.info(
+                "Device %s is listed by the gateway again", log_text(device_id)
+            )
         existing = self.devices.get(device_id)
         if (
             existing is None
@@ -1448,8 +1450,8 @@ class OpusGreenNetCoordinator:
                 "Device %s (%s) was deleted at the gateway; its entities stay "
                 "unavailable until the gateway lists it again or it is deleted "
                 "in Home Assistant",
-                device.friendly_id,
-                device_id,
+                log_text(device.friendly_id),
+                log_text(device_id),
             )
         self._deleted_devices[device_id] = monotonic()
         ir.async_create_issue(

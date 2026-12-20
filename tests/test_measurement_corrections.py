@@ -119,6 +119,7 @@ async def test_older_or_unknown_firmware_is_refused_without_a_request(
     ("version", "supported"),
     [
         ("GATEWAY v2.1.002", True),
+        ("OPUS-GW v2.1.002_2026-12-17T02:00:19Z", True),
         ("OPUS-GW 2.1.002", True),
         ("2.1.10", True),
         ("OPUS-GW 2.2.0_2026-12-01", True),

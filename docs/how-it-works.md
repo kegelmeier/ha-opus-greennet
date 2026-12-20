@@ -11,7 +11,7 @@
 
 OPUS gateways announce the service `_enocean._tcp` (instance `opusshgw`) over
 mDNS. The announcement contains no EURID and no credentials, so the
-integration reads `/system/info` of each announced gateway:
+integration checks each address before requesting `/system/info`.
 
 - **Configured gateway at a new address:** only while the entry cannot reach
   its gateway (not loaded, or the gateway does not answer) is the announced
@@ -40,12 +40,10 @@ announcements are ignored.
 
 When a gateway is added by hand, the integration first asks the HTTPS port
 without credentials whether a WebUI 2026 gateway answers (port 443 when the
-default port 8080 is entered). Only a clear answer that none is there (the
-connection is refused, the port speaks no TLS, or another answer comes back)
-lets the password go over plain HTTP to a gateway of the earlier generation.
-A timeout, a lost connection or an unreadable certificate ends with
-"cannot connect" instead, so a disturbed probe never sends the password
-unencrypted.
+default port 8080 is entered). Setup permits the legacy HTTP connection if
+the HTTPS port refuses the connection or a custom port speaks plain HTTP.
+Timeouts, unexpected HTTPS replies, other TLS errors and unreadable
+certificates stop setup before any password is sent.
 
 ## Updates and availability
 

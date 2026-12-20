@@ -93,7 +93,7 @@ Details per device type: [docs/devices.md](docs/devices.md).
 | | Requirement |
 |---|---|
 | Home Assistant | 2026.11.0 or newer |
-| Gateway | OPUS greenNet (`OPUS-GW`) and OPUS IQ-DOT (`OPUS-IQ-DOT`). Firmware 1.21.30 to 1.21.34 was tested over HTTP on port 8080. [WebUI 2026](#gateways-with-webui-2026) was tested over HTTPS on port 443 with integration v1.2.0 and reported firmware 1.21.34. The manufacturer documents the current REST API from firmware 2.1.002. |
+| Gateway | OPUS greenNet (`OPUS-GW`) and OPUS IQ-DOT (`OPUS-IQ-DOT`). Firmware 1.21.30 to 1.21.34 was tested over HTTP on port 8080. [WebUI 2026](#gateways-with-webui-2026) was tested over HTTPS on port 443 with integration v1.2.0 and firmware 2.1.002. The manufacturer documents the current REST API from firmware 2.1.002. |
 | Network | Home Assistant and the gateway in the same local network. Discovery uses mDNS; without it (for example Docker without host networking) enter the address once |
 | Devices | Paired with the gateway in the OPUS app |
 
@@ -179,9 +179,8 @@ role and asks for another user instead of a new password.
 In a [hardware report on v1.2.0](https://github.com/kegelmeier/ha-opus-greennet/issues/170#issuecomment-7823307187),
 a user switched from HTTP to HTTPS with an Installateur account and kept all
 306 entities. Motion events and switching worked again after a gateway reboot
-without another login. The gateway still reported firmware 1.21.34 and API
-2.6.9.0. WebUI access alone does not establish support for newer features
-such as measurement corrections.
+without another login. The [corrected report](https://github.com/kegelmeier/ha-opus-greennet/issues/170#issuecomment-7883529423) confirms firmware 2.1.002 and API 2.6.9.0 after the WebUI update.
+Measurement corrections and link table capacity require firmware 2.1.002 or newer.
 
 The manufacturer documents WebUI 2026 and its REST API
 [online](https://enocean-gateway.eu/images/documents/Documentation/de/index.html).
@@ -229,8 +228,10 @@ are in [docs/how-it-works.md](docs/how-it-works.md#vendor-documentation).
   start-time sensor shows `unknown`.
 
 The gateway's EURID becomes the stable identifier of the entry, its devices and
-entities. If the gateway gets a new IP address, discovery updates the entry
-automatically. To change the credentials, use **Reconfigure** on the entry.
+entities. If the gateway gets a new IP address, discovery checks a WebUI
+gateway against its saved certificate. For older HTTP gateways, confirm the
+new address in **Discovered** before Home Assistant sends any credentials.
+To change credentials, use **Reconfigure** on the entry.
 
 **Local addresses only:** gateways before WebUI 2026 speak unencrypted HTTP, so
 Home Assistant sends its credentials only to private addresses (`10/8`, `172.16/12`,
@@ -241,10 +242,9 @@ your home network works too). A host name must resolve only to such addresses. F
 not a port forward. Entries that already use a public address keep working and
 log a warning at setup.
 
-**Upgrading from an MQTT version (0.x):** nothing to enter in most cases. At the
-first start the integration finds the gateway in the local network and
-connects with the default credentials; all entities are kept. It asks only if
-the gateway cannot be found or its password was changed. See
+**Upgrading from an MQTT version (0.x)** requires confirming the address
+and credentials. Discovery can suggest a local address. The integration keeps
+your entities. See
 [docs/upgrading.md](docs/upgrading.md).
 
 ## Troubleshooting

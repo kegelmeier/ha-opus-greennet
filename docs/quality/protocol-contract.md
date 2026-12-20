@@ -26,7 +26,7 @@ software, logs and recorded device lists of a gateway with firmware 1.21.30
   - [Field report on v1.2.0](https://github.com/kegelmeier/ha-opus-greennet/issues/170#issuecomment-7823307187)
     confirmed migration from 8080 to 443, certificate pinning, login as
     Installateur, motion events, D2-01 switching and reconnection after a
-    reboot. The gateway reported firmware 1.21.34 and API 2.6.9.0.
+    reboot. The [corrected report](https://github.com/kegelmeier/ha-opus-greennet/issues/170#issuecomment-7883529423) confirms firmware 2.1.002 and API 2.6.9.0 after the WebUI update.
     This report covers neither onboarding nor measurement corrections.
     The [Core API](https://docs.digital-concepts.eu/api/en/basis/index.html#get-apicoredevicesidkeyoverrides)
     documents no separate capability flag for the corrections endpoint.
@@ -336,9 +336,10 @@ had registered. **[HW][Test]**
   notice **[Code][Test]**.
 - The config flow never sends credentials in clear text to a TLS service. The
   ports 443 and the port of a configured WebUI 2026 gateway are not tried over
-  plain HTTP, and any other port except the default 8080 is first asked
-  without credentials (`GET /auth/setup-status`, certificate handshake); only
-  when no WebUI 2026 gateway answers there is the plain-HTTP read made
+  plain HTTP. Manual setup checks `GET /auth/setup-status` without
+  credentials on port 443 for default port 8080, or on the custom port entered.
+  Ambiguous HTTPS replies stop the flow. Legacy entries require confirmation
+  before using an address announced over mDNS
   **[Code][Test]**.
 - A running entry of the earlier generation whose gateway fails three health
   probes in a row is asked, at most every ten minutes, whether a WebUI 2026
