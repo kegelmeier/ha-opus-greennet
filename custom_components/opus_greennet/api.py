@@ -778,14 +778,19 @@ async def async_read_certificate_fingerprint(host: str, port: int) -> str:
     return hashlib.sha256(certificate).hexdigest()
 
 
-async def async_probe_webui_2026(
+async def async_probe_webui_2026_status(
     session: aiohttp.ClientSession, host: str, port: int
-) -> bool:
+) -> bool | None:
     """Return whether a WebUI 2026 gateway answers at ``host``:``port``.
 
     ``GET /auth/setup-status`` needs no login and carries no credentials. The
     certificate is not checked here (it is not known yet); a successful answer
     only tells the generation apart from other devices.
+
+    True: a WebUI 2026 gateway answered. False: the port gave a clear answer
+    that it is none (connection refused, no TLS, another answer). None: the
+    probe was inconclusive (timeout, connection reset or lost), so it says
+    nothing about the generation.
     """
     url_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
     try:
@@ -805,5 +810,19 @@ async def async_probe_webui_2026(
             isinstance(data.get(key), bool)
             for key in ("setup_required", "setupRequired")
         )
-    except TimeoutError, aiohttp.ClientError, OpusApiError, ValueError:
+    except aiohttp.ClientSSLError:
+        # The port answers, but not with TLS: no WebUI 2026 service.
         return False
+    except aiohttp.ClientConnectorError as err:
+        return False if isinstance(err.os_error, ConnectionRefusedError) else None
+    except TimeoutError, aiohttp.ClientError:
+        return None
+    except OpusApiError, ValueError:
+        return False
+
+
+async def async_probe_webui_2026(
+    session: aiohttp.ClientSession, host: str, port: int
+) -> bool:
+    """Return whether a WebUI 2026 gateway answers at ``host``:``port``."""
+    return await async_probe_webui_2026_status(session, host, port) is True

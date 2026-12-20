@@ -15,11 +15,11 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 from zeroconf import IPVersion, ServiceStateChange
 
+from custom_components.opus_greennet.api import OpusConnectionError
 from custom_components.opus_greennet.const import DOMAIN
 from custom_components.opus_greennet.coordinator import OpusGreenNetCoordinator
 from custom_components.opus_greennet.discovery import (
     ZEROCONF_TYPE,
-    LocatedGateway,
     async_browse_gateway_hosts,
     async_locate_gateway,
 )
@@ -145,64 +145,52 @@ async def test_search_collects_ipv4_addresses_of_announced_gateways(
         ]
 
 
-async def test_locate_accepts_the_gateway_with_the_same_eurid(
+async def test_locate_sends_nothing_to_the_announced_gateway(
     hass: HomeAssistant, gateway: FakeGateway, found_hosts: list[str]
 ) -> None:
-    other = FakeGateway(eurid="11223344", password="11223344")
-    await other.start()
-    try:
-        with patch(f"{DISCOVERY}.DEFAULT_PORT", other.port):
-            found_hosts[:] = ["192.168.2.1", other.host]
-            # Unreachable candidates and other gateways are skipped.
-            assert await async_locate_gateway(hass, gateway.eurid) is None
-            assert await async_locate_gateway(hass, "11223344") == LocatedGateway(
-                other.host, verified=True
-            )
-    finally:
-        await other.stop()
-
-
-async def test_locate_skips_a_gateway_that_reports_another_eurid(
-    hass: HomeAssistant, gateway: FakeGateway, found_hosts: list[str]
-) -> None:
-    """A candidate that accepts the credentials but is another gateway."""
-    other = FakeGateway(eurid="11223344", password=gateway.eurid)
-    await other.start()
-    try:
-        with patch(f"{DISCOVERY}.DEFAULT_PORT", other.port):
-            found_hosts[:] = [other.host]
-            assert await async_locate_gateway(hass, gateway.eurid) is None
-    finally:
-        await other.stop()
-
-
-async def test_locate_keeps_a_single_gateway_that_rejects_the_default_password(
-    hass: HomeAssistant, gateway: FakeGateway, found_hosts: list[str]
-) -> None:
-    gateway.password = "changed"
+    """An announcement is no proof of identity: no default password goes out."""
     found_hosts[:] = [gateway.host]
-    assert await async_locate_gateway(hass, gateway.eurid) == LocatedGateway(
-        gateway.host, verified=False
-    )
-    # With several candidates the rejecting one cannot be attributed.
-    found_hosts[:] = [gateway.host, "192.168.2.1"]
-    assert await async_locate_gateway(hass, gateway.eurid) is None
+    requests = len(gateway.requests)
+    with patch(f"{DISCOVERY}.async_read_gateway_id") as read_gateway_id:
+        assert await async_locate_gateway(hass, gateway.eurid) == gateway.host
+    read_gateway_id.assert_not_called()
+    assert len(gateway.requests) == requests
+
+
+async def test_locate_attributes_no_address_among_several_gateways(
+    hass: HomeAssistant, found_hosts: list[str]
+) -> None:
+    found_hosts[:] = ["192.168.2.10", "192.168.2.11"]
+    assert await async_locate_gateway(hass, "AABB0011") is None
+    found_hosts[:] = []
+    assert await async_locate_gateway(hass, "AABB0011") is None
 
 
 # ── migration of former MQTT entries at setup ───────────────────────────────
 
 
-async def test_legacy_entry_finds_its_gateway_without_asking(
+async def test_legacy_entry_asks_for_the_password_at_the_found_address(
     hass: HomeAssistant, gateway: FakeGateway, found_hosts: list[str]
 ) -> None:
     gateway.devices = [device_object("DEV1", "D2-01-01")]
     found_hosts[:] = [gateway.host]
+    requests = len(gateway.requests)
     entry = await _legacy_entry(hass, gateway.eurid)
+    # Only the address is stored, and nothing was sent to it.
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.data == {"eag_id": gateway.eurid, "host": gateway.host}
+    assert len(gateway.requests) == requests
+    flow_id = hass.config_entries.flow.async_progress_by_handler(DOMAIN)[0]["flow_id"]
+    form = await hass.config_entries.flow.async_configure(flow_id)
+    host = next(key for key in form["data_schema"].schema if str(key) == "host")
+    assert host.default() == gateway.host
+    result = await hass.config_entries.flow.async_configure(flow_id, gateway.config)
+    assert result["reason"] == "reauth_successful"
+    await hass.async_block_till_done()
     await gateway.wait_for_stream()
     assert entry.state is ConfigEntryState.LOADED
     assert entry.data == {"eag_id": gateway.eurid, **gateway.config}
     assert entry.runtime_data.coordinator.get_device("DEV1") is not None
-    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
 
 
 async def test_legacy_entry_asks_only_for_the_password_when_it_was_changed(
@@ -244,8 +232,10 @@ async def test_discovery_completes_a_legacy_entry_and_ends_its_reauth(
     assert entry.state is ConfigEntryState.SETUP_ERROR
 
     result = await _discover(hass, gateway.host, serial="2109201800000128")
+    assert result["step_id"] == "adopt_address"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
+    assert result["reason"] == "address_updated"
     await hass.async_block_till_done()
     await gateway.wait_for_stream()
     assert entry.state is ConfigEntryState.LOADED
@@ -269,11 +259,55 @@ async def test_discovery_updates_a_changed_address_of_an_unreachable_gateway(
         AsyncMock(return_value=[ip_address("192.0.2.9")]),
     ):
         result = await _discover(hass, "127.0.0.1")
-    assert result["reason"] == "already_configured"
+        assert result["step_id"] == "adopt_address"
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["reason"] == "address_updated"
     await hass.async_block_till_done()
     await gateway.wait_for_stream()
     assert entry.data["host"] == "127.0.0.1"
     assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_an_unreachable_announced_address_is_offered_as_a_new_gateway(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    with patch.object(gateway, "host", "localhost"):
+        entry = await setup_bridge(hass, gateway)
+    await hass.config_entries.async_unload(entry.entry_id)
+    with (
+        patch(
+            f"{CONFIG_FLOW}.async_resolve_host",
+            AsyncMock(return_value=[ip_address("192.0.2.9")]),
+        ),
+        patch(
+            f"{CONFIG_FLOW}.async_read_gateway_id",
+            AsyncMock(side_effect=OpusConnectionError("unreachable")),
+        ),
+    ):
+        result = await _discover(hass, "127.0.0.1")
+        assert result["step_id"] == "adopt_address"
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert entry.data["host"] == "localhost"
+
+
+async def test_a_removed_entry_leaves_the_announced_gateway_as_a_new_one(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    with patch.object(gateway, "host", "localhost"):
+        entry = await setup_bridge(hass, gateway)
+    await hass.config_entries.async_unload(entry.entry_id)
+    with patch(
+        f"{CONFIG_FLOW}.async_resolve_host",
+        AsyncMock(return_value=[ip_address("192.0.2.9")]),
+    ):
+        result = await _discover(hass, "127.0.0.1")
+    assert result["step_id"] == "adopt_address"
+    await hass.config_entries.async_remove(entry.entry_id)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
 
 
 async def test_discovery_updates_the_address_of_a_loaded_gateway_that_is_down(
@@ -294,7 +328,9 @@ async def test_discovery_updates_the_address_of_a_loaded_gateway_that_is_down(
         ),
     ):
         result = await _discover(hass, "127.0.0.1")
-    assert result["reason"] == "already_configured"
+        assert result["step_id"] == "adopt_address"
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["reason"] == "address_updated"
     await hass.async_block_till_done()
     await gateway.wait_for_stream()
     assert entry.data["host"] == "127.0.0.1"

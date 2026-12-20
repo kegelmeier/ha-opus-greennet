@@ -57,6 +57,10 @@
       "certificate_new": {
         "title": "Gateway-Zertifikat bestätigen",
         "description": "Das Gateway unter {host} verwendet WebUI 2026 und zeigt ein selbstsigniertes Zertifikat, das Home Assistant nicht prüfen kann. Es wird gemerkt, spätere Verbindungen akzeptieren nur dieses Zertifikat. Es wurde noch nichts an das Gateway gesendet. Fingerabdruck (SHA-256): {fingerprint}. Fahre nur fort, wenn es dein Gateway ist; vergleiche den Fingerabdruck wenn möglich mit dem in der Weboberfläche des Gateways."
+      },
+      "adopt_address": {
+        "title": "Neue Gateway-Adresse übernehmen?",
+        "description": "Unter {host} hat sich ein OPUS-Gateway im Netzwerk gemeldet, während der Eintrag „{title}“ sein Gateway nicht erreicht. Bestätigst du, fragt Home Assistant diese Adresse mit den gespeicherten Zugangsdaten an. Gateways vor WebUI 2026 senden das Passwort unverschlüsselt. Bestätige nur, wenn du die neue Adresse erwartest. Meldet sich dort ein anderes Gateway, wird es als neues angeboten."
       }
     },
     "error": {
@@ -73,7 +77,8 @@
       "reauth_successful": "Die Verbindung zum Gateway wurde aktualisiert.",
       "reconfigure_successful": "Die Verbindung zum Gateway wurde aktualisiert.",
       "not_ipv4_address": "Es werden nur Gateways mit einer IPv4-Adresse unterstützt.",
-      "not_local_address": "Die angekündigte Adresse liegt nicht im lokalen Netzwerk und wird ignoriert."
+      "not_local_address": "Die angekündigte Adresse liegt nicht im lokalen Netzwerk und wird ignoriert.",
+      "address_updated": "Die Adresse des Gateways wurde aktualisiert."
     }
   },
   "options": {
@@ -813,7 +818,7 @@
       "message": "Gerät {device_id} wurde auf dem ausgewählten Gateway nicht gefunden."
     },
     "gateway_address_required": {
-      "message": "Diese Version verbindet sich direkt statt über MQTT mit dem OPUS-Gateway. Gib die Adresse des Gateways ein, um fortzufahren."
+      "message": "Diese Version verbindet sich direkt statt über MQTT mit dem OPUS-Gateway. Gib die Adresse und das Passwort des Gateways ein oder bestätige sie, um fortzufahren."
     },
     "gateway_unavailable": {
       "message": "Das OPUS-Gateway ist nicht erreichbar. Prüfe seine Netzwerkverbindung und versuche es erneut."

@@ -14,20 +14,38 @@ mDNS. The announcement contains no EURID and no credentials, so the
 integration reads `/system/info` of each announced gateway:
 
 - **Configured gateway at a new address:** only while the entry cannot reach
-  its gateway (not loaded, or the gateway does not answer), the entry's
-  credentials are tried at the announced address. If the gateway reports the
-  entry's EURID, the address is updated and the entry reloads. While the
-  gateway answers at its configured address, no credentials are sent to an
-  announcement, because any device in the network can announce the service.
-- **Entry of the former MQTT setup** (EURID only): the vendor default
-  credentials (`admin`, password = EURID) are tried. On a match the entry gets
-  address and credentials and loads without any input. The same search also
-  runs once when such an entry is set up.
+  its gateway (not loaded, or the gateway does not answer) is the announced
+  address considered. While the gateway answers at its configured address, no
+  credentials are sent to an announcement, because any device in the network
+  can announce the service.
+  - WebUI 2026 entry: the address is tried directly. The pinned certificate
+    stops a device that cannot present it before any credential is sent. If
+    the gateway reports the entry's EURID, the address is updated and the
+    entry reloads.
+  - Entry of the earlier generation (plain HTTP): **Discovered** asks first
+    whether the new address should be used, because its password would travel
+    unencrypted. Only after that confirmation are the credentials sent; if
+    the gateway reports the entry's EURID, the address is updated. Another
+    gateway at that address is offered as a new one.
+- **Entry of the former MQTT setup** (EURID only): handled like an entry of
+  the earlier generation, with the vendor default credentials (`admin`,
+  password = EURID) after the confirmation. When such an entry is set up,
+  the only announced gateway is stored as its address without contacting it,
+  and the re-authentication form asks to confirm address and password.
 - **New gateway:** offered under **Discovered** with its address; the user
   enters the password.
 
 Discovery only reads `/system/info`; it sends no radio telegram. IPv6-only
 announcements are ignored.
+
+When a gateway is added by hand, the integration first asks the HTTPS port
+without credentials whether a WebUI 2026 gateway answers (port 443 when the
+default port 8080 is entered). Only a clear answer that none is there (the
+connection is refused, the port speaks no TLS, or another answer comes back)
+lets the password go over plain HTTP to a gateway of the earlier generation.
+A timeout, a lost connection or an unreadable certificate ends with
+"cannot connect" instead, so a disturbed probe never sends the password
+unencrypted.
 
 ## Updates and availability
 
