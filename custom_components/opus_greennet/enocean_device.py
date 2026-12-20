@@ -265,6 +265,20 @@ class LinkedDevice:
 
 
 @dataclass(frozen=True, slots=True)
+class LinkTableCapacity:
+    """Size and used entries of a device's link tables, as last read.
+
+    Read only on request; None where the gateway gave no usable number.
+    """
+
+    inbound_max_size: int | None = None
+    inbound_current_length: int | None = None
+    outbound_max_size: int | None = None
+    outbound_current_length: int | None = None
+    read_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class LinkTables:
     """What a device listens to (inbound) and reports to (outbound).
 
@@ -333,6 +347,9 @@ class EnOceanDevice:
     )
     # Gateway profile read at setup; None means the EEP tables decide.
     profile: DeviceProfile | None = field(default=None, repr=False, compare=False)
+    # Capacity of the link tables. Runtime state, a device list keeps it; None
+    # until it was read on request.
+    link_table_capacity: LinkTableCapacity | None = None
     # Link tables of the gateway's device list; None until one was read.
     link_tables: LinkTables | None = None
 
@@ -396,6 +413,25 @@ class EnOceanDevice:
         # A list without a table says nothing; it never clears a known one.
         if listed.link_tables is not None:
             self.link_tables = listed.link_tables
+
+    def apply_link_table_capacity(
+        self, tables: Mapping[str, Mapping[str, int]], read_at: datetime
+    ) -> None:
+        """Take a capacity read; a field missing in it keeps the known value."""
+        known = self.link_table_capacity or LinkTableCapacity()
+        inbound = tables.get("inbound", {})
+        outbound = tables.get("outbound", {})
+        self.link_table_capacity = LinkTableCapacity(
+            inbound_max_size=inbound.get("maxSize", known.inbound_max_size),
+            inbound_current_length=inbound.get(
+                "currentLength", known.inbound_current_length
+            ),
+            outbound_max_size=outbound.get("maxSize", known.outbound_max_size),
+            outbound_current_length=outbound.get(
+                "currentLength", known.outbound_current_length
+            ),
+            read_at=read_at,
+        )
 
     def update_reported_settings(self, keys: frozenset[str]) -> None:
         """Take the setting keys of a newer configuration of the device.
