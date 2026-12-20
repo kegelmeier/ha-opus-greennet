@@ -99,6 +99,7 @@ from .const import (
     UNLOCK_NOT_ALLOWED,
     VALUE_UNKNOWN,
     log_eurid,
+    log_text,
 )
 from .discovery import async_gateway_address
 from .enocean_device import DeviceProfile, EnOceanDevice
@@ -1269,9 +1270,9 @@ class OpusGreenNetCoordinator:
         if not was_known:
             _LOGGER.info(
                 "Device discovered: %s (%s) - EEPs: %s - Type: %s",
-                device.friendly_id,
-                device_id,
-                [eep.get("eep") for eep in device.eeps],
+                log_text(device.friendly_id),
+                log_text(device_id),
+                [log_text(eep.get("eep")) for eep in device.eeps],
                 device.entity_type,
             )
             async_dispatcher_send(
@@ -1837,7 +1838,7 @@ class OpusGreenNetCoordinator:
             self.last_cover_runs[key] = run
             _LOGGER.info(
                 "OPUS cover %s channel %s: %s run from %s %% to %s %% took %.1f s",
-                device_id,
+                log_text(device_id),
                 key[1],
                 run.direction,
                 "?" if run.start_position is None else run.start_position,
@@ -1883,7 +1884,7 @@ class OpusGreenNetCoordinator:
         if device is not None and device.expire_switch_estimate(channel_id) and notify:
             _LOGGER.warning(
                 "OPUS device %s channel %s did not confirm its switch state",
-                device_id,
+                log_text(device_id),
                 channel_id,
             )
             self._dispatch_state(device)
@@ -2284,7 +2285,7 @@ class OpusGreenNetCoordinator:
                     # A missing acknowledgement only fails this entity action.
                     _LOGGER.warning(
                         "OPUS device %s did not acknowledge a %s within the timeout",
-                        device_id,
+                        log_text(device_id),
                         "status query" if is_query else "command",
                     )
                 raise
