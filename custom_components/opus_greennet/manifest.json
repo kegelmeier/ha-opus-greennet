@@ -9,6 +9,6 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/kegelmeier/ha-opus-greennet/issues",
   "requirements": [],
-  "version": "1.3.0b3",
+  "version": "1.3.0b4",
   "zeroconf": [{ "type": "_enocean._tcp.local.", "name": "opusshgw*" }]
 }

@@ -2,6 +2,29 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.0b4] - Unreleased
+
+### Before testing gateway deletion
+
+**Deleting a host on the gateway can permanently remove every associated device, including its settings, states and calendars, without another warning from the gateway.** Test only on a disposable setup. Restoring a Home Assistant backup cannot restore those devices on the gateway.
+
+Removing a device in Home Assistant is still local. With write access enabled, a separate notice under **Settings → System → Repairs** offers gateway deletion. Leave the confirmation box unchecked and close the dialog to keep the device. A read-only refusal stops the operation. If the gateway reports a host dependency (3808), a second confirmation is required to remove the group. After an uncertain response, check the gateway before trying again.
+
+### Discovery and reliability
+
+- Confirm a newly discovered address before Home Assistant sends an older gateway’s credentials. For former MQTT entries, verify the suggested address and credentials when prompted.
+- Manual setup stops if HTTPS detection is inconclusive. WebUI 2026 connections keep their certificate checks.
+- Ignore invalid channel indexes, keep gateway identifiers on one log line and use a shared firmware check for learn mode, measurement corrections and link table capacity.
+
+### Read-only diagnostics
+
+- The optional **Transmit modes** sensor shows the switches reported for each function. It is disabled by default and adds no gateway requests.
+- On firmware 2.1.002 or newer, admins can run `opus_greennet.get_device_link_table_capacity` to see link table size and usage. The action only reads on request. Results also appear in diagnostics and the **Wall switch links** attributes.
+
+### Contributors
+
+Thanks to @fubu2k for the gateway removal work, discovery and logging safeguards, channel validation, diagnostics and firmware checks. Thanks to @nlsrchtr for confirming the gateway’s firmware and reconnect behaviour, and @DC-KZaiser for the official gateway documentation.
+
 ## [1.3.0b3] - 2026-12-18
 
 ### Device onboarding
@@ -14,7 +37,7 @@ All notable changes to this project will be documented in this file.
 
 **Reconfigure** and reauthentication now leave the password blank for existing HTTP connections. Enter port 443 and the credentials you use for the gateway’s web interface. If you’re staying on HTTP, re-enter your existing API password when prompted.
 
-[One v1.2.0 installation](https://github.com/kegelmeier/ha-opus-greennet/issues/170#issuecomment-7823307187) kept all 306 entities when switching to HTTPS. Motion events and switching resumed after a gateway reboot. The gateway still reported firmware 1.21.34. Measurement corrections continue to require reported firmware 2.1.002 or newer.
+[One v1.2.0 installation](https://github.com/kegelmeier/ha-opus-greennet/issues/170#issuecomment-7823307187) kept all 306 entities when switching to HTTPS. Motion events and switching resumed after a gateway reboot. The [corrected report](https://github.com/kegelmeier/ha-opus-greennet/issues/170#issuecomment-7883529423) confirms firmware 2.1.002 and API 2.6.9.0 after the WebUI update. Measurement corrections continue to require reported firmware 2.1.002 or newer.
 
 ### Contributors
 
