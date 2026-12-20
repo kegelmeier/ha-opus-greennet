@@ -72,6 +72,7 @@ from .const import (
     LOCAL_CONTROL_EEPS,
     LOCKING_MODE_EEPS,
     LOCKING_MODES,
+    MAX_CHANNEL_ID,
     OPUS_MOTION_DETECTOR_EEPS,
     REPOSITIONING_EEPS,
     ROCKER_2_BUTTON_KEYS,
@@ -930,7 +931,7 @@ class EnOceanDevice:
 
     def _parse_channel_id(self, value: object) -> int | None:
         """Reject malformed channel selectors instead of updating channel zero."""
-        return self._parse_integer(value, minimum=0)
+        return self._parse_integer(value, minimum=0, maximum=MAX_CHANNEL_ID)
 
     @classmethod
     def _float_reading(

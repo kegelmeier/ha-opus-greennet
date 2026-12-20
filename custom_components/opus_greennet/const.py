@@ -426,6 +426,10 @@ KEY_CHANNEL: Final = "channel"
 # bits, 0x00-0x1D are outputs (0x1E = all, 0x1F = input channel). A gateway
 # profile with a larger channel range is not used for the channel count.
 D2_01_MAX_OUTPUT_CHANNEL: Final = 0x1D
+# Highest channel index the integration stores: the largest value of the
+# five-bit EEP channel field. Every index becomes an ``EnOceanChannel``, so a
+# larger index from the gateway (faulty or forged) is dropped instead.
+MAX_CHANNEL_ID: Final = 0x1F
 KEY_LOCAL_CONTROL: Final = "localControl"
 KEY_ENERGY: Final = "energy"
 KEY_POWER: Final = "power"

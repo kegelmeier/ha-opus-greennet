@@ -38,6 +38,7 @@ from .const import (
     KEY_VERTICAL_MOVEMENT_TIME,
     KNOWN_STATE_KEYS,
     LOCKING_MODES,
+    MAX_CHANNEL_ID,
     REMAN_SESSION_RESULTS,
     REMAN_SESSION_RORG,
     REMAN_STATES,
@@ -188,7 +189,7 @@ def channel_from_functions(functions: Sequence[WireFunction]) -> int | None:
         if function.get("key") != KEY_CHANNEL:
             continue
         value = EnOceanDevice._parse_number(
-            function.get("value"), minimum=0, integer=True
+            function.get("value"), minimum=0, maximum=MAX_CHANNEL_ID, integer=True
         )
         return int(value) if value is not None else None
     return 0
@@ -197,7 +198,10 @@ def channel_from_functions(functions: Sequence[WireFunction]) -> int | None:
 def function_channel(function: WireFunction, default: int | None) -> int | None:
     """Return the channel a single function refers to."""
     channel = EnOceanDevice._parse_number(
-        function.get("channel", default), minimum=0, integer=True
+        function.get("channel", default),
+        minimum=0,
+        maximum=MAX_CHANNEL_ID,
+        integer=True,
     )
     return int(channel) if channel is not None else None
 
