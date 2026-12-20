@@ -44,7 +44,13 @@ from .const import (
     REPEATER_EEPS,
     RWM_EEP,
 )
-from .enocean_device import DeviceProfile, EnOceanDevice, LinkedDevice, LinkTables
+from .enocean_device import (
+    DeviceProfile,
+    EnOceanDevice,
+    LinkedDevice,
+    LinkTables,
+    TransmitMode,
+)
 from .wire import WireFunction, WireMapping, as_object, object_items
 
 if TYPE_CHECKING:
@@ -396,6 +402,32 @@ def link_tables(data: WireMapping) -> LinkTables | None:
     return LinkTables(
         inbound=_linked_devices(inbound), outbound=_linked_devices(outbound)
     )
+
+
+def transmit_modes(data: WireMapping) -> tuple[TransmitMode, ...] | None:
+    """Read the switches per function of a device object's ``transmitModes``.
+
+    Entries without a function key or without any switch are skipped, such as
+    the value-only slots of the OPUS RWM. None means that no modes were listed
+    (unknown). A single missing switch stays unknown as well.
+    """
+
+    def switch(entry: WireMapping, key: str) -> bool | None:
+        value = entry.get(key)
+        return value if isinstance(value, bool) else None
+
+    modes: list[TransmitMode] = []
+    for entry in object_items(data.get("transmitModes")):
+        key = entry.get("key")
+        if not isinstance(key, str) or not key:
+            continue
+        on_connect = switch(entry, "transmitOnConnect")
+        on_event = switch(entry, "transmitOnEvent")
+        on_duplicate = switch(entry, "transmitOnDuplicate")
+        if on_connect is None and on_event is None and on_duplicate is None:
+            continue
+        modes.append(TransmitMode(key, on_connect, on_event, on_duplicate))
+    return tuple(modes) or None
 
 
 # Stands in for the gateway's own EURID in link tables. The outbound list names

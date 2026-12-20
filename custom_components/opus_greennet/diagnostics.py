@@ -261,6 +261,12 @@ async def async_get_config_entry_diagnostics(
                 "dbm": device.dbm,
                 "last_command_error": device.last_command_error,
                 "link_tables": _link_tables(device.link_tables),
+                # None while the gateway listed none.
+                "transmit_modes": (
+                    None
+                    if device.transmit_modes is None
+                    else [asdict(mode) for mode in device.transmit_modes]
+                ),
                 "channels": {
                     channel_id: asdict(channel)
                     for channel_id, channel in device.channels.items()
