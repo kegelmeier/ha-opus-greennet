@@ -1363,6 +1363,7 @@ class OpusGreenNetCoordinator:
             dbm=EnOceanDevice._parse_integer(data.get("dbm")),
             reman_state=protocol.reman_state(data),
             link_tables=protocol.link_tables(data),
+            transmit_modes=protocol.transmit_modes(data),
             settings_read_at=protocol.configuration_read_time(data),
             reported_settings=protocol.configuration_keys(data),
         )

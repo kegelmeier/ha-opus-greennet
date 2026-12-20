@@ -294,6 +294,9 @@
       "wall_switch_links": {
         "name": "Wall switch links"
       },
+      "transmit_modes": {
+        "name": "Transmit modes"
+      },
       "illuminance": {
         "name": "Illuminance"
       },

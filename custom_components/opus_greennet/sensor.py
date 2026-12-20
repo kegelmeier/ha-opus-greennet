@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
+from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Any, Final
 
@@ -344,6 +345,14 @@ async def async_setup_entry(
         # by default), for every device.
         entities.append(
             OpusGreenNetRemanStateSensor(coordinator, eag_id, gateway_device_id, device)
+        )
+
+        # The transmit switches per function the gateway lists (diagnostic,
+        # disabled by default), for every device.
+        entities.append(
+            OpusGreenNetTransmitModesSensor(
+                coordinator, eag_id, gateway_device_id, device
+            )
         )
 
         # The device ID (EURID) as text, for every device (diagnostic).
@@ -854,6 +863,46 @@ class OpusGreenNetRemanStateSensor(OpusGreenNetBaseSensor):
             "last_session_dbm": session.dbm,
             "last_session_end": session.ended_at,
         }
+
+
+class OpusGreenNetTransmitModesSensor(OpusGreenNetBaseSensor):
+    """For how many functions the gateway lists transmit modes (read only).
+
+    The attribute ``functions`` holds the three switches of each function as
+    the device list gives them. Nothing is requested for the sensor.
+    """
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(
+        self,
+        coordinator: OpusGreenNetCoordinator,
+        eag_id: str,
+        gateway_device_id: str,
+        device: EnOceanDevice,
+    ) -> None:
+        """Initialize the transmit modes sensor."""
+        super().__init__(
+            coordinator,
+            eag_id,
+            gateway_device_id,
+            device,
+            "transmit_modes",
+            "transmit_modes",
+        )
+        self._attr_entity_registry_enabled_default = False
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the number of functions, unknown until modes were listed."""
+        modes = self._device.transmit_modes
+        return None if modes is None else len(modes)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, object] | None:
+        """Return the switches of each function (None: not listed)."""
+        modes = self._device.transmit_modes
+        return None if modes is None else {"functions": [asdict(m) for m in modes]}
 
 
 class OpusGreenNetSettingsReadSensor(OpusGreenNetBaseSensor):

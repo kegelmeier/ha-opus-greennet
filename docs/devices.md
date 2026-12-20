@@ -697,6 +697,15 @@ battery percentage is invented when the gateway publishes none.
   are. The attributes are kept in memory only (empty after a reload or
   restart). That format is documented for gateway firmware 2.1.002 and newer;
   firmware 1.21.x was not checked.
+- Every device also has a diagnostic **Transmit modes** sensor (disabled by
+  default): the number of functions for which the device list has
+  `transmitModes`. Its attribute `functions` lists the switches
+  `transmit_on_connect`, `transmit_on_event` and `transmit_on_duplicate` of
+  each function, and the downloaded diagnostics show the same list. A switch
+  the gateway does not list is empty (`null`), and a device without such a list
+  stays unknown. The values come from the device list the integration reads
+  anyway; nothing is requested for them and they cannot be changed here. The
+  vendor documentation names the switches without explaining them.
 - Actuators whose device list contains a link table also have a diagnostic
   **Wall switch links** sensor (disabled by default): the number of wall
   switches the actuator listens to. The sensor appears as soon as the gateway

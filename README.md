@@ -69,6 +69,8 @@ Every device also has a diagnostic **Last seen** time, and the gateway's own
 device shows when it started (**Uptime**). Signal strength and Last seen are
 disabled by default because they change with every telegram; enable them where
 you need them.
+A **Transmit modes** sensor (also disabled by default, read only) shows the
+gateway's transmit switches per function.
 
 The gateway's device information shows its **serial number** (as reported by
 `/system/info`, not the EURID). Further diagnostic sensors show the

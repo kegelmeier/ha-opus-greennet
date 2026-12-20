@@ -289,6 +289,19 @@ class RemanSession:
     ended_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class TransmitMode:
+    """The transmit switches the gateway lists for one function of a device.
+
+    None stands for a switch the gateway does not list.
+    """
+
+    key: str
+    transmit_on_connect: bool | None
+    transmit_on_event: bool | None
+    transmit_on_duplicate: bool | None
+
+
 @dataclass
 class EnOceanDevice:
     """Represents an EnOcean device from the gateway."""
@@ -335,6 +348,8 @@ class EnOceanDevice:
     profile: DeviceProfile | None = field(default=None, repr=False, compare=False)
     # Link tables of the gateway's device list; None until one was read.
     link_tables: LinkTables | None = None
+    # Transmit modes of the gateway's device list; None until some were read.
+    transmit_modes: tuple[TransmitMode, ...] | None = None
 
     # Fields a gateway device list owns. ``apply_listed_metadata`` replaces
     # them in place; every other field is runtime state of this integration
@@ -352,6 +367,7 @@ class EnOceanDevice:
         "reman_state",
         "dbm",
         "link_tables",
+        "transmit_modes",
     )
 
     def apply_listed_metadata(
@@ -396,6 +412,9 @@ class EnOceanDevice:
         # A list without a table says nothing; it never clears a known one.
         if listed.link_tables is not None:
             self.link_tables = listed.link_tables
+        # Nor does a list without transmit modes.
+        if listed.transmit_modes is not None:
+            self.transmit_modes = listed.transmit_modes
 
     def update_reported_settings(self, keys: frozenset[str]) -> None:
         """Take the setting keys of a newer configuration of the device.

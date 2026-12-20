@@ -450,9 +450,16 @@ No credentials, device addresses or serial numbers belong in this document.
 - The profiles define these switches per function (their values are not
   readable in the gateway software). **[Assumption]** Whether and how the stream applies them, and how
   they relate to the `duplicates` parameter, is not proven.
-- The integration reads `transmitModes` only for the two RWM value slots
-  (section 7, `protocol.rwm_transmit_modes`); it does not evaluate the button
-  flags. **[Code][Test]**
+- The integration reads state from `transmitModes` only for the two RWM value
+  slots (section 7, `protocol.rwm_transmit_modes`). The switches are shown read
+  only as a diagnostic sensor and in the diagnostics download
+  (`protocol.transmit_modes`); they never influence events or state. A missing
+  switch stays unknown, and a list without switches keeps the known ones.
+  **[Code][Test]**
+- The vendor's REST documentation (firmware 2.1.002 or newer, sections 5.4 and
+  5.5) lists the same three Boolean switches in the device object without
+  explaining them. When writing, a missing switch counts as `false`; the
+  integration never writes them.
 
 ### 13.4 `deviceHealth`
 

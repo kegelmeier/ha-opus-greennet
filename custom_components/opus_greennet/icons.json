@@ -126,6 +126,9 @@
       "wall_switch_links": {
         "default": "mdi:link-variant"
       },
+      "transmit_modes": {
+        "default": "mdi:access-point-network"
+      },
       "gateway_eurid": {
         "default": "mdi:identifier"
       },

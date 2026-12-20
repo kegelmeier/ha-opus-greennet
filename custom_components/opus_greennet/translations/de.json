@@ -294,6 +294,9 @@
       "wall_switch_links": {
         "name": "Wandtaster-Verknüpfungen"
       },
+      "transmit_modes": {
+        "name": "Übertragungsmodi"
+      },
       "illuminance": {
         "name": "Beleuchtungsstärke"
       },
