@@ -478,6 +478,29 @@ class TestUpdateFromTelegram:
         assert 0 not in dev.channels or dev.channels[0].is_on is False
         assert dev.channels[1].is_on is True
 
+    def test_channel_index_beyond_the_eep_field_creates_no_channel(self, make_telegram):
+        """A channel index above the 5-bit EEP field is dropped, not stored."""
+        dev = self._device()
+        dev.update_from_telegram(
+            make_telegram(
+                [
+                    {"key": "switch", "value": "on", "channel": index}
+                    for index in (31, 32, 1000, 10**6)
+                ]
+            )
+        )
+        dev.update_from_telegram(
+            make_telegram(
+                [
+                    {"key": "switch", "value": "on"},
+                    {"key": "channel", "value": "4096"},
+                ]
+            )
+        )
+
+        assert max(dev.channels) == 31
+        assert dev.channels[31].is_on is True
+
     def test_mixed_embedded_channels_update_independently(self, make_telegram):
         """One telegram can report separate functions for different channels."""
         dev = self._device()
