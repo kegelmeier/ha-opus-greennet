@@ -64,7 +64,9 @@ def test_channel_from_functions(functions: list[dict], expected: int) -> None:
     assert protocol.channel_from_functions(functions) == expected
 
 
-@pytest.mark.parametrize("channel", [-1, True, "NaN", "inf", "1.5", None, "one"])
+@pytest.mark.parametrize(
+    "channel", [-1, True, "NaN", "inf", "1.5", None, "one", 32, "1000000"]
+)
 def test_malformed_channel_selector_is_not_channel_zero(channel: object) -> None:
     assert protocol.channel_from_functions([{"key": "channel", "value": channel}]) is (
         None
@@ -81,6 +83,9 @@ def test_malformed_channel_selector_is_not_channel_zero(channel: object) -> None
         ({"key": "switch", "value": "on"}, None, None),
         ({"key": "switch", "value": "on", "channel": -1}, 0, None),
         ({"key": "switch", "value": "on", "channel": None}, 0, None),
+        ({"key": "switch", "value": "on", "channel": 31}, 0, 31),
+        ({"key": "switch", "value": "on", "channel": 32}, 0, None),
+        ({"key": "switch", "value": "on", "channel": "1000000"}, 0, None),
     ],
 )
 def test_function_channel(function: dict, default: int | None, expected) -> None:
