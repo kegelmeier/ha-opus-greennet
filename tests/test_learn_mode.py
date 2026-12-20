@@ -92,6 +92,8 @@ def timers(monkeypatch: pytest.MonkeyPatch) -> list[tuple[float, Callable[..., A
         ("1.21.34", True),
         ("1.20.99", False),
         ("1.18.6", False),
+        ("1.21.20250731", True),
+        (f"OPUS-GW v{'9' * 5000}.1.2", False),
         ("OPUS-GW test", False),
         ("", False),
         (None, False),
