@@ -466,7 +466,11 @@ show `opening` / `closing` while travelling instead of jumping to the target:
   25-second full travel the UI shows movement for up to 30 seconds and checks
   the status at 40 and 50 seconds.
 - Without feedback, the target becomes the assumed position when the estimate
-  ends. Covers without a configured travel time just show the reported state.
+  ends. Covers without a configured travel time show the target at once.
+- If no position report arrives within another 30 seconds (120 seconds after the
+  command without a configured travel time), the last reported position is
+  shown again. The integration logs a warning if that changes the position.
+  Nothing is sent again.
 
 **Tilt.** Tilt controls are hidden when the gateway reports `rotationTime` as `0`
 or `noRotation` (plain roller shutters). Without a valid rotation time, tilt

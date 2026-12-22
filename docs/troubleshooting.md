@@ -196,7 +196,8 @@ Useful fields:
   large lengthens the blind's own run, the travel estimate and the last run time,
   and may delay reactions to a wall switch.
 - `position_origin` (covers, per channel): `device list`, `reported`,
-  `estimated` or `assumed` (the travel estimate ended without a report).
+  `estimated`, `assumed` (the travel estimate ended without a report) or
+  `restored` (last reported position after an unconfirmed command).
 - The profile source of every D2-01 device (gateway profile or EEP table).
 
 ## Debug logging

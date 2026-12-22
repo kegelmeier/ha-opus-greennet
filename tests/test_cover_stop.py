@@ -69,7 +69,7 @@ async def test_stop_wire_command_waits_for_ack_then_queries_same_channel(
 
         radio.respond({"header": {"httpStatus": status}})
         await task
-        assert [delay for delay, _ in reconciliation_timers] == [5, 20]
+        assert [delay for delay, _ in reconciliation_timers] == [5, 20, 120]
         assert device_channel.position == 42
         assert KEY_STOP not in KNOWN_STATE_KEYS
 
@@ -83,7 +83,9 @@ async def test_stop_wire_command_waits_for_ack_then_queries_same_channel(
             assert body == {
                 "state": {"functions": [*selector, {"key": "query", "value": "status"}]}
             }
-        assert len(reconciliation_timers) == 2
+        assert len(reconciliation_timers) == 3
+        # Nothing was estimated, so the expiry changes nothing.
+        assert device_channel.position == 42
     finally:
         if not task.done():
             task.cancel()
