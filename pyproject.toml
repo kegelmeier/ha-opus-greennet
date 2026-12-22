@@ -23,7 +23,30 @@ target-version = "py314"
 line-length = 88
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP"]
+select = [
+  "E", "F", "I", "UP", "W",
+  # The rule groups below follow Home Assistant core. They apply to the
+  # integration only; tests and scripts keep the first row (see below).
+  "ASYNC", "B", "BLE", "C4", "D", "G", "LOG", "PERF", "PGH", "PIE",
+  "RUF", "S", "SIM", "T20", "TRY004", "TRY300",
+]
+ignore = [
+  "D203",  # D211 (no blank line before a class docstring) is used instead
+  "D213",  # D212 (summary on the first docstring line) is used instead
+  # The client and the radio queue take a timeout parameter on purpose: the
+  # caller chooses it per request (RECOM_TIMEOUT, REQUEST_TIMEOUT).
+  "ASYNC109",
+  # Home Assistant declares list-valued entity attributes (_attr_options)
+  # on the class; they are never mutated.
+  "RUF012",
+  # assert narrows optional flow state for the type checker after a step
+  # that has set it; no runtime decision depends on it.
+  "S101",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ASYNC", "B", "BLE", "C4", "D", "G", "LOG", "PERF", "PGH", "PIE", "RUF", "S", "SIM", "T20", "TRY"]
+"script/**" = ["ASYNC", "B", "BLE", "C4", "D", "G", "LOG", "PERF", "PGH", "PIE", "RUF", "S", "SIM", "T20", "TRY"]
 
 [tool.mypy]
 python_version = "3.14"

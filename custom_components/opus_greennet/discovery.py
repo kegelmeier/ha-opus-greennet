@@ -118,13 +118,13 @@ async def async_local_networks(hass: HomeAssistant) -> tuple[IPNetwork, ...]:
         for adapter in await network.async_get_adapters(hass):
             if not adapter["enabled"]:
                 continue
-            for configured in (*adapter["ipv4"], *adapter["ipv6"]):
-                networks.append(
-                    ipaddress.ip_network(
-                        f"{configured['address']}/{configured['network_prefix']}",
-                        strict=False,
-                    )
+            networks.extend(
+                ipaddress.ip_network(
+                    f"{configured['address']}/{configured['network_prefix']}",
+                    strict=False,
                 )
+                for configured in (*adapter["ipv4"], *adapter["ipv6"])
+            )
     return tuple(networks)
 
 
