@@ -675,8 +675,9 @@ def test_position_estimate_of_a_replaced_channel_is_dropped(make_device):
     assert device.channels[0].position == 50
 
 
+@pytest.mark.parametrize("early_report", [None, "angle", "position"])
 async def test_expiry_keeps_a_status_check_that_waits_for_the_radio(
-    motion, radio, timers
+    motion, radio, timers, early_report
 ):
     """The queued check can still correct the restored position."""
     coord, channel, _ = motion
@@ -690,10 +691,18 @@ async def test_expiry_keeps_a_status_check_that_waits_for_the_radio(
     second[1](None)
     expiry[1](None)
     assert channel.position == 100
+    if early_report:
+        # A tilt report on the same channel cannot confirm the position.
+        receive_feedback(coord, [{"key": early_report, "value": 45}])
     radio.auto_respond = True
     radio.respond()
     await blocker
     await asyncio.gather(*coord._tasks)
+    if early_report == "position":
+        assert len(radio.sent) == 2
+        assert channel.position == 45
+        assert ("DEV1", 0) not in coord._pending_reconciliation_fields
+        return
     assert radio.functions()[-1] == [{"key": "query", "value": "status"}]
     assert len(radio.sent) == 3
     receive_feedback(coord, [{"key": "position", "value": 0}])

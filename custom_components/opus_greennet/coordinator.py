@@ -2193,14 +2193,20 @@ class OpusGreenNetCoordinator:
         if (cancel := self._switch_estimate_timeouts.pop(key, None)) is not None:
             cancel()
 
+    def _expire_reconciliation_field(self, key: tuple[str, int], field: str) -> None:
+        # A check waiting for the radio still needs this field. Otherwise
+        # unrelated feedback (e.g. tilt instead of position) can cancel it.
+        if key in self._reconcile_needed:
+            return
+        if expected := self._pending_reconciliation_fields.get(key):
+            expected.discard(field)
+            if not expected:
+                self._cancel_reconciliation_queries(*key)
+
     def _clear_switch_estimate(self, key: tuple[str, int], *, notify: bool) -> None:
         self._cancel_switch_estimate_timeout(key)
+        self._expire_reconciliation_field(key, KEY_SWITCH)
         device_id, channel_id = key
-        if expected := self._pending_reconciliation_fields.get(key):
-            expected.discard(KEY_SWITCH)
-            # A due check still waiting for the radio can correct the state.
-            if not expected and key not in self._reconcile_needed:
-                self._cancel_reconciliation_queries(device_id, channel_id)
         device = self.get_device(device_id)
         if device is not None and device.expire_switch_estimate(channel_id) and notify:
             _LOGGER.warning(
@@ -2228,12 +2234,8 @@ class OpusGreenNetCoordinator:
     def _clear_cover_estimate(self, key: tuple[str, int], *, notify: bool) -> None:
         """Show the last reported position again; nothing is sent."""
         self._cancel_cover_estimate_timeout(key)
+        self._expire_reconciliation_field(key, KEY_POSITION)
         device_id, channel_id = key
-        if expected := self._pending_reconciliation_fields.get(key):
-            expected.discard(KEY_POSITION)
-            # A due check still waiting for the radio can correct the position.
-            if not expected and key not in self._reconcile_needed:
-                self._cancel_reconciliation_queries(device_id, channel_id)
         device = self.get_device(device_id)
         if device is None or not device.expire_cover_estimate(channel_id):
             return
