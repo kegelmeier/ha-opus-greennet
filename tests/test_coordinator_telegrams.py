@@ -542,9 +542,10 @@ def test_mixed_rotation_and_position_telegram_still_reconciles_movement(
     assert device.channels[0].position == 70
     cancel.assert_called_once()
     if direction == "to":
-        assert [call.args[1] for call in call_later.call_args_list] == list(
-            OUTBOUND_STATE_RECONCILIATION_DELAYS
-        )
+        assert [call.args[1] for call in call_later.call_args_list] == [
+            *OUTBOUND_STATE_RECONCILIATION_DELAYS,
+            120,
+        ]
         assert device.last_command_error == "previous movement failed"
     else:
         call_later.assert_not_called()
@@ -572,9 +573,10 @@ def test_outbound_cover_position_starts_travel_estimate(coord, dispatch) -> None
     assert channel.movement == "closing"
     assert ("DEV1", 0) in coord._cover_movements
     delays = [call.args[1] for call in call_later.call_args_list]
-    # Travel (half of 40 s) + grace, then status checks after the estimate.
+    # Travel (half of 40 s) + grace, then status checks and the expiry of an
+    # unconfirmed position after the estimate.
     assert delays[0] == pytest.approx(25.0)
-    assert delays[1:] == pytest.approx([35.0, 45.0], abs=0.5)
+    assert delays[1:] == pytest.approx([35.0, 45.0, 55.0], abs=0.5)
 
     # Position feedback ends the estimate.
     coord._handle_telegram(_telegram([{"key": "position", "value": 50}]))

@@ -359,6 +359,10 @@ class EnOceanDevice:
     _switch_estimates: dict[int, tuple[EnOceanChannel, bool | None]] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
+    # Channel identity and position before the first unconfirmed cover command.
+    _cover_estimates: dict[int, tuple[EnOceanChannel, int | None]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
     # Gateway profile read at setup; None means the EEP tables decide.
     profile: DeviceProfile | None = field(default=None, repr=False, compare=False)
     # Capacity of the link tables. Runtime state, a device list keeps it; None
@@ -904,6 +908,24 @@ class EnOceanDevice:
         """Assume an acknowledged OPUS position (0 = open); return whether applied."""
         if (channel := self._estimate_channel(snapshot)) is None:
             return False
+        self.set_cover_estimate(channel, position)
+        return True
+
+    def set_cover_estimate(self, channel: EnOceanChannel, position: int | None) -> None:
+        """Show an unconfirmed position and remember the last reported one."""
+        previous = self._cover_estimates.get(channel.channel_id)
+        if previous is None or previous[0] is not channel:
+            self._cover_estimates[channel.channel_id] = (channel, channel.position)
+        channel.position = position
+
+    def expire_cover_estimate(self, channel_id: int) -> bool:
+        """Restore the last reported position; return whether it differs."""
+        previous = self._cover_estimates.pop(channel_id, None)
+        if previous is None:
+            return False
+        channel, position = previous
+        if self.channels.get(channel_id) is not channel or channel.position == position:
+            return False
         channel.position = position
         return True
 
@@ -1197,9 +1219,14 @@ class EnOceanDevice:
             elif key == KEY_POSITION:
                 # D2-05 reports "unknown" while a blind moves; the last known
                 # position stays until the end report.
-                channel.position = self._integer_reading(
-                    channel.position, value, 0, 100
-                )
+                position = self._parse_integer(value, minimum=0, maximum=100)
+                if position is None:
+                    continue
+                if outbound:
+                    self.set_cover_estimate(channel, position)
+                else:
+                    self._cover_estimates.pop(channel_id, None)
+                    channel.position = position
 
             elif key == KEY_ANGLE:
                 channel.angle = self._integer_reading(channel.angle, value, 0, 100)

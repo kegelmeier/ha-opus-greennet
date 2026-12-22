@@ -56,7 +56,7 @@ async def test_full_travel_keeps_reported_position_until_fallback(motion, timers
     assert channel.position == 100
     assert entity.is_opening is True
     assert entity.state == "opening"
-    assert [delay for delay, _, _ in timers] == [32, 42, 52]
+    assert [delay for delay, _, _ in timers] == [32, 42, 52, 62]
     timers[0][1](None)
     assert entity.is_opening is False
     assert entity.state == "open"
@@ -82,10 +82,10 @@ async def test_repeated_target_keeps_reported_position_and_original_deadline(mot
 @pytest.mark.parametrize(
     "start,target,direction,delays",
     [
-        (None, 0, "opening", [32, 42, 52]),
-        (None, 100, "closing", [32, 42, 52]),
-        (80, 20, "opening", [20, 30, 40]),
-        (20, 80, "closing", [20, 30, 40]),
+        (None, 0, "opening", [32, 42, 52, 62]),
+        (None, 100, "closing", [32, 42, 52, 62]),
+        (80, 20, "opening", [20, 30, 40, 50]),
+        (20, 80, "closing", [20, 30, 40, 50]),
     ],
 )
 async def test_partial_and_unknown_start_travel(
@@ -123,7 +123,7 @@ async def test_retarget_uses_elapsed_estimate_and_cancels_old_timer(motion, time
     await coord.async_set_cover_position("DEV1", 100)
     assert channel.movement == "closing"
     assert all(cancel.called for _, _, cancel in old)
-    assert [delay for delay, _, _ in timers[3:]] == [19.5, 29.5, 39.5]
+    assert [delay for delay, _, _ in timers[4:]] == [19.5, 29.5, 39.5, 49.5]
     replacement = coord._cover_movements["DEV1", 0]
     old[0][1](None)
     assert coord._cover_movements["DEV1", 0] is replacement
@@ -139,7 +139,7 @@ async def test_late_outbound_echo_does_not_finish_or_extend_movement(motion, tim
     assert channel.position == 100
     assert coord._cover_movements["DEV1", 0] is movement
     assert movement.ends_at == 132
-    assert [delay for delay, _, _ in timers[-2:]] == [39, 49]
+    assert [delay for delay, _, _ in timers[-3:]] == [39, 49, 59]
 
 
 async def test_numeric_feedback_ends_estimate_and_reconciliation(motion, timers):
@@ -190,11 +190,13 @@ async def test_stop_clears_motion_before_ack_and_preserves_stop_protocol(
     await radio.wait_sent(2)
     assert channel.movement is None
     assert channel.position == 100  # Stop does not invent a final position.
-    assert all(cancel.called for _, _, cancel in old)
+    # The expiry of the first command stays until the stop is acknowledged.
+    assert [cancel.called for _, _, cancel in old] == [True, True, True, False]
     assert radio.functions()[-1] == [{"key": "stop", "value": "true"}]
     radio.respond()
     await task
-    assert [delay for delay, _, _ in timers[-2:]] == [5, 20]
+    assert old[-1][2].called
+    assert [delay for delay, _, _ in timers[-3:]] == [5, 20, 120]
 
 
 async def test_rejected_command_does_not_clear_another_channels_motion(
@@ -239,7 +241,7 @@ async def test_unconfigured_covers_keep_existing_behavior(motion, timers, config
     await entity.async_open_cover()
     assert channel.position == 0
     assert entity.is_opening is None
-    assert [delay for delay, _, _ in timers] == [5, 20]
+    assert [delay for delay, _, _ in timers] == [5, 20, 120]
 
 
 @pytest.mark.parametrize(
@@ -300,10 +302,12 @@ async def test_retarget_cancels_old_queries_before_ack(motion, radio, timers):
     task = asyncio.create_task(coord.async_set_cover_position("DEV1", 100))
     await radio.wait_sent(2)
     assert channel.movement == "closing"
-    assert all(cancel.called for _, _, cancel in old)
+    # The expiry of the first command stays until the new one is acknowledged.
+    assert [cancel.called for _, _, cancel in old] == [True, True, True, False]
     radio.respond()
     await task
-    assert [delay for delay, _, _ in timers[-2:]] == [27, 37]
+    assert old[-1][2].called
+    assert [delay for delay, _, _ in timers[-3:]] == [27, 37, 47]
 
 
 async def test_queued_target_starts_only_when_sent(motion, radio, timers):
@@ -356,7 +360,7 @@ async def test_feedback_and_native_commands_are_channel_scoped(motion, timers):
     )
     assert other.movement == "opening"
     assert other.position == 100
-    assert [delay for delay, _, _ in timers[-3:]] == [47, 57, 67]
+    assert [delay for delay, _, _ in timers[-4:]] == [47, 57, 67, 77]
     receive_feedback(
         coord,
         [
@@ -373,7 +377,7 @@ async def test_feedback_and_native_commands_are_channel_scoped(motion, timers):
 async def test_delayed_queries_are_sent_after_fallback(motion, radio, timers):
     coord, channel, clock = motion
     await coord.async_set_cover_position("DEV1", 0)
-    movement, first, second = timers[:]
+    movement, first, second, _ = timers
     clock[0] = 130
     movement[1](None)
     assert channel.movement is None
@@ -431,7 +435,7 @@ async def test_short_travel_waits_for_ack_before_assuming_target(
     else:
         await task
         assert channel.position == 0
-        assert [delay for delay, _, _ in timers[-2:]] == [10, 20]
+        assert [delay for delay, _, _ in timers[-3:]] == [10, 20, 30]
     assert channel.movement is None
     assert not coord._cover_movements
 
@@ -499,3 +503,199 @@ async def test_a_finished_estimate_of_a_removed_device_is_dropped(motion):
     coord._finish_cover_movement("DEV1", 0, movement)
 
     assert ("DEV1", 0) not in coord._cover_movements
+
+
+@pytest.mark.parametrize("initial", [100, None])
+@pytest.mark.parametrize("configured", [None, 0])
+async def test_missed_command_restores_the_reported_position(
+    motion, radio, timers, caplog, initial, configured
+):
+    """A blind that never reports must not keep the commanded target."""
+    coord, channel, _ = motion
+    channel.vertical_movement_time = configured
+    channel.position = initial
+    entity = entity_for(coord)
+    await entity.async_set_cover_position(position=15)
+    assert channel.position == 85
+    assert [delay for delay, _, _ in timers] == [5, 20, 120]
+
+    await fire_timer(coord, timers[0])
+    await fire_timer(coord, timers[1])
+    assert channel.position == 85
+    await fire_timer(coord, timers[2])
+
+    assert channel.position == initial
+    assert "OPUS device DEV1 channel 0 did not confirm its position" in caplog.text
+    assert ("DEV1", 0) not in coord._pending_reconciliation_fields
+    assert coord.position_origin("DEV1", 0) == (None if initial is None else "restored")
+    # The command itself is never sent again.
+    assert_status_queries(radio, 2)
+    assert len(radio.sent) == 3
+    # A late report still wins.
+    receive_feedback(coord, [{"key": "position", "value": 85}])
+    assert channel.position == 85
+    assert coord.position_origin("DEV1", 0) == "reported"
+
+
+async def test_missed_command_with_travel_time_restores_after_the_checks(
+    motion, timers
+):
+    coord, channel, _ = motion
+    await entity_for(coord).async_open_cover()
+    assert [delay for delay, _, _ in timers] == [32, 42, 52, 62]
+    await fire_timer(coord, timers[0])
+    assert channel.position == 0
+    assert coord.position_origin("DEV1", 0) == "assumed"
+    await fire_timer(coord, timers[3])
+    assert channel.position == 100
+    assert coord.position_origin("DEV1", 0) == "restored"
+
+
+async def test_foreign_command_without_report_is_restored(motion, timers):
+    coord, channel, _ = motion
+    channel.vertical_movement_time = None
+    command_echo(coord, [{"key": "position", "value": 40}])
+    assert channel.position == 40
+    await fire_timer(coord, timers[-1])
+    assert channel.position == 100
+
+
+async def test_retarget_restarts_the_timeout_and_keeps_the_reported_position(
+    motion, timers
+):
+    coord, channel, _ = motion
+    channel.vertical_movement_time = None
+    entity = entity_for(coord)
+    await entity.async_set_cover_position(position=15)
+    _, old_expiry, cancel = timers[-1]
+    await entity.async_set_cover_position(position=60)
+    assert cancel.called
+    old_expiry(None)
+    assert channel.position == 40
+    await fire_timer(coord, timers[-1])
+    assert channel.position == 100
+
+
+async def test_rejected_retarget_still_expires_the_first_estimate(
+    motion, radio, timers
+):
+    coord, channel, _ = motion
+    channel.vertical_movement_time = None
+    entity = entity_for(coord)
+    await entity.async_set_cover_position(position=15)
+    expiry = timers[-1]
+    radio.response = {"header": {"httpStatus": 400}}
+    with pytest.raises(HomeAssistantError):
+        await entity.async_set_cover_position(position=60)
+    assert channel.position == 85
+    await fire_timer(coord, expiry)
+    assert channel.position == 100
+
+
+async def test_position_report_cancels_only_its_own_channels_timeout(motion, timers):
+    coord, first, _ = motion
+    second = coord.devices["DEV1"].get_or_create_channel(1)
+    first.vertical_movement_time = None
+    second.position = 100
+    command_echo(coord, [{"key": "position", "value": 40, "channel": 0}])
+    first_expiry = timers[-1]
+    command_echo(coord, [{"key": "position", "value": 40, "channel": 1}])
+    second_expiry = timers[-1]
+    receive_feedback(coord, [{"key": "position", "value": 40, "channel": 1}])
+    assert second_expiry[2].called
+    await fire_timer(coord, first_expiry)
+    assert first.position == 100
+    assert second.position == 40
+
+
+async def test_unknown_report_keeps_the_timeout(motion, timers):
+    coord, channel, _ = motion
+    channel.vertical_movement_time = None
+    await entity_for(coord).async_open_cover()
+    receive_feedback(coord, [{"key": "position", "value": "unknown"}])
+    assert channel.position == 0
+    await fire_timer(coord, timers[-1])
+    assert channel.position == 100
+
+
+async def test_command_to_the_reported_position_expires_silently(
+    motion, timers, caplog
+):
+    """The gateway may not repeat an unchanged value; nothing was wrong."""
+    coord, channel, _ = motion
+    channel.vertical_movement_time = None
+    entity = entity_for(coord)
+    await entity.async_close_cover()
+    await fire_timer(coord, timers[-1])
+    assert channel.position == 100
+    assert "did not confirm" not in caplog.text
+
+
+async def test_tilt_command_starts_no_position_timeout(motion, timers):
+    coord, _, _ = motion
+    await coord.async_set_cover_tilt("DEV1", 30)
+    assert [delay for delay, _, _ in timers] == [5, 20]
+
+
+async def test_expired_position_keeps_a_pending_tilt_check(motion, timers):
+    coord, channel, _ = motion
+    channel.vertical_movement_time = None
+    await entity_for(coord).async_open_cover()
+    await coord.async_set_cover_tilt("DEV1", 30)
+    expiry = next(t for t in timers if t[0] == 120)
+    await fire_timer(coord, expiry)
+    assert channel.position == 100
+    assert coord._pending_reconciliation_fields["DEV1", 0] == {"angle"}
+
+
+@pytest.mark.parametrize("operation", ["disconnect", "remove", "unload"])
+async def test_cleanup_ends_the_position_estimate(motion, timers, operation):
+    coord, channel, _ = motion
+    channel.vertical_movement_time = None
+    await entity_for(coord).async_open_cover()
+    if operation == "disconnect":
+        coord._set_gateway_available(False)
+        assert channel.position == 100
+    elif operation == "remove":
+        coord.async_forget_device("DEV1")
+    else:
+        await coord.async_unload()
+    assert all(cancel.called for _, _, cancel in timers)
+    assert not coord._cover_estimate_timeouts
+
+
+def test_position_estimate_of_a_replaced_channel_is_dropped(make_device):
+    device = make_device("D2-05-02")
+    device.get_or_create_channel().position = 100
+    snapshot = device.snapshot_channel_state(0)
+    assert device.apply_cover_position_estimate(snapshot, 20)
+    device.channels.pop(0)
+    device.get_or_create_channel().position = 50
+    assert device.expire_cover_estimate(0) is False
+    assert device.channels[0].position == 50
+
+
+async def test_expiry_keeps_a_status_check_that_waits_for_the_radio(
+    motion, radio, timers
+):
+    """The queued check can still correct the restored position."""
+    coord, channel, _ = motion
+    await entity_for(coord).async_open_cover()
+    travel, first, second, expiry = timers
+    travel[1](None)
+    radio.auto_respond = False
+    blocker = asyncio.create_task(coord.async_query_device_status("DEV1", 1))
+    await radio.wait_sent(2)
+    first[1](None)
+    second[1](None)
+    expiry[1](None)
+    assert channel.position == 100
+    radio.auto_respond = True
+    radio.respond()
+    await blocker
+    await asyncio.gather(*coord._tasks)
+    assert radio.functions()[-1] == [{"key": "query", "value": "status"}]
+    assert len(radio.sent) == 3
+    receive_feedback(coord, [{"key": "position", "value": 0}])
+    assert channel.position == 0
+    assert ("DEV1", 0) not in coord._pending_reconciliation_fields

@@ -202,6 +202,11 @@ OUTBOUND_STATE_RECONCILIATION_DELAYS = (5.0, 20.0)
 # Give the second radio status check time to return before withdrawing an
 # unconfirmed on/off estimate.
 SWITCH_ESTIMATE_TIMEOUT = 30.0
+# The same for a cover position, counted from the end of the travel estimate.
+COVER_ESTIMATE_TIMEOUT = 30.0
+# Without a configured travel time the end of the run is unknown: a full run
+# must be able to finish and report first.
+COVER_ESTIMATE_TIMEOUT_UNKNOWN_TRAVEL = 120.0
 # The gateway echoes every command it sends as a "to" telegram. The echo of
 # this integration's own command can arrive just after the HTTP
 # acknowledgement; within this time an echo with the same content is not
@@ -685,6 +690,7 @@ class OpusGreenNetCoordinator:
         # A failed status request can stop further checks while the estimate
         # still needs to expire.
         self._switch_estimate_timeouts: dict[tuple[str, int], Callable[[], None]] = {}
+        self._cover_estimate_timeouts: dict[tuple[str, int], Callable[[], None]] = {}
         self._feedback_revisions: dict[tuple[str, int, str], int] = {}
         self._reconciling: set[tuple[str, int]] = set()
         # Channels whose delayed status check is still wanted. A queued
@@ -879,6 +885,8 @@ class OpusGreenNetCoordinator:
             self._cancel_reconciliation_queries(device_id, channel_id)
         for key in list(self._switch_estimate_timeouts):
             self._clear_switch_estimate(key, notify=False)
+        for key in list(self._cover_estimate_timeouts):
+            self._clear_cover_estimate(key, notify=False)
         self._reconcile_needed.clear()
 
     @callback
@@ -1587,7 +1595,8 @@ class OpusGreenNetCoordinator:
         """Return where a channel's current position came from (diagnostics).
 
         ``device list`` (a snapshot), ``reported`` (device report),
-        ``assumed`` (end of a travel estimate) or ``estimated``
+        ``assumed`` (end of a travel estimate), ``restored`` (last reported
+        position after an unconfirmed command) or ``estimated``
         (acknowledged command or a foreign command telegram). None without a
         position. Never used for state, timers or queries.
         """
@@ -1631,6 +1640,9 @@ class OpusGreenNetCoordinator:
         for switch_key in list(self._switch_estimate_timeouts):
             if switch_key[0] == device_id:
                 self._cancel_switch_estimate_timeout(switch_key)
+        for cover_key in list(self._cover_estimate_timeouts):
+            if cover_key[0] == device_id:
+                self._cancel_cover_estimate_timeout(cover_key)
         for key in list(self._feedback_revisions):
             if key[0] == device_id:
                 self._feedback_revisions.pop(key)
@@ -1960,7 +1972,8 @@ class OpusGreenNetCoordinator:
         self._clear_cover_movement(device_id, channel_id, notify=False)
         if device is not None:
             channel = device.get_or_create_channel(channel_id)
-            channel.position = movement.target  # Assumed, not physical feedback.
+            # Assumed, not physical feedback.
+            device.set_cover_estimate(channel, movement.target)
             channel.state_revision += 1
             self._position_origins[(device_id, channel_id)] = (
                 "assumed",
@@ -2018,6 +2031,7 @@ class OpusGreenNetCoordinator:
         for channel_id, fields in confirmed.items():
             if KEY_POSITION in fields:
                 self._clear_cover_movement(device_id, channel_id, notify=False)
+                self._cancel_cover_estimate_timeout((device_id, channel_id))
             for field in fields:
                 key = (device_id, channel_id, field)
                 self._feedback_revisions[key] = self._feedback_revisions.get(key, 0) + 1
@@ -2206,6 +2220,48 @@ class OpusGreenNetCoordinator:
         cancel = async_call_later(self.hass, SWITCH_ESTIMATE_TIMEOUT, expire)
         self._switch_estimate_timeouts[key] = cancel
 
+    def _cancel_cover_estimate_timeout(self, key: tuple[str, int]) -> None:
+        if (cancel := self._cover_estimate_timeouts.pop(key, None)) is not None:
+            cancel()
+
+    def _clear_cover_estimate(self, key: tuple[str, int], *, notify: bool) -> None:
+        """Show the last reported position again; nothing is sent."""
+        self._cancel_cover_estimate_timeout(key)
+        device_id, channel_id = key
+        if expected := self._pending_reconciliation_fields.get(key):
+            expected.discard(KEY_POSITION)
+            # A due check still waiting for the radio can correct the position.
+            if not expected and key not in self._reconcile_needed:
+                self._cancel_reconciliation_queries(device_id, channel_id)
+        device = self.get_device(device_id)
+        if device is None or not device.expire_cover_estimate(channel_id):
+            return
+        position = device.channels[channel_id].position
+        if position is not None:
+            self._position_origins[key] = ("restored", position)
+        if notify:
+            _LOGGER.warning(
+                "OPUS device %s channel %s did not confirm its position",
+                log_text(device_id),
+                channel_id,
+            )
+            self._dispatch_state(device)
+
+    def _schedule_cover_estimate_timeout(self, key: tuple[str, int]) -> None:
+        self._cancel_cover_estimate_timeout(key)
+        delay = COVER_ESTIMATE_TIMEOUT_UNKNOWN_TRAVEL
+        if (movement := self._cover_movements.get(key)) is not None:
+            remaining = max(0.0, movement.ends_at - monotonic())
+            delay = remaining + COVER_ESTIMATE_TIMEOUT
+
+        @callback
+        def expire(_now: datetime) -> None:
+            if self._cover_estimate_timeouts.get(key) is cancel:
+                self._clear_cover_estimate(key, notify=True)
+
+        cancel = async_call_later(self.hass, delay, expire)
+        self._cover_estimate_timeouts[key] = cancel
+
     def _schedule_reconciliation_queries(
         self, device_id: str, channel_id: int, *, fields: set[str] | None = None
     ) -> None:
@@ -2255,6 +2311,8 @@ class OpusGreenNetCoordinator:
             )
         if fields is not None and KEY_SWITCH in fields:
             self._schedule_switch_estimate_timeout(key)
+        if fields is not None and KEY_POSITION in fields:
+            self._schedule_cover_estimate_timeout(key)
 
     async def _async_reconcile_status(self, device_id: str, channel_id: int) -> None:
         if self.get_device(device_id) is None:

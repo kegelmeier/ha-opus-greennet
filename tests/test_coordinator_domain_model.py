@@ -43,6 +43,7 @@ RUNTIME_FIELDS = {
     "last_command_error",
     "channels",
     "_switch_estimates",
+    "_cover_estimates",
     # Gateway profile read at setup; dropped when the announced EEPs change.
     "profile",
     # Size of the link tables, read on request only; a list does not carry it.

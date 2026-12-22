@@ -171,6 +171,12 @@ Home Assistant restores the last reported state and the integration logs a
 warning. A channel with no previous report returns to `unknown`. A later
 report updates the state as usual.
 
+The same applies to a blind position: without a position report Home Assistant
+restores the last reported position 30 seconds after the estimated end of the
+movement, or 120 seconds after the command when the blind has no configured
+travel time. The command is not sent again. If the blind did move and only its
+report was lost, the restored position is wrong until the next report.
+
 If an action is not acknowledged within 10 seconds it fails, but the gateway
 may still execute it: check the physical state before repeating it. Commands
 and configuration writes are never retried automatically.
