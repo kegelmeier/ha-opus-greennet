@@ -725,6 +725,32 @@ async def test_switch_feedback_cancels_only_its_own_timeout(coord, timers, dispa
     assert second.is_on is True
 
 
+async def test_switch_expiry_keeps_a_status_check_that_waits_for_the_radio(
+    coord, radio, timers, dispatched
+):
+    """The queued check can still correct the restored state."""
+    add_device(coord, "D2-01-01", {0: {"is_on": False}})
+    entity = add_entity(coord, dispatched, OpusGreenNetSwitch)
+    await entity.async_turn_on()
+    first, second, expiry = timers
+    radio.auto_respond = False
+    blocker = asyncio.create_task(coord.async_query_device_status("DEV1", 1))
+    await radio.wait_sent(2)
+    first[1](None)
+    second[1](None)
+    expiry[1](None)
+    assert entity.is_on is False
+    radio.auto_respond = True
+    radio.respond()
+    await blocker
+    await asyncio.gather(*coord._tasks)
+
+    assert published_functions(radio)[2:] == [[{"key": "query", "value": "status"}]]
+    feedback(coord, [{"key": "switch", "value": "on"}])
+    assert entity.is_on is True
+    assert ("DEV1", 0) not in coord._pending_reconciliation_fields
+
+
 async def test_gateway_outage_clears_the_switch_estimate(coord, timers, dispatched):
     add_device(coord, "D2-01-01", {0: {"is_on": False}})
     entity = add_entity(coord, dispatched, OpusGreenNetSwitch)
