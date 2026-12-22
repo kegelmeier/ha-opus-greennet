@@ -2198,7 +2198,8 @@ class OpusGreenNetCoordinator:
         device_id, channel_id = key
         if expected := self._pending_reconciliation_fields.get(key):
             expected.discard(KEY_SWITCH)
-            if not expected:
+            # A due check still waiting for the radio can correct the state.
+            if not expected and key not in self._reconcile_needed:
                 self._cancel_reconciliation_queries(device_id, channel_id)
         device = self.get_device(device_id)
         if device is not None and device.expire_switch_estimate(channel_id) and notify:
