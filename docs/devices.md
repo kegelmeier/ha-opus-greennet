@@ -857,6 +857,11 @@ way; remove the integration entry instead.
   follows, because the gateway already deleted it. If the gateway lists the
   device again with the same ID, it becomes available again and the notice
   disappears.
+- A device that is still registered in Home Assistant but missing from the
+  gateway's device list when the integration starts (for example deleted on
+  the gateway while Home Assistant was off) gets the same kind of notice.
+  Nothing is removed; choose **Delete** on the device if you no longer need
+  it. The notice disappears when the gateway lists the device again.
 - When replacing a device, first remove the old one in the OPUS app, then
   delete it in Home Assistant. Automations that reference the old entities are
   not migrated.

@@ -146,6 +146,7 @@ def test_forget_cancels_only_child_work(coordinator, make_device):
         coordinator._pending_reconciliation_fields[device_id, 0] = {"switch"}
         coordinator._reconcile_needed.add((device_id, 0))
         coordinator._feedback_revisions[device_id, 0, "switch"] = 3
+        coordinator._sent_commands[device_id] = [(1.0, frozenset())]
     coordinator.async_forget_device("OLD")
     cancellations["OLD"].assert_called_once()
     cancellations["NEW"].assert_not_called()
@@ -154,6 +155,7 @@ def test_forget_cancels_only_child_work(coordinator, make_device):
     assert list(coordinator._pending_reconciliation_fields) == [("NEW", 0)]
     assert coordinator._reconcile_needed == {("NEW", 0)}
     assert list(coordinator._feedback_revisions) == [("NEW", 0, "switch")]
+    assert list(coordinator._sent_commands) == ["NEW"]
     # Requests already queued for the forgotten child are dropped.
     assert coordinator._device_generations == {"OLD": 1}
 

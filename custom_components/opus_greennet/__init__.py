@@ -462,6 +462,7 @@ async def async_setup_entry(
         _remove_daily_read_entities(hass, eag_id)
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         async_setup_write_access_notice(hass, entry)
+        _flag_missing_devices(hass, entry, coordinator)
     except BaseException:
         await coordinator.async_unload()
         raise
@@ -486,6 +487,28 @@ def _remove_daily_read_entities(hass: HomeAssistant, eag_id: str) -> None:
             platform, DOMAIN, f"{eag_id}_{suffix}"
         ):
             registry.async_remove(entity_id)
+
+
+def _flag_missing_devices(
+    hass: HomeAssistant,
+    entry: OpusGreenNetConfigEntry,
+    coordinator: OpusGreenNetCoordinator,
+) -> None:
+    """Raise a notice for every registered child the gateway no longer lists."""
+    prefix = f"{entry.data[CONF_EAG_ID]}_"
+    for device_entry in dr.async_entries_for_config_entry(
+        dr.async_get(hass), entry.entry_id
+    ):
+        for domain, identifier in device_entry.identifiers:
+            if (
+                domain == DOMAIN
+                and identifier.startswith(prefix)
+                and (device_id := identifier[len(prefix) :])
+            ):
+                coordinator.async_flag_missing_device(
+                    device_id,
+                    device_entry.name_by_user or device_entry.name or device_id,
+                )
 
 
 def _setting_guard_store(hass: HomeAssistant, eag_id: str) -> Store[dict[str, Any]]:

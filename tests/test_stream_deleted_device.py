@@ -20,9 +20,11 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 
+from custom_components.opus_greennet import async_remove_config_entry_device
 from custom_components.opus_greennet.const import DOMAIN
 from custom_components.opus_greennet.coordinator import (
     ISSUE_DEVICE_DELETED,
+    ISSUE_DEVICE_MISSING,
     OpusGreenNetCoordinator,
 )
 from tests.fake_gateway import FakeGateway, device_object
@@ -204,3 +206,64 @@ async def test_forget_and_unload_clear_the_notice(
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert issues.async_get_issue(DOMAIN, other_issue) is None
+
+
+async def test_registered_device_missing_at_start_gets_a_notice(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """A device deleted while Home Assistant was off is explained, not removed."""
+    entry, _, other_id = await _setup(hass, gateway)
+    device_registry = dr.async_get(hass)
+    child = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"AABB0011_{SWITCH}"), entry.entry_id
+    )
+    assert child is not None
+
+    gateway.devices = [_switch("off", OTHER)]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    issues = ir.async_get(hass)
+    issue = issues.async_get_issue(DOMAIN, ISSUE_ID)
+    assert issue is not None
+    assert issue.translation_key == ISSUE_DEVICE_MISSING
+    assert issue.translation_placeholders == {
+        "device_name": f"Device {SWITCH}",
+        "device_id": SWITCH,
+    }
+    assert not issue.is_fixable
+    assert not issue.is_persistent
+    # Nothing is removed, and listed devices get no notice.
+    assert device_registry.async_get(child.id) is not None
+    assert (
+        issues.async_get_issue(DOMAIN, f"{ISSUE_DEVICE_DELETED}_AABB0011_{OTHER}")
+        is None
+    )
+    assert hass.states.get(other_id).state == "off"
+
+    # The gateway lists the device again: the notice disappears.
+    await gateway.push(_document(_switch("on")))
+    await wait_until(lambda: issues.async_get_issue(DOMAIN, ISSUE_ID) is None)
+    assert not _coordinator(entry).device_deleted_on_gateway(SWITCH)
+
+
+async def test_missing_device_can_be_deleted_in_home_assistant(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """Deleting the missing device clears its notice and offers nothing else."""
+    entry, _, _ = await _setup(hass, gateway)
+    device_registry = dr.async_get(hass)
+    child = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"AABB0011_{SWITCH}"), entry.entry_id
+    )
+    assert child is not None
+    gateway.devices = [_switch("off", OTHER)]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    issues = ir.async_get(hass)
+    assert issues.async_get_issue(DOMAIN, ISSUE_ID) is not None
+
+    assert await async_remove_config_entry_device(hass, entry, child)
+
+    assert issues.async_get_issue(DOMAIN, ISSUE_ID) is None
+    assert not [issue_id for (domain, issue_id) in issues.issues if domain == DOMAIN]

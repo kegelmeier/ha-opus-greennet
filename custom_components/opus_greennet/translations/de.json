@@ -1202,6 +1202,10 @@
       "title": "Gerät am Gateway gelöscht: {device_name}",
       "description": "Das Gateway meldet, dass das Gerät {device_name} ({device_id}) gelöscht wurde. Seine Entitäten bleiben nicht verfügbar; Namen, Entitäts-IDs und Einstellungen bleiben erhalten.\n\nWird das Gerät mit derselben ID wieder am Gateway angelegt, ist es wieder verfügbar und dieser Hinweis verschwindet. Brauchst du es nicht mehr, öffne das Gerät in Home Assistant und wähle Löschen. Das entfernt es nur aus Home Assistant und sendet nichts an das Gateway."
     },
+    "device_missing_on_gateway": {
+      "title": "Gerät nicht mehr am Gateway: {device_name}",
+      "description": "Das Gateway führt das Gerät {device_name} ({device_id}) nicht mehr in seiner Liste. Vermutlich wurde es dort gelöscht, während Home Assistant nicht lief. Es wurde nichts entfernt: Namen, Entitäts-IDs und Einstellungen bleiben erhalten.\n\nFührt das Gateway das Gerät mit derselben ID wieder auf, verschwindet dieser Hinweis. Brauchst du es nicht mehr, öffne das Gerät in Home Assistant und wähle Löschen. Das entfernt es nur aus Home Assistant und sendet nichts an das Gateway."
+    },
     "new_device": {
       "title": "Neues Gerät {name} ({device_id}) gefunden",
       "fix_flow": {
