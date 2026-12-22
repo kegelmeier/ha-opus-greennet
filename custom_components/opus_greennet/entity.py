@@ -306,8 +306,8 @@ def migrate_output_entities(
             )
 
 
-class OpusGreenNetEntity(Entity):
-    """Base class for entities owned by an Opus GreenNet gateway."""
+class OpusGreenNetBaseEntity(Entity):
+    """Shared identity, availability and dispatcher wiring of all entities."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False
@@ -326,14 +326,6 @@ class OpusGreenNetEntity(Entity):
         self._gateway_device_id = gateway_device_id
         self._device = device
         self._channel_id = channel_id
-        # Immutable projection of the state last written by a coordinator
-        # dispatch. Any other write (commands, availability) clears it.
-        self._dispatched_projection: Hashable | None = None
-        # The first write (when the entity is added) shows the device state
-        # the coordinator already holds, like a dispatch. With a stream-first
-        # start no device list follows the entity creation, so the initial
-        # write is the baseline for unchanged updates.
-        self._initial_write_pending = True
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -380,6 +372,26 @@ class OpusGreenNetEntity(Entity):
     def _handle_availability_update(self) -> None:
         """Refresh availability without interpreting cached data as a new event."""
         self.async_write_ha_state()
+
+    @callback
+    def _handle_state_update(self, device: EnOceanDevice) -> None:
+        """Handle a coordinator state update."""
+        raise NotImplementedError
+
+
+class OpusGreenNetEntity(OpusGreenNetBaseEntity):
+    """Entity that skips dispatches which change nothing visible.
+
+    Not for event entities: EventEntity declares ``_async_write_ha_state``
+    final, and every event is an occurrence of its own.
+    """
+
+    # Immutable projection of the state last written by a coordinator
+    # dispatch. Any other write (commands, availability) clears it.
+    _dispatched_projection: Hashable | None = None
+    # The first write (when the entity is added) shows the device state the
+    # coordinator already holds and becomes the baseline for later dispatches.
+    _initial_write_pending = True
 
     def _visible_projection(self) -> Hashable | None:
         """Return what Home Assistant would store, or None if not comparable."""
