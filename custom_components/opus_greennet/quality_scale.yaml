@@ -167,8 +167,10 @@ rules:
     status: done
     comment: >-
       async_remove_config_entry_device allows manual removal. Devices are never
-      removed automatically because the gateway cannot confirm that a quiet
-      EnOcean device is gone.
+      removed automatically: a device the gateway reports as deleted, or no
+      longer lists at start, becomes a repair notice and keeps its registry
+      entries until the user deletes it. A quiet EnOcean device is not a
+      removed one.
 
   # Platinum
   async-dependency:

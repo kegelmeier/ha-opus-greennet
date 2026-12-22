@@ -918,3 +918,54 @@ def test_snapshot_is_immutable():
     snapshot = _domain_device().snapshot_channel_state(0)
     with pytest.raises(AttributeError):
         snapshot.revision = 1  # type: ignore[misc]
+
+
+async def test_failed_queued_check_after_expiry_leaves_nothing_pending(
+    coord, radio, timers, dispatched
+):
+    """A check that failed after the expiry waits for no feedback any more."""
+    add_device(coord, "D2-01-01", {0: {"is_on": False}})
+    entity = add_entity(coord, dispatched, OpusGreenNetSwitch)
+    await entity.async_turn_on()
+    first, second, expiry = timers
+    radio.auto_respond = False
+    blocker = asyncio.create_task(coord.async_query_device_status("DEV1", 1))
+    await radio.wait_sent(2)
+    first[1](None)
+    second[1](None)
+    expiry[1](None)
+    assert entity.is_on is False
+    radio.response = {"header": {"httpStatus": 504}}
+    radio.auto_respond = True
+    radio.respond()
+    await blocker
+    await asyncio.gather(*coord._tasks)
+
+    assert published_functions(radio)[2:] == [[{"key": "query", "value": "status"}]]
+    assert ("DEV1", 0) not in coord._pending_reconciliation_fields
+    assert ("DEV1", 0) not in coord._pending_reconciliation_queries
+
+
+async def test_timer_during_a_check_in_flight_sends_its_own_check(
+    coord, radio, timers, dispatched
+):
+    """The second delayed check is not lost while the first one is in flight."""
+    add_device(coord, "D2-01-01", {0: {"is_on": False}})
+    entity = add_entity(coord, dispatched, OpusGreenNetSwitch)
+    await entity.async_turn_on()
+    first, second, _expiry = timers
+    radio.auto_respond = False
+    first[1](None)
+    await radio.wait_sent(2)
+    second[1](None)
+    radio.auto_respond = True
+    radio.respond()
+    while coord._tasks:
+        await asyncio.gather(*coord._tasks)
+
+    assert published_functions(radio) == [
+        [{"key": "switch", "value": "on"}],
+        [{"key": "query", "value": "status"}],
+        [{"key": "query", "value": "status"}],
+    ]
+    assert ("DEV1", 0) not in coord._reconcile_needed

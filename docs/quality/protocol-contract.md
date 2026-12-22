@@ -215,6 +215,9 @@ pretty-printed JSON documents back to back without delimiters
   queue. **[Code][Test]**
 - A queued background status check is dropped before sending if feedback or a
   newer command made it unnecessary (`superseded`). **[Code][Test]**
+- A delayed status check whose timer fires while the previous check of the
+  same channel is in flight is sent after that one; it is not lost.
+  **[Code][Test]**
 - Error mapping: gateway error status → `request_rejected` (and
   `device.last_command_error`); timeout after sending → `request_timeout`
   (outcome unknown, no availability change); connection failure →

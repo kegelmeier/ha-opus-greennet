@@ -195,9 +195,14 @@ FIRST_DEVICE_LIST_TIMEOUT = 30.0
 # A telegram from a device missing in the device list triggers one lookup of
 # that device; failed lookups are retried after this many seconds.
 UNKNOWN_DEVICE_RETRY_SECONDS = 3600.0
+# Unknown senders remembered for that pause; the oldest is dropped beyond it.
+UNKNOWN_DEVICE_LIMIT = 256
 # Repair notice for a device that the gateway reported as deleted
 # (``"deleted": true`` in a stream device document, REST API 5.7).
 ISSUE_DEVICE_DELETED = "device_deleted_on_gateway"
+# Repair notice for a registered device the first device list of a start no
+# longer contains: it was deleted while Home Assistant was not listening.
+ISSUE_DEVICE_MISSING = "device_missing_on_gateway"
 OUTBOUND_STATE_RECONCILIATION_DELAYS = (5.0, 20.0)
 # Give the second radio status check time to return before withdrawing an
 # unconfirmed on/off estimate.
@@ -1477,6 +1482,34 @@ class OpusGreenNetCoordinator:
         async_dispatcher_send(self.hass, f"{SIGNAL_AVAILABILITY_UPDATE}_{self.eag_id}")
 
     @callback
+    def async_flag_missing_device(self, device_id: str, name: str) -> None:
+        """Explain a registered device the gateway did not list at this start.
+
+        Like a reported deletion, nothing is removed and nothing is sent: a
+        list without the device is no order to delete it. The notice ends when
+        the gateway lists the device again or the user deletes it in Home
+        Assistant.
+        """
+        if device_id in self.devices or device_id in self._deleted_devices:
+            return
+        _LOGGER.warning(
+            "Device %s (%s) is no longer listed by the gateway; it stays in "
+            "Home Assistant until it is deleted there",
+            log_text(name),
+            log_text(device_id),
+        )
+        self._deleted_devices[device_id] = monotonic()
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            self._deleted_issue_id(device_id),
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_DEVICE_MISSING,
+            translation_placeholders={"device_name": name, "device_id": device_id},
+        )
+
+    @callback
     def _clear_device_deleted(self, device_id: str) -> None:
         """Forget a deletion report and its notice."""
         if self._deleted_devices.pop(device_id, None) is None:
@@ -1646,6 +1679,7 @@ class OpusGreenNetCoordinator:
         for key in list(self._feedback_revisions):
             if key[0] == device_id:
                 self._feedback_revisions.pop(key)
+        self._sent_commands.pop(device_id, None)
         # Requests already queued for this device are dropped before sending.
         self._device_generations[device_id] = (
             self._device_generations.get(device_id, 0) + 1
@@ -1661,6 +1695,12 @@ class OpusGreenNetCoordinator:
         last = self._unknown_devices.get(device_id)
         if last is not None and now - last < UNKNOWN_DEVICE_RETRY_SECONDS:
             return
+        if len(self._unknown_devices) >= UNKNOWN_DEVICE_LIMIT:
+            # Senders the gateway does not know (devices of neighbours) never
+            # leave this table on their own: keep the most recent ones.
+            del self._unknown_devices[
+                min(self._unknown_devices, key=self._unknown_devices.__getitem__)
+            ]
         self._unknown_devices[device_id] = now
         self._create_task(self._async_lookup_device(device_id), "device lookup")
 
@@ -2344,8 +2384,28 @@ class OpusGreenNetCoordinator:
                 )
             else:
                 _LOGGER.debug("Could not reconcile OPUS state for %s", device_id)
+                self._forget_expired_reconciliation_fields(key)
         finally:
             self._reconciling.discard(key)
+            if key in self._reconcile_needed and self.available:
+                # A timer fired while this check was in flight and found the
+                # channel busy: its check is sent now instead of being lost.
+                self._create_task(
+                    self._async_reconcile_status(device_id, channel_id),
+                    "status check",
+                )
+
+    def _forget_expired_reconciliation_fields(self, key: tuple[str, int]) -> None:
+        """Stop waiting for feedback whose estimate expired behind a failed check.
+
+        An expiry leaves its field pending while a check waits for the radio.
+        When that check fails, no answer will follow: later, unrelated reports
+        must not be recorded as the feedback of the expired command.
+        """
+        if key not in self._switch_estimate_timeouts:
+            self._expire_reconciliation_field(key, KEY_SWITCH)
+        if key not in self._cover_estimate_timeouts:
+            self._expire_reconciliation_field(key, KEY_POSITION)
 
     # ──────────────────────────────────────────────────────────────────────
     # Requests
