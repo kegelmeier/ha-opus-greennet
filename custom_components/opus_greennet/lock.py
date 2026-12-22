@@ -96,6 +96,7 @@ class OpusGreenNetAutoLock(OpusGreenNetEntity, LockEntity):
         gateway_device_id: str,
         device: EnOceanDevice,
     ) -> None:
+        """Initialize the lock."""
         super().__init__(coordinator, eag_id, gateway_device_id, device)
         self._attr_unique_id = f"{eag_id}_{device.device_id}_autolock"
         # Answer requested in Home Assistant but not sent yet (settling).

@@ -81,7 +81,7 @@ _LOGIN_PATH: Final = "/auth/login"
 # Ends the session of a token (Gateway REST API 1.0, section 2.3). Without it
 # every login stays on the gateway as a session for 30 days.
 _LOGOUT_PATH: Final = "/auth/logout"
-_LOGIN_TOKEN_KEY: Final = "token"
+_LOGIN_TOKEN_KEY: Final = "token"  # noqa: S105 - JSON key, not a secret
 # The login answer names the user's role (REST API 2.5). It is gateway text:
 # kept only when it looks like a role name, and used for messages only.
 _LOGIN_ROLE_KEY: Final = "role"
@@ -150,6 +150,7 @@ class OpusPermissionError(OpusApiError):
     """
 
     def __init__(self, reason: str, role: str | None = None) -> None:
+        """Store the reason and the user's role, if the gateway named it."""
         super().__init__(reason)
         self.role = role
 
@@ -178,6 +179,7 @@ class OpusRateLimitedError(OpusConnectionError):
     """
 
     def __init__(self, reason: str, retry_after: float) -> None:
+        """Store the reason and the pause the gateway asks for."""
         super().__init__(reason)
         self.retry_after = retry_after
 
@@ -206,6 +208,7 @@ class OpusResponseError(OpusApiError):
         gateway_status: int | None = None,
         gateway_code: int | None = None,
     ) -> None:
+        """Store the reason and what the gateway answered."""
         super().__init__(reason)
         self.reason = reason
         self.status = status
@@ -264,7 +267,8 @@ def response_status(data: JsonObject) -> int:
         raise ValueError("The gateway response is missing its status")
     raw_status = header.get("httpStatus")
     if isinstance(raw_status, bool) or not isinstance(raw_status, int | float | str):
-        raise ValueError("The gateway returned an invalid status")
+        # ValueError on purpose: callers treat every malformed answer alike.
+        raise ValueError("The gateway returned an invalid status")  # noqa: TRY004
     if isinstance(raw_status, float) and not raw_status.is_integer():
         raise ValueError("The gateway returned an invalid status")
     try:
@@ -447,6 +451,7 @@ class JsonDocumentSplitter:
     """
 
     def __init__(self, max_size: int = MAX_DOCUMENT_SIZE) -> None:
+        """Start with an empty buffer."""
         self._max_size = max_size
         self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self._parts: list[str] = []
@@ -522,6 +527,7 @@ class PriorityLock:
     """An asyncio lock whose waiters are woken by priority, then FIFO."""
 
     def __init__(self) -> None:
+        """Create an unlocked lock without waiters."""
         self._locked = False
         self._waiters: list[tuple[int, int, asyncio.Future[None]]] = []
         self._counter = itertools.count()
@@ -598,6 +604,7 @@ class OpusGatewayClient:
         fingerprint: str | None = None,
         login_state: GatewayLoginState | None = None,
     ) -> None:
+        """Remember the connection details; nothing is sent yet."""
         self._session = session
         self._line_framing_rejected = False
         self._stream_framing: str | None = None
@@ -922,9 +929,10 @@ class OpusGatewayClient:
                 async with aclosing(self._async_stream_documents(True)) as documents:
                     async for document in documents:
                         yield document
-                return
             except _LineFramingRefused:
                 pass
+            else:
+                return
             async with aclosing(self._async_stream_documents(False)) as documents:
                 async for document in documents:
                     # Plain works where line framing did not: remember it.
@@ -1139,7 +1147,6 @@ async def async_probe_webui_2026_status(
             for key in ("setup_required", "setupRequired")
         ):
             return True
-        return None
     except aiohttp.ClientConnectorSSLError as err:
         # On an explicitly selected HTTP port a plain server answers our
         # TLS handshake with HTTP. Other handshake failures are ambiguous.
@@ -1154,6 +1161,8 @@ async def async_probe_webui_2026_status(
     except aiohttp.ClientConnectorError as err:
         return False if isinstance(err.os_error, ConnectionRefusedError) else None
     except TimeoutError, aiohttp.ClientError, OpusApiError, ValueError:
+        return None
+    else:
         return None
 
 

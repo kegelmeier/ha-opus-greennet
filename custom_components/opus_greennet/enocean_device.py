@@ -711,7 +711,7 @@ class EnOceanDevice:
     @property
     def is_opus_motion_detector(self) -> bool:
         """Return whether this is an OPUS motion detector (F6-02-01 + A5-04-01)."""
-        return OPUS_MOTION_DETECTOR_EEPS <= self._eep_names
+        return self._eep_names >= OPUS_MOTION_DETECTOR_EEPS
 
     @property
     def _a5_04_eep(self) -> str | None:

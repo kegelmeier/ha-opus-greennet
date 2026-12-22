@@ -231,10 +231,7 @@ class OpusGreenNetClimate(OpusGreenNetEntity, ClimateEntity):
             )
         elif hvac_mode in (HVACMode.HEAT, HVACMode.HEAT_COOL):
             # D1-4B-06 (CosiTherm) uses "on", others use "heating"
-            if self._device.primary_eep == "D1-4B-06":
-                mode_value = "on"
-            else:
-                mode_value = "heating"
+            mode_value = "on" if self._device.primary_eep == "D1-4B-06" else "heating"
             await self._coordinator.async_set_climate_mode(
                 self._device.device_id, mode_value
             )
