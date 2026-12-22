@@ -2,7 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.3.0b4] - Unreleased
+## [1.3.0b5] - Unreleased
+
+### Blind positions and switch status
+
+- If a blind misses a command, Home Assistant no longer shows the requested position indefinitely. Without a position report, it returns to the last reported position (or `unknown`) 30 seconds after the estimated end of travel, or 120 seconds after the command if travel time is unset.
+- A restored position can be stale if the blind moved and its report was lost. Check the blind before relying on the displayed position. Diagnostics show `position_origin` as `restored` when a previous value replaces the estimate. Tilt estimates are unchanged.
+- Switches and blinds keep status checks queued while the radio is busy, even after an estimate expires. A tilt report alone can no longer cancel a queued position check. The integration never repeats the movement or switch command automatically.
+
+### Contributors
+
+Thanks to @fubu2k for both fixes ([#232](https://github.com/kegelmeier/ha-opus-greennet/pull/232), [#233](https://github.com/kegelmeier/ha-opus-greennet/pull/233)) and to @shuette42 for testing four Becker blinds and comparing radio replies with Home Assistant in [#187](https://github.com/kegelmeier/ha-opus-greennet/issues/187) and [#202](https://github.com/kegelmeier/ha-opus-greennet/issues/202).
+
+## [1.3.0b4] - 2026-12-20
 
 ### Before testing gateway deletion
 
