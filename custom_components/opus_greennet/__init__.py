@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any
 
 import probatio as vol
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
@@ -64,6 +63,7 @@ from .const import (
 from .coordinator import (
     GatewayMismatchError,
     OpusGreenNetCoordinator,
+    StoredSettingGuards,
     mask_gateway_identifiers,
 )
 from .discovery import (
@@ -488,7 +488,9 @@ def _remove_daily_read_entities(hass: HomeAssistant, eag_id: str) -> None:
             registry.async_remove(entity_id)
 
 
-def _setting_guard_store(hass: HomeAssistant, eag_id: str) -> Store[dict[str, Any]]:
+def _setting_guard_store(
+    hass: HomeAssistant, eag_id: str
+) -> Store[StoredSettingGuards]:
     """Return where the protection of confirmed settings of a gateway is saved."""
     return Store(
         hass, SETTING_GUARD_STORE_VERSION, f"{SETTING_GUARD_STORE_KEY}.{eag_id}"
