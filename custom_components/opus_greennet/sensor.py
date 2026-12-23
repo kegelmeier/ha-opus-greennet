@@ -1088,6 +1088,7 @@ class OpusGreenNetMeasurementSensor(OpusGreenNetBaseSensor):
         *,
         entity_category: EntityCategory | None = None,
     ) -> None:
+        """Initialize the measurement sensor."""
         super().__init__(coordinator, eag_id, gateway_device_id, device, suffix, suffix)
         self._suffix = suffix
         # Typed accessor instead of getattr(); an unknown suffix fails at setup.
@@ -1185,6 +1186,7 @@ class OpusGreenNetHandleSensor(OpusGreenNetBaseSensor):
         device: EnOceanDevice,
         suffix: str,
     ) -> None:
+        """Initialize the handle sensor."""
         super().__init__(coordinator, eag_id, gateway_device_id, device, suffix, suffix)
         self._suffix = suffix
         if suffix == "handle_state":

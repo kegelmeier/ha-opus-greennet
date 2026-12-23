@@ -156,12 +156,12 @@ async def async_setup_entry(
             )
 
         if device.is_window_handle:
-            for position in ("open", "tilted", "closed"):
-                entities.append(
-                    OpusGreenNetHandlePositionSensor(
-                        coordinator, eag_id, gateway_device_id, device, position
-                    )
+            entities.extend(
+                OpusGreenNetHandlePositionSensor(
+                    coordinator, eag_id, gateway_device_id, device, position
                 )
+                for position in ("open", "tilted", "closed")
+            )
             if device.has_autolock:
                 # Lock-bolt the handle reports; the lock entity is the stored
                 # answer to its unlock request.
@@ -264,6 +264,7 @@ class OpusGreenNetDescriptiveBinarySensor(OpusGreenNetBaseBinarySensor):
         device: EnOceanDevice,
         description: OpusBinarySensorDescription,
     ) -> None:
+        """Initialize the sensor from its description."""
         super().__init__(
             coordinator,
             eag_id,
@@ -279,6 +280,7 @@ class OpusGreenNetDescriptiveBinarySensor(OpusGreenNetBaseBinarySensor):
 
     @property
     def is_on(self) -> bool | None:
+        """Return the value the description reads from the device."""
         return self._opus_description.value_fn(self._device)
 
 
@@ -298,6 +300,7 @@ class OpusGreenNetStateBinarySensor(OpusGreenNetBaseBinarySensor):
         entity_category: EntityCategory | None = None,
         enabled_by_default: bool = True,
     ) -> None:
+        """Initialize the sensor for one reported boolean."""
         super().__init__(coordinator, eag_id, gateway_device_id, device, suffix, suffix)
         # Typed accessor instead of getattr(); an unknown name fails at setup.
         self._read_state = BOOLEAN_CHANNEL_STATES[attr_name]
@@ -325,6 +328,7 @@ class OpusGreenNetHandlePositionSensor(OpusGreenNetBaseBinarySensor):
         device: EnOceanDevice,
         position: str,
     ) -> None:
+        """Initialize the sensor for one handle position."""
         suffix = "handle_tilt" if position == "tilted" else f"handle_{position}"
         super().__init__(coordinator, eag_id, gateway_device_id, device, suffix, suffix)
         self._position = position

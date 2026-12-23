@@ -268,7 +268,8 @@ def stream_retry_delay(failures: int, random_share: float | None = None) -> floa
         STREAM_BACKOFF_MAX,
         STREAM_BACKOFF_INITIAL * 2.0 ** min(max(failures, 0), 32),
     )
-    share = random.random() if random_share is None else random_share
+    # Jitter against synchronised reconnects, not a security decision.
+    share = random.random() if random_share is None else random_share  # noqa: S311
     share = min(max(share, 0.0), 1.0)
     return nominal * (1.0 + STREAM_BACKOFF_JITTER * share)
 
@@ -527,12 +528,14 @@ class CoverMovement:
 
     @property
     def grace(self) -> float:
+        """Return the extra seconds allowed after the estimated travel."""
         if self.target in (0, 100):
             return COVER_END_STOP_GRACE_SECONDS
         return COVER_MOVEMENT_GRACE_SECONDS
 
     @property
     def ends_at(self) -> float:
+        """Return the monotonic time at which the movement is over."""
         return self.started_at + self.travel + self.grace
 
 
@@ -2192,7 +2195,7 @@ class OpusGreenNetCoordinator:
                 )
 
     def _mark_cover_runs_queried(self, device_id: str, channel_id: int) -> None:
-        """A status query answers with the position, not the arrival time."""
+        """Mark a timed run as queried: the answer is no arrival time."""
         if (run := self._cover_runs.get((device_id, channel_id))) is not None:
             run.queried = True
 
@@ -2800,13 +2803,14 @@ class OpusGreenNetCoordinator:
                     movement.accepted = True
                     if movement.elapsed:
                         self._finish_cover_movement(device_id, channel_id, movement)
-            return delivery
         except BaseException:
             for channel_id, movement in started_movements.items():
                 if self._cover_movements.get((device_id, channel_id)) is movement:
                     self._clear_cover_movement(device_id, channel_id)
                     self._cancel_reconciliation_queries(device_id, channel_id)
             raise
+        else:
+            return delivery
         finally:
             self._sent_commands.setdefault(device_id, []).append(
                 (
