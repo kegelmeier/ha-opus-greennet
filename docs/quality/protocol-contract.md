@@ -454,9 +454,11 @@ No credentials, device addresses or serial numbers belong in this document.
   (firmware 1.21.30, button event entities over several days). **[HW]**
   Identical button telegrams may be separate events, so the integration does
   not filter them.
-- **[Assumption]** `duplicates=true` delivers one document per button press. If
-  a gateway sent a press received through a repeater twice, the button event
-  would fire twice. Not verified on hardware.
+- `duplicates=true` does not repeat button telegrams: on firmware 1.21.31 both
+  streams, read in parallel, delivered the same 130 events in the same order,
+  among them 38 `pressed` and 38 `released` of four F6-02-01 rockers (short,
+  rapid and held presses, one release received through a repeater). **[HW]**
+  Other firmware was not tested.
 - **[Assumption]** A blind that is moving answers a status query with
   `unknown`, not with its old position. An old position reported during the
   travel would end the movement estimate until the end report arrives.
