@@ -15,7 +15,9 @@ German users, English for everyone else.
 
 **Back up gateway** only reads. It saves names, rooms, profiles, settings, link
 tables and device keys. **Thorough backup** also asks every actuator by radio,
-one after the other, and reads repeater modes and heating calendars.
+one after the other, and reads repeater modes and heating calendars. What an
+actuator did not answer is asked once more at the end, and listed as an error if
+that fails as well.
 
 Open a backup with its password to see the devices. **Saved values** shows the
 settings, buttons and sensors of a device. Device keys are never shown.

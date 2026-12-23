@@ -73,7 +73,7 @@ class _GatewayReader:
     async def get(
         self, path: str, *, timeout: float = REQUEST_TIMEOUT, query: str = ""
     ) -> Any:
-        """Read one document; never writes and never repeats."""
+        """Read one document with one request; never writes."""
         parts = path.strip("/").split("/")
         self._raise_if_unloaded()
         try:

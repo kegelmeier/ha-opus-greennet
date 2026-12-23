@@ -7,9 +7,10 @@ any of that. This module reads what the gateway's REST API offers:
 * ``GET /system/info`` and ``GET /devices`` (one request each, no radio): every
   device with name, room, EEPs, keys, cached configuration and link tables
 * ``GET /devices/states``: the last known function states
-* with ``radio`` additionally per actuator, one request at a time and never
-  repeated: ``configuration``, ``linkTables`` and ``repeaterState`` (ReCom over
-  the radio, several seconds each), and ``calendar`` of heating zones
+* with ``radio`` additionally per actuator, one request at a time:
+  ``configuration``, ``linkTables`` and ``repeaterState`` (ReCom over the radio,
+  several seconds each), and ``calendar`` of heating zones. What an actuator did
+  not answer is asked once more at the end
 
 Nothing is ever written to the gateway. The result holds device keys;
 ``store.py`` encrypts it before it reaches the disk.
@@ -46,7 +47,7 @@ class GatewayReader(Protocol):
     async def get(
         self, path: str, *, timeout: float = REQUEST_TIMEOUT, query: str = ""
     ) -> Any:
-        """Read one document; never writes and never repeats."""
+        """Read one document with one request; never writes."""
 
 
 def decode_backup(data: bytes) -> dict[str, Any]:
@@ -179,6 +180,8 @@ async def read_gateway(
                 count=len(actuators),
             )
         )
+        failed: list[tuple[str, str, str, dict[str, Any]]] = []
+        unread: dict[str, str] = {}
         for number, device in enumerate(actuators, start=1):
             did = device_id(device)
             assert did is not None
@@ -195,7 +198,8 @@ async def read_gateway(
                         await client.get(path, timeout=RECOM_TIMEOUT), part
                     )
                 except GatewayError as err:
-                    errors.append({"path": path, "error": str(err)})
+                    failed.append((name, part, path, entry))
+                    unread[path] = str(err)
                 await pause(0.2)
             radio_data[did] = entry
             progress(
@@ -207,6 +211,24 @@ async def read_gateway(
                     count_2=len(entry),
                 )
             )
+        # Without a single answer it is not the reception of one device.
+        again = failed if any(radio_data.values()) else []
+        if again:
+            progress(tr("Asking once more for {count} parts.", count=len(again)))
+        for number, (name, part, path, entry) in enumerate(again, start=1):
+            try:
+                entry[part] = _with_content(
+                    await client.get(path, timeout=RECOM_TIMEOUT), part
+                )
+            except GatewayError as err:
+                unread[path] = str(err)
+                text = tr("no answer")
+            else:
+                del unread[path]
+                text = tr("read")
+            progress(f"  [{number}/{len(again)}] {name}, {part}: {text}")
+            await pause(0.2)
+        errors += [{"path": path, "error": err} for path, err in unread.items()]
         try:
             heating, _ = device_list(
                 await client.get("/devices", query="category=Heating")

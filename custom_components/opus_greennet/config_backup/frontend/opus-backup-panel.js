@@ -471,10 +471,11 @@ class OpusBackupPanel extends HTMLElement {
 
   async _refresh() {
     try {
+      const before = this._info && this._loaded.map((gateway) => gateway.entry_id).join();
       this._info = await this._ws("info");
       if (this._message?.connection) this._message = null;
       this._watch();
-      this._checkTarget();
+      this._checkTarget(this._loaded.map((gateway) => gateway.entry_id).join() !== before);
     } catch (err) {
       // The subscription tries again and refreshes then.
       if (err?.code !== "unknown_command") this._fail(err, true);
@@ -656,9 +657,12 @@ class OpusBackupPanel extends HTMLElement {
   }
 
   /** What was compared with a gateway that is gone must not look like another one's. */
-  _checkTarget() {
-    if (!this._opened || !this._target || this._info.gateways.some((gateway) => gateway.entry_id === this._target)) return;
-    this._target = null;
+  _checkTarget(changed) {
+    const known = (entryId) => this._info.gateways.some((gateway) => gateway.entry_id === entryId);
+    // Without a gateway the backup's own may be back as another entry: ask again.
+    if (!this._opened || (this._target ? known(this._target) : !changed)) return;
+    const { source } = this._opened;
+    this._target = known(source) ? source : null;
     this._request("_comparing", this._selected, this._password);
   }
 

@@ -49,13 +49,17 @@ def _devices() -> list[dict[str, Any]]:
 class FakeGateway:
     """Records every read; answers like a 1.21.30 gateway."""
 
-    def __init__(self, *, fail: set[str] | None = None) -> None:
+    def __init__(
+        self, *, fail: set[str] | None = None, once: set[str] | None = None
+    ) -> None:
         self.requests: list[str] = []
         self.fail = fail or set()
+        self.once = once or set()
 
     async def get(self, path: str, *, timeout: float = 15.0, query: str = "") -> Any:
         self.requests.append(path + (f"?{query}" if query else ""))
-        if path in self.fail:
+        if path in self.fail or path in self.once:
+            self.once.discard(path)
             raise gb.GatewayError(f"{path}: kaputt")
         if path == "/system/info":
             return _doc(systemInfo={"version": "1.21.30"})
@@ -108,10 +112,39 @@ async def test_radio_backup_reads_actuators_and_heating_calendars_only() -> None
     assert len(paths) == len(set(paths))  # nothing repeated
 
 
-async def test_failed_radio_read_is_recorded_not_retried() -> None:
+async def test_a_missed_radio_read_is_repeated_once_at_the_end() -> None:
+    """A device far away misses a request now and then."""
+    path = f"/devices/{ACTUATOR}/configuration"
+    gw = FakeGateway(once={path})
+    lines: list[str] = []
+    backup = await gb.read_gateway(
+        gw, radio=True, progress=lines.append, pause=_no_pause
+    )
+    # After all others, so that the reception may have changed.
+    radio = [p for p in gw.requests if p.startswith(f"/devices/{ACTUATOR}/")]
+    assert radio == [
+        *(f"/devices/{ACTUATOR}/{part}" for part in gb.RADIO_PARTS),
+        path,
+    ]
+    assert set(backup["radio_reads"][ACTUATOR]) == set(gb.RADIO_PARTS)
+    assert [error["path"] for error in backup["errors"]] == ["/devices"]
+    assert "  [1/1] Kueche-Licht, configuration: gelesen" in lines
+
+
+async def test_nothing_is_repeated_if_no_device_answers() -> None:
+    """Then the gateway has no radio, and each request takes its time."""
+    paths = {f"/devices/{ACTUATOR}/{part}" for part in gb.RADIO_PARTS}
+    gw = FakeGateway(fail=paths)
+    backup = await _run(gw, radio=True)
+    assert all(gw.requests.count(path) == 1 for path in paths)
+    assert paths <= {error["path"] for error in backup["errors"]}
+
+
+async def test_a_radio_read_that_fails_twice_is_recorded_once() -> None:
     gw = FakeGateway(fail={f"/devices/{ACTUATOR}/linkTables"})
     backup = await _run(gw, radio=True)
-    assert gw.requests.count(f"/devices/{ACTUATOR}/linkTables") == 1
+    assert gw.requests.count(f"/devices/{ACTUATOR}/linkTables") == 2
+    assert len([e for e in backup["errors"] if "linkTables" in e["path"]]) == 1
     assert backup["errors"][-1]["path"] == f"/devices/{ACTUATOR}/linkTables"
     assert "linkTables" not in backup["radio_reads"][ACTUATOR]
 

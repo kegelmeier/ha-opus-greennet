@@ -49,6 +49,9 @@ GERMAN: dict[str, str] = {
         "Minuten."
     ),
     "  [{number}/{count}] {name}: {count_2} parts read": "  [{number}/{count}] {name}: {count_2} Teile gelesen",
+    "Asking once more for {count} parts.": "Noch einmal werden {count} Teile abgefragt.",
+    "no answer": "keine Antwort",
+    "read": "gelesen",
     "Calendars of {count} heating zones read.": "Kalender von {count} Heizzonen gelesen.",
     "Backup of {created} ({gateway_header})": "Sicherung vom {created} ({gateway_header})",
     (
