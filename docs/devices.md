@@ -452,8 +452,9 @@ visibility.
 they move; Home Assistant keeps the last known value until the end report
 arrives. Command targets of `unknown` are ignored.
 
-Exception: Becker motors report `unknown` once when they start and then answer
-a status query with their target while they are still moving.
+In [tests with Becker D2-05-02 motors](https://github.com/kegelmeier/ha-opus-greennet/issues/187#issuecomment-7990421747),
+the motor reported `unknown` at the start. When queried during travel, it returned
+the target position before the blind had arrived.
 
 **Estimated movement.** Covers with a positive configured `verticalMovementTime`
 or a [travel time entered in Home Assistant](#travel-time-entered-in-home-assistant)
@@ -490,9 +491,11 @@ For these blinds you can enter the time yourself:
 
 The next position command then shows `opening` / `closing`, and the first status
 check waits until 10 seconds after the estimated end. Without a time it runs
-after 5 seconds, in the middle of a longer run, and *Last run time* stays empty
-for such runs. The other side: after a missed command the position is corrected
-later, for a full run of 22 seconds after about 39 seconds instead of 5.
+after 5 seconds, which can prevent *Last run time* from recording longer runs.
+If the blind misses a command, the later check also delays position correction.
+For a full run with a travel time of 23.1 seconds, the first check runs after
+about 40 seconds (23.1 seconds of travel, 7 seconds of grace and 10 seconds
+before the check). Set the number to `0` to return to the five-second check.
 
 The time is stored in Home Assistant only. Nothing is sent to the gateway or
 the blind, so write access is not needed. A travel time reported by the gateway

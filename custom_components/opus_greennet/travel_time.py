@@ -7,16 +7,17 @@ for the estimated movement only. Nothing here is sent to the gateway or a blind.
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 
-from .const import CONF_COVER_TRAVEL_TIMES
+from .const import CONF_COVER_TRAVEL_TIMES, MAX_CHANNEL_ID
 
+MIN_LOCAL_TRAVEL_SECONDS = 0.1
 MAX_LOCAL_TRAVEL_SECONDS = 300.0
+_CHANNEL_IDS = {str(i): i for i in range(MAX_CHANNEL_ID + 1)}
 
 
 def _stored(entry: ConfigEntry) -> Mapping[str, Any]:
@@ -30,14 +31,12 @@ def local_travel_times(entry: ConfigEntry, device_id: str) -> dict[int, float]:
     if not isinstance(channels, Mapping):
         return {}
     return {
-        int(channel): float(seconds)
+        _CHANNEL_IDS[channel]: float(seconds)
         for channel, seconds in channels.items()
-        if isinstance(channel, str)
-        and channel.isdecimal()
+        if channel in _CHANNEL_IDS
         and isinstance(seconds, int | float)
         and not isinstance(seconds, bool)
-        and math.isfinite(seconds)
-        and 0 < seconds <= MAX_LOCAL_TRAVEL_SECONDS
+        and MIN_LOCAL_TRAVEL_SECONDS <= seconds <= MAX_LOCAL_TRAVEL_SECONDS
     }
 
 

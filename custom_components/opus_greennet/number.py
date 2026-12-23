@@ -44,7 +44,11 @@ from .coordinator import SIGNAL_DEVICE_DISCOVERED, OpusGreenNetCoordinator
 from .enocean_device import EnOceanDevice
 from .entity import OpusGreenNetEntity
 from .readings import COMMANDS, CommandSpec
-from .travel_time import MAX_LOCAL_TRAVEL_SECONDS, async_store_travel_times
+from .travel_time import (
+    MAX_LOCAL_TRAVEL_SECONDS,
+    MIN_LOCAL_TRAVEL_SECONDS,
+    async_store_travel_times,
+)
 from .write_access import LOCAL_TRAVEL_TIME_KEY
 
 # Writes are serialized by the coordinator's radio queue.
@@ -429,7 +433,7 @@ class OpusGreenNetLocalTravelTimeNumber(OpusGreenNetEntity, NumberEntity):
     _attr_native_unit_of_measurement = UnitOfTime.SECONDS
     _attr_native_min_value = 0
     _attr_native_max_value = MAX_LOCAL_TRAVEL_SECONDS
-    _attr_native_step = 0.1
+    _attr_native_step = MIN_LOCAL_TRAVEL_SECONDS
     _attr_mode = NumberMode.BOX
 
     def __init__(
