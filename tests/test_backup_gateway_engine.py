@@ -249,7 +249,7 @@ async def test_one_device_out_of_reach_does_not_slow_the_backup_down() -> None:
 
 
 async def test_missing_parts_are_asked_again_until_they_are_read() -> None:
-    """Up to five times, with a rest before each further round."""
+    """Up to two times, with a rest before the second round."""
     paths = [f"/devices/{MANY[1]}/{part}" for part in gb.RADIO_PARTS]
 
     class Late(ManyActuators):
@@ -271,9 +271,6 @@ async def test_missing_parts_are_asked_again_until_they_are_read() -> None:
     assert (
         f"2 Teile fehlen noch. 30 s Pause, dann Versuch 2 von {gb.AGAIN_ROUNDS}."
         in lines
-    )
-    assert (
-        f"1 Teil fehlt noch. 30 s Pause, dann Versuch 5 von {gb.AGAIN_ROUNDS}." in lines
     )
     assert [error["path"] for error in backup["errors"]] == [paths[2]]
     assert set(backup["radio_reads"][MANY[1]]) == {"configuration", "linkTables"}
@@ -308,8 +305,8 @@ async def test_a_silent_device_is_asked_for_one_part_in_each_round() -> None:
     """Each round begins with another part than the one before."""
     gw = ManyActuators(fail={f"/devices/{MANY[1]}/{part}" for part in gb.RADIO_PARTS})
     backup, waits, lines = await _paced(gw)
-    first, second, third = gb.RADIO_PARTS
-    assert _asked_by_round(gw, MANY[1]) == [first, second, third, first, second]
+    first, second, _ = gb.RADIO_PARTS
+    assert _asked_by_round(gw, MANY[1]) == [first, second]
     skipped = [line for line in lines if line.endswith(": ausgelassen")]
     assert len(skipped) == 2 * gb.AGAIN_ROUNDS
     # Nothing is left to ask in such a round, so only the rest between rounds follows.
@@ -355,8 +352,11 @@ async def test_the_backup_ends_if_the_gateway_is_gone_before_a_further_round() -
             return await super().get(path, timeout=timeout, query=query)
 
     gw = Gone(fail={path})
-    backup, _, _ = await _paced(gw)
+    backup, _, lines = await _paced(gw)
     assert gw.requests.count(path) == 2 and gw.requests[-1] == "/system/info"
+    assert (
+        f"1 Teil fehlt noch. 30 s Pause, dann Versuch 2 von {gb.AGAIN_ROUNDS}." in lines
+    )
     assert backup["interrupted"] == "/system/info: kaputt"
 
 
