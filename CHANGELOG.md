@@ -2,7 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.3.0b5] - Unreleased
+## [1.3.0b6] - Unreleased
+
+### Blind feedback and connection reliability
+
+- Home Assistant requests unchanged readings from the gateway. If a blind misses a command, its reply to the first status check can correct the displayed position after about five seconds when travel time is unset. Beta 5’s timeout still applies if no reply arrives. Movement commands are never repeated automatically.
+- A second status check now runs even if the first is still in progress when the second is due. Sending a blind directly to its current position no longer records a misleading travel time.
+- On supported systems, TCP keepalive can detect a silently dropped event stream in about 90 seconds. The existing 15-minute timeout still covers a gateway that stops sending data while its connection stays alive.
+
+### Device removal and return
+
+- If a registered device is missing from the gateway’s list at startup, Home Assistant shows a Repairs notice and keeps the device registered.
+- Removing a device already deleted on the gateway no longer briefly restores its old state. Pending commands are cancelled on deletion. When the device returns, Home Assistant applies the new readings before showing it as available.
+
+### Maintenance and contributors
+
+Event entities now use Home Assistant’s own state writer. The integration also checks more lint rules and has stricter types for saved settings.
+
+Thanks to @fubu2k for [#234](https://github.com/kegelmeier/ha-opus-greennet/pull/234), [#235](https://github.com/kegelmeier/ha-opus-greennet/pull/235), [#236](https://github.com/kegelmeier/ha-opus-greennet/pull/236), [#237](https://github.com/kegelmeier/ha-opus-greennet/pull/237), [#239](https://github.com/kegelmeier/ha-opus-greennet/pull/239), [#240](https://github.com/kegelmeier/ha-opus-greennet/pull/240) and [#241](https://github.com/kegelmeier/ha-opus-greennet/pull/241). Thanks to @shuette42 for comparing gateway and MQTT replies on Becker blinds and checking 130 events across four rockers in [#187](https://github.com/kegelmeier/ha-opus-greennet/issues/187) and [#202](https://github.com/kegelmeier/ha-opus-greennet/issues/202).
+
+## [1.3.0b5] - 2026-12-22
 
 ### Blind positions and switch status
 
