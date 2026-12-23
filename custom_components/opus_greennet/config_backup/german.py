@@ -66,6 +66,7 @@ GERMAN: dict[str, str] = {
         "{rounds}."
     ),
     "no answer": "keine Antwort",
+    "skipped": "ausgelassen",
     "read": "gelesen",
     "Calendars of {count} heating zones read.": "Kalender von {count} Heizzonen gelesen.",
     "Backup of {created} ({gateway_header})": "Sicherung vom {created} ({gateway_header})",

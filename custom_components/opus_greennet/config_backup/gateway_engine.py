@@ -51,6 +51,8 @@ NO_ANSWER_REST = 60.0
 NO_ANSWER_LIMIT = 2
 # What an actuator did not answer is asked again at the end, so many times at
 # most. Reception changes within minutes, hence the rest before a further round.
+# A device that stays silent at its first part of a round is out of reach for now:
+# its other parts wait for the next round, which begins with one of them.
 AGAIN_ROUNDS = 5
 AGAIN_REST = 30.0
 
@@ -289,6 +291,11 @@ class _Pace:
                 raise GatewayOfflineError(str(err)) from err
 
 
+def _is_in(entry: dict[str, Any], entries: list[dict[str, Any]]) -> bool:
+    """Tell whether this very device is listed, not one with equal values."""
+    return any(entry is other for other in entries)
+
+
 async def _read_actuators(
     client: GatewayReader,
     actuators: Mapping[str, dict[str, Any]],
@@ -350,7 +357,7 @@ async def _read_actuators(
             again = {
                 path: item
                 for path, item in again.items()
-                if path in unread and not any(item[2] is entry for entry in silent)
+                if path in unread and not _is_in(item[2], silent)
             }
             if not again:
                 break
@@ -381,10 +388,15 @@ async def _read_actuators(
                     )
                 )
                 await pace.rest(AGAIN_REST)
-            for number, (path, (name, part, entry)) in enumerate(
-                again.items(), start=1
-            ):
-                if any(entry is left_alone for left_alone in silent):
+            answered: list[dict[str, Any]] = []
+            missed: list[dict[str, Any]] = []
+            queue = list(again.items())
+            for number, (path, (name, part, entry)) in enumerate(queue, start=1):
+                if _is_in(entry, silent):
+                    continue
+                if _is_in(entry, missed):
+                    text = tr("skipped")
+                    progress(f"  [{number}/{len(queue)}] {name}, {part}: {text}")
                     continue
                 try:
                     entry[part] = _with_content(
@@ -395,14 +407,22 @@ async def _read_actuators(
                     problem: GatewayError | None = err
                     if isinstance(err, GatewayNoAnswerError):
                         silent.append(entry)
+                    elif not _is_in(entry, answered):
+                        missed.append(entry)
+                    # The next round begins with a part that was not asked now.
+                    again[path] = again.pop(path)
                     text = tr("no answer")
                 else:
                     del unread[path]
+                    answered.append(entry)
                     problem = None
                     text = tr("read")
-                progress(f"  [{number}/{len(again)}] {name}, {part}: {text}")
+                progress(f"  [{number}/{len(queue)}] {name}, {part}: {text}")
                 # After the last one a rest follows anyway, or nothing is left to ask.
-                if number < len(again) or isinstance(problem, GatewayNoAnswerError):
+                more = any(
+                    not _is_in(item[2], silent + missed) for _, item in queue[number:]
+                )
+                if more or isinstance(problem, GatewayNoAnswerError):
                     await pace.wait(problem)
     finally:
         errors += [{"path": path, "error": err} for path, err in unread.items()]

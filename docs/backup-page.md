@@ -17,7 +17,9 @@ German users, English for everyone else.
 tables and device keys. **Thorough backup** also asks every actuator by radio,
 one after the other, and reads repeater modes and heating calendars. What an
 actuator did not answer is asked again at the end, up to five times with half a
-minute in between, and listed as an error if that fails as well.
+minute in between, and listed as an error if that fails as well. If an actuator
+stays silent at the first part of such an attempt, its other parts are skipped until
+the next one, which then begins with one of them.
 
 After four failed reads in a row the page waits 10 seconds and checks that the gateway
 still answers. If the gateway leaves a read without any answer for 45 seconds, the page

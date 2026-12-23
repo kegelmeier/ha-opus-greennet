@@ -288,15 +288,59 @@ async def test_no_further_round_once_everything_is_read() -> None:
 
 async def test_a_round_does_not_end_with_a_rest_of_its_own() -> None:
     """The rest before the next round follows anyway, and after the last nothing."""
-    lost = [f"/devices/{MANY[1]}/{part}" for part in gb.RADIO_PARTS]
-    lost.append(f"/devices/{MANY[2]}/configuration")
+    lost = [f"/devices/{did}/configuration" for did in MANY[:4]]
     gw = ManyActuators(fail=set(lost))
     backup, waits, _ = await _paced(gw)
     assert all(gw.requests.count(path) == 1 + gb.AGAIN_ROUNDS for path in lost)
-    # Only the fourth failure in a row of the first pass.
-    assert waits.count(gb.FAILED_REST) == 1
+    # Every round ends with the fourth failure in a row.
+    assert gb.FAILED_REST not in waits
     assert waits.count(gb.AGAIN_REST) == gb.AGAIN_ROUNDS - 1
     assert waits[-1] == gb.READ_PAUSE and len(backup["errors"]) == 4
+
+
+def _asked_by_round(gw: FakeGateway, did: str) -> list[str]:
+    """Return the parts of a device in the order asked, without the first pass."""
+    parts = [path.rsplit("/", 1)[1] for path in gw.requests if f"/{did}/" in path]
+    return parts[len(gb.RADIO_PARTS) :]
+
+
+async def test_a_silent_device_is_asked_for_one_part_in_each_round() -> None:
+    """Each round begins with another part than the one before."""
+    gw = ManyActuators(fail={f"/devices/{MANY[1]}/{part}" for part in gb.RADIO_PARTS})
+    backup, waits, lines = await _paced(gw)
+    first, second, third = gb.RADIO_PARTS
+    assert _asked_by_round(gw, MANY[1]) == [first, second, third, first, second]
+    skipped = [line for line in lines if line.endswith(": ausgelassen")]
+    assert len(skipped) == 2 * gb.AGAIN_ROUNDS
+    # Nothing is left to ask in such a round, so only the rest between rounds follows.
+    assert gb.FAILED_REST not in waits and waits[-1] == gb.AGAIN_REST
+    assert waits.count(gb.AGAIN_REST) == gb.AGAIN_ROUNDS - 1
+    assert len(backup["errors"]) == 3
+
+
+async def test_a_device_that_answers_is_asked_for_all_its_parts() -> None:
+    """Also after a part of it failed; another silent device does not matter."""
+    first, second, third = (f"/devices/{MANY[1]}/{part}" for part in gb.RADIO_PARTS)
+
+    class Back(ManyActuators):
+        async def get(
+            self, path: str, *, timeout: float = 15.0, query: str = ""
+        ) -> Any:
+            if path == second and self.requests.count(path) == 2:
+                self.fail.discard(path)
+            return await super().get(path, timeout=timeout, query=query)
+
+    other = {f"/devices/{MANY[2]}/{part}" for part in gb.RADIO_PARTS}
+    gw = Back(once={first, third}, fail={second, *other})
+    backup, _, lines = await _paced(gw)
+    # The second part failed in the first round, the third was asked all the same:
+    # what is skipped there are two parts of the other device.
+    second_round = next(n for n, line in enumerate(lines) if "dann Versuch 2" in line)
+    skipped = [line for line in lines[:second_round] if line.endswith("ausgelassen")]
+    assert len(skipped) == 2
+    assert _asked_by_round(gw, MANY[1]) == [*gb.RADIO_PARTS, gb.RADIO_PARTS[1]]
+    assert set(backup["radio_reads"][MANY[1]]) == set(gb.RADIO_PARTS)
+    assert {error["path"] for error in backup["errors"]} == other
 
 
 async def test_the_backup_ends_if_the_gateway_is_gone_before_a_further_round() -> None:
