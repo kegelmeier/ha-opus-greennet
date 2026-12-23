@@ -800,7 +800,7 @@ async def test_the_log_names_devices_as_in_home_assistant() -> None:
         pause=_no_pause,
         places=places,
     )
-    label = "Deckenlampe (Küche unten)"
+    label = "Deckenlampe (Küche unten, Gateway: Kueche-Licht)"
     assert f"  [1/1] {label}: 2 Teile gelesen" in lines
     assert f"  [1/1] {label}, Verknüpfungen: keine Antwort" in lines
     text = gb.summary(backup, places)
@@ -812,9 +812,10 @@ async def test_the_log_names_devices_as_in_home_assistant() -> None:
     ("place", "label"),
     [
         (None, "Kueche-Licht (Kueche)"),
-        (("Lampe", None), "Lampe (Kueche)"),
+        (("Lampe", None), "Lampe (Kueche, Gateway: Kueche-Licht)"),
         ((None, "Diele"), "Kueche-Licht (Diele)"),
-        (("Lampe", "Diele"), "Lampe (Diele)"),
+        (("Lampe", "Diele"), "Lampe (Diele, Gateway: Kueche-Licht)"),
+        (("Kueche-Licht", "Diele"), "Kueche-Licht (Diele)"),
     ],
 )
 def test_the_gateway_fills_in_what_home_assistant_does_not_know(
@@ -823,3 +824,5 @@ def test_the_gateway_fills_in_what_home_assistant_does_not_know(
     places = {ACTUATOR: place} if place else None
     assert gb.device_label(_devices()[0], places) == label
     assert gb.device_label({"deviceId": ACTUATOR}) == ACTUATOR
+    nowhere = {"deviceId": ACTUATOR, "friendlyId": "A"}
+    assert gb.device_label(nowhere, {ACTUATOR: ("B", None)}) == "B (Gateway: A)"

@@ -45,7 +45,7 @@ For a backup without radio reads the result only says whether the gateway delive
 everything.
 
 The log names devices and rooms as in Home Assistant, and as on the gateway where Home
-Assistant does not know them. In an opened backup the saved name and room come first,
+Assistant does not know them. A different name on the gateway is added. In an opened backup the saved name and room come first,
 because they are what you set again; other ones in Home Assistant are shown beside them.
 
 After four failed reads in a row the page waits 10 seconds and checks that the gateway

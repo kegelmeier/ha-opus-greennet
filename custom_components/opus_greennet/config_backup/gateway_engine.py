@@ -551,11 +551,17 @@ def place_text(name: str | None, room: str | None) -> str | None:
 
 
 def device_label(device: Mapping[str, Any], places: Places | None = None) -> str:
-    """Name a device and its room for the log, first as in Home Assistant."""
+    """Name a device and its room for the log, first as in Home Assistant.
+
+    Another name on the gateway follows: "Light" alone would say little.
+    """
     did = device_id(device) or "?"
     name, room = (places or {}).get(did, (None, None))
-    name = name or str(device.get("friendlyId") or did)
-    return place_text(name, room or as_text(device.get("location"))) or did
+    own = str(device.get("friendlyId") or "").strip()
+    room = room or as_text(device.get("location"))
+    if name and own and own != name.strip():
+        room = f"{room}, Gateway: {own}" if room else f"Gateway: {own}"
+    return place_text(name or own or did, room) or did
 
 
 def _error_text(error: Mapping[str, Any], labels: Mapping[str, str]) -> str:
