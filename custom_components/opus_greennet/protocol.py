@@ -29,6 +29,7 @@ from .const import (
     KEY_MAX_HOLDING_TIME,
     KEY_POSITION,
     KEY_REPEATER_STATE,
+    KEY_REPOSITIONING,
     KEY_ROTATION_TIME,
     KEY_ROUTING_TIME,
     KEY_STOP,
@@ -804,12 +805,16 @@ def command_fields_by_channel(
 def outbound_state_functions(
     functions: Sequence[WireFunction],
 ) -> list[WireFunction]:
-    """Keep the parts of an outbound command that describe target state."""
+    """Keep the parts of an outbound command that describe target state.
+
+    The drive mode of a blind (``repositioning``) is no state, but it tells a
+    reference run from an ordinary run to the same position.
+    """
     return [
         function
         for function in functions
         if function.get("key") in KNOWN_STATE_KEYS
-        or function.get("key") in (KEY_CHANNEL, KEY_STOP)
+        or function.get("key") in (KEY_CHANNEL, KEY_REPOSITIONING, KEY_STOP)
     ]
 
 
@@ -830,7 +835,7 @@ def command_signature(functions: Sequence[WireFunction]) -> frozenset[object]:
     signature: set[object] = set()
     for function in outbound_state_functions(functions):
         key = function.get("key")
-        if key == KEY_CHANNEL:
+        if key in (KEY_CHANNEL, KEY_REPOSITIONING):
             continue
         value = function.get("value")
         number = EnOceanDevice._parse_number(value)

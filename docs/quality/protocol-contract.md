@@ -272,8 +272,9 @@ functions are dropped and no channel is created. **[Code][Test]**
   end cover travel estimates on position feedback and clear
   `last_command_error` on operational feedback. **[Code][Test]**
 - `to` telegrams of other controllers are applied optimistically (state keys,
-  `channel`, `stop` only; `query` is ignored), start cover travel estimates and
-  schedule status checks after 5 and 20 s (covers: 10 and 20 s after the
+  `channel`, `stop` only; `query` is ignored), start cover travel estimates
+  (`repositioning` selects the way of a reference run; it is not stored and not
+  compared for the echo below) and schedule status checks after 5 and 20 s (covers: 10 and 20 s after the
   estimate). While this integration's own command to a device awaits its
   acknowledgement, `to` telegrams for that device are ignored; within 2 s after
   the acknowledgement, a `to` telegram with the same target state (channel,

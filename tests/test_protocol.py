@@ -500,6 +500,17 @@ def test_commands_without_expected_feedback(functions: list[dict]) -> None:
     assert protocol.command_fields_by_channel(functions) == {}
 
 
+def test_the_drive_mode_is_kept_but_no_part_of_the_command_signature() -> None:
+    """An echo without ``repositioning`` still belongs to the own command."""
+    position = {"key": "position", "value": "30"}
+    command = [position, {"key": "repositioning", "value": "firstUp"}]
+
+    assert protocol.outbound_state_functions(command) == command
+    assert protocol.command_signature(command) == protocol.command_signature([position])
+    # Without a target the drive mode alone is no command state.
+    assert not protocol.has_target_state(command[1:])
+
+
 def test_outbound_state_functions_keep_state_selector_and_stop() -> None:
     functions = [
         {"key": "channel", "value": "1"},

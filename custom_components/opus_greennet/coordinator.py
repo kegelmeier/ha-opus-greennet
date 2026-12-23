@@ -98,7 +98,6 @@ from .const import (
     KEY_VERTICAL_MOVEMENT_TIME,
     RAMPING_MODE_FADE,
     RAMPING_MODE_SWITCH,
-    REPOSITIONING_DIRECT,
     REPOSITIONING_FIRST_DOWN,
     REPOSITIONING_FIRST_UP,
     ROUTING_OFF,
@@ -518,6 +517,9 @@ class CoverMovement:
 COVER_RUN_TIMEOUT_SECONDS = 300.0
 # Reported end positions within this distance of the target finish a run.
 COVER_RUN_TARGET_TOLERANCE = 2
+# End position a reference run drives to first (OPUS 0 = top). Every other
+# drive mode is an ordinary run.
+REFERENCE_RUN_ENDS = {REPOSITIONING_FIRST_UP: 0, REPOSITIONING_FIRST_DOWN: 100}
 
 
 @dataclass
@@ -1761,6 +1763,8 @@ class OpusGreenNetCoordinator:
                     function.get("key") == KEY_POSITION
                     and protocol.function_channel(function, default) in estimated
                 )
+                # The drive mode only shapes the run estimates above.
+                and function.get("key") != KEY_REPOSITIONING
                 # A command target of "unknown" is no report of the device.
                 and not (
                     function.get("key") in (KEY_POSITION, KEY_ANGLE)
@@ -1997,7 +2001,7 @@ class OpusGreenNetCoordinator:
             ),
             None,
         )
-        via = {REPOSITIONING_FIRST_UP: 0, REPOSITIONING_FIRST_DOWN: 100}.get(
+        via = REFERENCE_RUN_ENDS.get(
             repositioning if isinstance(repositioning, str) else ""
         )
         for function in functions:
@@ -2078,8 +2082,8 @@ class OpusGreenNetCoordinator:
         command to the position already shown is no run: the next report, even
         an unchanged one, would finish it at once with a wrong time. That also
         drops the timing of a blind sent back to its last position on the way:
-        its start is not known. A reference run leaves the position first and
-        is timed; telegrams of other controllers arrive without that mark.
+        its start is not known. A reference run is timed if it leaves the
+        position on its way.
         """
         if device is None or device.entity_type != "cover":
             return
@@ -2111,10 +2115,10 @@ class OpusGreenNetCoordinator:
             ):
                 channel = device.channels.get(channel_id)
                 start = channel.position if channel is not None else None
-                if (
-                    repositioning in (None, REPOSITIONING_DIRECT)
-                    and start is not None
-                    and abs(start - target) <= COVER_RUN_TARGET_TOLERANCE
+                via = REFERENCE_RUN_ENDS.get(repositioning or "", target)
+                if start is not None and all(
+                    abs(end - target) <= COVER_RUN_TARGET_TOLERANCE
+                    for end in (start, via)
                 ):
                     self._cover_runs.pop(key, None)
                     continue

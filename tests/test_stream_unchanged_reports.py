@@ -89,13 +89,24 @@ async def test_command_to_the_reported_position_records_no_run_time(
     assert coordinator.last_cover_runs == {}
 
 
+@pytest.mark.parametrize("foreign", [False, True])
 @pytest.mark.parametrize(
-    ("repositioning", "timed"), [("direct", False), ("firstUp", True)]
+    ("repositioning", "timed"),
+    [
+        ("direct", False),
+        ("noChange", False),  # no known drive mode
+        ("firstUp", True),
+        ("firstDown", False),  # already at the end it would drive to
+    ],
 )
 async def test_only_a_reference_run_to_the_shown_position_is_timed(
-    hass: HomeAssistant, gateway: FakeGateway, repositioning: str, timed: bool
+    hass: HomeAssistant,
+    gateway: FakeGateway,
+    repositioning: str,
+    timed: bool,
+    foreign: bool,
 ) -> None:
-    """``direct`` is an ordinary run; a reference run leaves the position first."""
+    """Only a run that leaves the position on its way takes any time."""
     gateway.devices = [device_object("BLIND1", "D2-05-02")]
     entry = await setup_bridge(hass, gateway)
     entity_id = await wait_for_entity(hass, "cover", "AABB0011_BLIND1")
@@ -105,9 +116,16 @@ async def test_only_a_reference_run_to_the_shown_position_is_timed(
     await gateway.push(report)
     await wait_until(lambda: hass.states.get(entity_id).state == "closed")
 
-    await coordinator.async_set_cover_position(
-        "BLIND1", 100, 0, repositioning=repositioning
-    )
+    if foreign:
+        command = [
+            {"key": "position", "value": 100},
+            {"key": "repositioning", "value": repositioning},
+        ]
+        await gateway.push(telegram("BLIND1", command, direction="to"))
+    else:
+        await coordinator.async_set_cover_position(
+            "BLIND1", 100, 0, repositioning=repositioning
+        )
     received = device.last_update_received_monotonic
     await gateway.push(report, unchanged=True)
     await wait_until(lambda: device.last_update_received_monotonic != received)
