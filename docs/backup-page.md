@@ -27,6 +27,11 @@ the opened backup name these devices and parts. For settings they also say from 
 the stored values are, in the gateway's time. For links and the repeater mode the
 gateway does not tell.
 
+The log also shows for each actuator how strong the last signal was that the gateway
+had received from it before the backup, and when. The value changes from one telegram
+to the next. An actuator that often stays silent and is mostly near -85 dBm or below is
+probably at the edge of the gateway's range; a repeater in between can help.
+
 After four failed reads in a row the page waits 10 seconds and checks that the gateway
 still answers. If the gateway leaves a read without any answer for 45 seconds, the page
 waits a minute and leaves that device alone: it is not asked again in this backup. If

@@ -646,3 +646,35 @@ async def test_an_actuator_learned_in_just_now_is_asked_for_everything(
     assert set(backup["radio_reads"]) == {ACTUATOR}
     assert set(backup["radio_reads"][ACTUATOR]) == set(gb.RADIO_PARTS)
     assert gb.stored_notes(backup) == {}
+
+
+@pytest.mark.parametrize(
+    ("fields", "text"),
+    [
+        (
+            {"dbm": -86, "lastSeen": "2026-01-31T22:41:44.843+0100"},
+            "letztes Signal -86 dBm (2026-01-31 22:41)",
+        ),
+        ({"dbm": -70.5, "lastSeen": "gestern"}, "letztes Signal -70.5 dBm"),
+        ({"dbm": "laut"}, None),
+        ({"dbm": True}, None),
+        ({}, None),
+    ],
+)
+async def test_the_log_shows_the_last_signal_of_an_actuator(
+    fields: dict[str, Any], text: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In the line of each actuator, and again where it was not read completely."""
+    monkeypatch.setitem(globals(), "_devices", lambda: [{**STORED, **fields}])
+    lines: list[str] = []
+    gw = FakeGateway(fail={f"/devices/{ACTUATOR}/linkTables"})
+    backup = await gb.read_gateway(
+        gw, radio=True, progress=lines.append, pause=_no_pause
+    )
+    first = "  [1/1] Kueche-Licht: 2 Teile gelesen"
+    assert (f"{first}, {text}" if text else first) in lines
+    notes = [f"{NOT_BY_RADIO}Verknüpfungen (Stand unbekannt)"]
+    assert gb.stored_notes(backup)[ACTUATOR] == [
+        *notes,
+        *([f"Empfang: {text}"] if text else []),
+    ]

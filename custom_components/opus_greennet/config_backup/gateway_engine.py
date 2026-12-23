@@ -372,6 +372,7 @@ async def _read_actuators(
                     name=name,
                     count_2=len(entry),
                 )
+                + (f", {signal}" if (signal := _signal_text(device)) else "")
             )
         # Without a single answer it is not the reception of one device.
         again = failed if any(radio_data.values()) else {}
@@ -484,6 +485,25 @@ async def _read_calendars(
 # --------------------------------------------------------------------------
 
 
+def _time_text(value: Any) -> str | None:
+    """Return date and time as the gateway wrote them, without the seconds."""
+    time = STORED_TIME_RE.match(as_text(value) or "")
+    return " ".join(time.groups()) if time else None
+
+
+def _signal_text(device: Mapping[str, Any]) -> str | None:
+    """Return the strength of the last telegram the gateway got from a device.
+
+    Not a measurement of now: it is from the device list, read at the beginning.
+    """
+    dbm = device.get("dbm")
+    if isinstance(dbm, bool) or not isinstance(dbm, (int, float)):
+        return None
+    if time := _time_text(device.get("lastSeen")):
+        return tr("last signal {dbm} dBm ({time})", dbm=dbm, time=time)
+    return tr("last signal {dbm} dBm", dbm=dbm)
+
+
 def _stored_text(device: Mapping[str, Any], part: str) -> str | None:
     """Name a part the gateway has stored for a device, None if it has not.
 
@@ -498,12 +518,9 @@ def _stored_text(device: Mapping[str, Any], part: str) -> str | None:
         return tr("links (time unknown)") if block else None
     if not block.get("parameters"):
         return None
-    time = STORED_TIME_RE.match(as_text(block.get("lastUpdateTime")) or "")
-    return (
-        tr("settings (as of {time})", time=" ".join(time.groups()))
-        if time
-        else tr("settings (time unknown)")
-    )
+    if time := _time_text(block.get("lastUpdateTime")):
+        return tr("settings (as of {time})", time=time)
+    return tr("settings (time unknown)")
 
 
 def stored_notes(backup: Mapping[str, Any]) -> dict[str, list[str]]:
@@ -550,6 +567,8 @@ def stored_notes(backup: Mapping[str, Any]) -> dict[str, list[str]]:
                 )
             )
         if lines:
+            if signal := _signal_text(device):
+                lines.append(tr("Reception: {signal}", signal=signal))
             notes[did] = lines
     return notes
 
