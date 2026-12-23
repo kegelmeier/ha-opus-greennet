@@ -123,6 +123,8 @@ class FakeGateway:
         # (phase 21 hardware diagnostics); GET /devices carries it.
         self.stream_without_configuration = False
         self._streams: list[asyncio.Queue[str | None]] = []
+        # Streams opened with ``duplicates=true``; only they get unchanged reports.
+        self._duplicate_streams: list[asyncio.Queue[str | None]] = []
         self._stream_connected = asyncio.Event()
         self._stopping = False
         self._runner: web.AppRunner | None = None
@@ -179,10 +181,16 @@ class FakeGateway:
                 self._stream_connected.clear()
                 await self._stream_connected.wait()
 
-    async def push(self, document: dict[str, Any] | str) -> None:
-        """Send a document (or raw text) to every open stream."""
+    async def push(
+        self, document: dict[str, Any] | str, *, unchanged: bool = False
+    ) -> None:
+        """Send a document (or raw text) to every open stream.
+
+        ``unchanged`` marks a report that repeats the known value. Like the
+        real gateway, only streams with ``duplicates=true`` receive it.
+        """
         text = document if isinstance(document, str) else json.dumps(document)
-        for queue in list(self._streams):
+        for queue in list(self._duplicate_streams if unchanged else self._streams):
             await queue.put(text)
         # Let the server write and the client parse it.
         for _ in range(5):
@@ -391,6 +399,8 @@ class FakeGateway:
             await response.write_eof()
             return response
         self._streams.append(queue)
+        if request.query.get("duplicates") == "true":
+            self._duplicate_streams.append(queue)
         self._stream_connected.set()
         try:
             line_framed = self._line_framed(request)
@@ -402,4 +412,6 @@ class FakeGateway:
             pass
         finally:
             self._streams.remove(queue)
+            if queue in self._duplicate_streams:
+                self._duplicate_streams.remove(queue)
         return response

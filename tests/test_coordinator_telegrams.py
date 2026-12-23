@@ -585,6 +585,34 @@ def test_outbound_cover_position_starts_travel_estimate(coord, dispatch) -> None
     assert ("DEV1", 0) not in coord._cover_movements
 
 
+def test_outbound_reference_run_is_estimated_via_the_end_position(
+    coord, dispatch
+) -> None:
+    """Another controller's reference run leaves the position it returns to."""
+    device = _device(coord, "D2-05-02")
+    device.update_from_telegram(
+        {
+            "functions": [
+                {"key": "position", "value": 100},
+                {"key": "verticalMovementTime", "value": 40.0},
+            ]
+        }
+    )
+    with patch(f"{MODULE}.async_call_later", side_effect=lambda *args: MagicMock()):
+        coord._handle_telegram(
+            _telegram(
+                [
+                    {"key": "position", "value": 100},
+                    {"key": "repositioning", "value": "firstUp"},
+                ],
+                "to",
+            )
+        )
+    assert device.channels[0].movement == "opening"
+    assert coord._cover_movements["DEV1", 0].travel == pytest.approx(80.0)
+    assert coord._cover_runs["DEV1", 0].direction == "reference_up"
+
+
 @pytest.mark.parametrize(
     "function",
     [
