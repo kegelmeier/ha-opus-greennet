@@ -36,7 +36,7 @@ access does not block them, and they raise no notice.
 
 | Device | Number entities | Select entities | Not offered |
 |--------|-----------------|-----------------|-------------|
-| Blinds (D2-05-02) | Vertical movement time, Rotation time, Maximum holding time (not a device setting: [Travel time (Home Assistant)](#travel-time-entered-in-home-assistant)) | Function of rocker A and B, ViNET Router, Repeater mode | – |
+| Blinds (D2-05-02) | Vertical movement time, Rotation time, Maximum holding time; also [Travel time (Home Assistant)](#travel-time-entered-in-home-assistant), which is kept in Home Assistant and not on the blind | Function of rocker A and B, ViNET Router, Repeater mode | – |
 | Dimmers (D2-01-03) | Ramping time, Short-press time, Long-press time | Repeater mode; universal dimmer 563.076 also: Dimming principle, Function of rocker A and B | – |
 | Switches (D2-01-01) | Timer duration, Timer duration (long press), Switch-off warning, Switch-off warning signal, Illumination threshold | Operation mode, LED colour, External input function, Function of rocker A and B, ViNET Router, Repeater mode | – |
 | 2-channel switches (D2-01-11) | as D2-01-01 | as D2-01-01, plus LED channel | as D2-01-01 |
