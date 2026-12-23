@@ -349,6 +349,37 @@ async def test_a_device_the_gateway_does_not_answer_for_is_left_alone() -> None:
     assert set(backup["radio_reads"][MANY[2]]) == set(gb.RADIO_PARTS)
 
 
+async def test_a_silent_device_is_not_asked_again_for_a_part_that_failed() -> None:
+    """Its first part failed in the usual way, the second got no answer."""
+    failed = f"/devices/{MANY[1]}/configuration"
+    silent = f"/devices/{MANY[1]}/linkTables"
+    gw = ManyActuators(fail={failed}, silent={silent})
+    backup, _, _ = await _paced(gw)
+    assert [path for path in gw.requests if MANY[1] in path] == [failed, silent]
+    assert [error["path"] for error in backup["errors"]] == [failed, silent]
+
+
+async def test_the_other_calendars_are_not_asked_after_one_without_an_answer() -> None:
+    class Zones(FakeGateway):
+        async def get(
+            self, path: str, *, timeout: float = 15.0, query: str = ""
+        ) -> Any:
+            if path.endswith("/calendar"):
+                self.requests.append(path)
+                raise gb.GatewayNoAnswerError("stumm")
+            answer = await super().get(path, timeout=timeout, query=query)
+            if query:
+                answer["devices"].append({"deviceId": "0000BB02"})
+            return answer
+
+    gw = Zones()
+    backup = await _run(gw, radio=True)
+    assert [path for path in gw.requests if "calendar" in path] == [
+        f"/devices/{HEATZONE}/calendar"
+    ]
+    assert backup["calendars"] == {} and backup["interrupted"] is None
+
+
 @pytest.mark.parametrize("again", [False, True])
 async def test_the_backup_ends_at_the_second_read_without_an_answer(
     again: bool,

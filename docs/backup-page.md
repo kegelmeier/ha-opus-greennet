@@ -21,8 +21,8 @@ minute in between, and listed as an error if that fails as well.
 
 After four failed reads in a row the page waits 10 seconds and checks that the gateway
 still answers. If the gateway leaves a read without any answer for 45 seconds, the page
-waits a minute and leaves that device alone. If that happens a second time, the backup
-ends.
+waits a minute and leaves that device alone: it is not asked again in this backup. If
+that happens a second time, the backup ends.
 
 If the gateway stops answering meanwhile, the backup ends right there: nothing is asked
 again and no further device is queried. What was read until then is saved, for the

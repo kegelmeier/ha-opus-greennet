@@ -307,6 +307,8 @@ async def _read_actuators(
     )
     failed: dict[str, tuple[str, str, dict[str, Any]]] = {}
     unread: dict[str, str] = {}
+    # A device the gateway did not answer for at all is left alone from then on.
+    silent: list[dict[str, Any]] = []
     try:
         for number, (did, device) in enumerate(actuators.items(), start=1):
             # Ask with the ID exactly as the gateway writes it.
@@ -322,8 +324,9 @@ async def _read_actuators(
                         await client.get(path, timeout=RECOM_TIMEOUT), part
                     )
                 except GatewayNoAnswerError as err:
-                    # Neither its other parts nor this one again.
+                    # Neither its other parts nor any of them again.
                     unread[path] = str(err)
+                    silent.append(entry)
                     await pace.wait(err)
                     break
                 except GatewayError as err:
@@ -343,9 +346,7 @@ async def _read_actuators(
             )
         # Without a single answer it is not the reception of one device.
         again = failed if any(radio_data.values()) else {}
-        silent: list[dict[str, Any]] = []
         for attempt in range(1, AGAIN_ROUNDS + 1):
-            # A device the gateway did not answer for at all is left alone.
             again = {
                 path: item
                 for path, item in again.items()
@@ -414,6 +415,9 @@ async def _read_calendars(
             )
         except GatewayError as err:
             errors.append({"path": path, "error": str(err)})
+            if isinstance(err, GatewayNoAnswerError):
+                # Not normal for the gateway: the other zones are not asked.
+                break
     if heating:
         progress(tr("Calendars of {count} heating zones read.", count=len(calendars)))
 
