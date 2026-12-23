@@ -474,6 +474,7 @@ class OpusBackupPanel extends HTMLElement {
       this._info = await this._ws("info");
       if (this._message?.connection) this._message = null;
       this._watch();
+      this._checkTarget();
     } catch (err) {
       // The subscription tries again and refreshes then.
       if (err?.code !== "unknown_command") this._fail(err, true);
@@ -492,9 +493,11 @@ class OpusBackupPanel extends HTMLElement {
     this._lines.push(...job.lines);
     const before = this._job;
     this._job = job;
-    const ended = job.state !== "running";
-    if (ended && (!before || before.id !== job.id || before.state === "running")) this._refresh();
-    this._render();
+    const news = !before || before.id !== job.id || before.state !== job.state;
+    if (news && job.state === "failed") this._unfolded.add(`log-${job.id}`);
+    if (news && job.state !== "running") this._refresh();
+    // An opened backup does not show the log. Rendering would close its list of gateways.
+    if (news || !this._selected) this._render();
   }
 
   /** With ``connection`` the message goes as soon as Home Assistant answers again. */
@@ -652,6 +655,13 @@ class OpusBackupPanel extends HTMLElement {
     return this._render();
   }
 
+  /** What was compared with a gateway that is gone must not look like another one's. */
+  _checkTarget() {
+    if (!this._opened || !this._target || this._info.gateways.some((gateway) => gateway.entry_id === this._target)) return;
+    this._target = null;
+    this._request("_comparing", this._selected, this._password);
+  }
+
   _compareAgain() {
     const { source } = this._opened;
     if (!this._loaded.some((gateway) => gateway.entry_id === this._target)) this._target = source;
@@ -668,7 +678,8 @@ class OpusBackupPanel extends HTMLElement {
     this._password = null;
     this._opening = null;
     this._comparing = null;
-    this._unfolded.clear();
+    // The log belongs to its job, not to the backup.
+    [...this._unfolded].filter((key) => !key.startsWith("log-")).forEach((key) => this._unfolded.delete(key));
     if (this._openField) {
       this._openField.value = "";
       this._search.value = "";
@@ -855,7 +866,6 @@ class OpusBackupPanel extends HTMLElement {
 
   _log(job) {
     if (!this._lines.length) return null;
-    if (job.state === "failed") this._unfolded.add(`log-${job.id}`);
     return this._fold(`log-${job.id}`, t("Log"), el("pre", { tabIndex: 0 }, this._lines.join("\n").trim()));
   }
 
@@ -912,8 +922,9 @@ class OpusBackupPanel extends HTMLElement {
 
   /** Why nothing is said about missing devices; empty once it is compared. */
   _compareState() {
-    if (!this._target || this._compared) return [];
+    if (this._compared) return [];
     if (this._comparing) return [el("p", { className: "muted" }, t("Comparing …"))];
+    if (!this._target) return [];
     return [this._note("warn", t("The gateway is not answering right now. Check its power and network.")),
       el("div", {}, this._button(t("Refresh"), () => this._compareAgain(),
         { disabled: this._busy, name: "mdi:refresh" }))];
@@ -935,7 +946,7 @@ class OpusBackupPanel extends HTMLElement {
         el("div", {}, this._button(t("Refresh"), () => this._compareAgain(),
           { disabled: this._busy, name: "mdi:refresh" }))),
       el("section", { className: "card stack" }, el("h2", {}, t("Saved devices")),
-        !this._target && this._note("warn",
+        !this._target && !this._comparing && this._note("warn",
           el("p", {}, t("No comparison: the gateway of this backup is not set up here, so the page cannot tell which devices are missing.")),
           this._loaded.length > 0 && el("p", {}, t("To compare with another gateway, choose it below."))),
         ...this._compareState(),
