@@ -26,6 +26,13 @@ GERMAN: dict[str, str] = {
     "The answer holds no data.": "Die Antwort enthält keine Daten.",
     "Unexpected error, see the Home Assistant log for details.": "Unerwarteter Fehler, Details stehen im Protokoll.",
     "The job was cancelled.": "Der Vorgang wurde abgebrochen.",
+    (
+        "The gateway was reloaded or removed in Home Assistant meanwhile. Please "
+        "start again."
+    ): (
+        "Das Gateway wurde inzwischen in Home Assistant neu geladen oder entfernt. "
+        "Bitte noch einmal starten."
+    ),
     "The gateway is not connected.": "Das Gateway ist nicht verbunden.",
     "Nothing can be deleted while a job is running.": "Während eines Vorgangs lässt sich nichts löschen.",
     "Not a gateway backup.": "Keine Gateway-Sicherung.",

@@ -75,6 +75,7 @@ class _GatewayReader:
     ) -> Any:
         """Read one document; never writes and never repeats."""
         parts = path.strip("/").split("/")
+        self._raise_if_unloaded()
         try:
             if len(parts) == 3 and (read := RADIO_PATHS.get(parts[2])) is not None:
                 return await read(self._coordinator, parts[1])
@@ -82,8 +83,19 @@ class _GatewayReader:
                 path + (f"?{query}" if query else ""), timeout=timeout
             )
         except Exception as err:
+            self._raise_if_unloaded()
             text = await async_error_text(self._hass, self._coordinator, err)
             raise gateway_engine.GatewayError(text) from err
+
+    def _raise_if_unloaded(self) -> None:
+        """End the job: every further read would fail and be left out."""
+        if self._coordinator.unloaded:
+            raise JobError(
+                tr(
+                    "The gateway was reloaded or removed in Home Assistant "
+                    "meanwhile. Please start again."
+                )
+            )
 
 
 class BackupManager:
@@ -284,9 +296,13 @@ class BackupManager:
 
     # -- direct answers --------------------------------------------------------
 
-    async def async_gateway_show(self, backup_id: str, password: str) -> dict[str, Any]:
+    async def async_gateway_show(
+        self, backup_id: str, password: str, entry_id: str | None = None
+    ) -> dict[str, Any]:
         """Open a gateway backup and list its devices.
 
+        It is compared with the gateway ``entry_id``, or with the one it came from.
+        No other gateway is asked: one that is off would only take time.
         Device keys stay out: only a fixed set of fields leaves this method.
         """
 
@@ -297,9 +313,8 @@ class BackupManager:
         # First the password: a gateway that is off takes a while to find out.
         backup, eurid = await self.async_executor(read)
         source = self._entry_of(eurid)
-        entry_ids = [gateway["entry_id"] for gateway in self.gateways()]
-        lists = await asyncio.gather(*map(self._async_present, entry_ids))
-        present = dict(zip(entry_ids, lists, strict=True))
+        asked = entry_id or source
+        present = {asked: await self._async_present(asked)} if asked else {}
 
         def show() -> dict[str, Any]:
             saved = {
@@ -331,7 +346,11 @@ class BackupManager:
                 "source": source,
             }
 
-        return await self.async_executor(show)
+        try:
+            return await self.async_executor(show)
+        except (AttributeError, LookupError, TypeError, ValueError) as err:
+            # Encrypted properly, but not written by this page.
+            raise BackupFileError(tr("The gateway backup is damaged.")) from err
 
     async def async_delete(self, backup_id: str) -> None:
         """Delete one backup file."""

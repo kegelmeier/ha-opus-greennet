@@ -56,7 +56,11 @@ example a replacement.
 - A document that the gateway does not deliver is noted in the log, the rest is
   saved. Without the device list there is no backup. Entries without a valid
   device ID are counted there as well.
-- If Home Assistant stops during a backup, no file is left behind. Start it again.
+- If Home Assistant stops during a backup, start it again. After a power cut an
+  unfinished `.part` file can be left; the page never shows it and removes it with a
+  later backup.
+- If the gateway is reloaded or removed in Home Assistant during a backup, the backup
+  ends with an error and is not saved.
 - A gateway that does not answer is named as such. Its devices are not reported
   as missing.
 

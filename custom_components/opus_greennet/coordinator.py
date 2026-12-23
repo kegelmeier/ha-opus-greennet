@@ -744,6 +744,11 @@ class OpusGreenNetCoordinator:
         """Return whether the gateway answers and its event stream is open."""
         return not self._unloaded and self._gateway_available
 
+    @property
+    def unloaded(self) -> bool:
+        """Return whether the entry was unloaded; a reload makes a new coordinator."""
+        return self._unloaded
+
     async def async_setup(self) -> None:
         """Read identity and uptime, then take the devices from the stream.
 

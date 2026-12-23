@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import time
 from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
@@ -33,6 +34,9 @@ NAME_RE = re.compile(
 )
 STAMP = "%Y%m%d-%H%M%S"
 MAX_FILE_BYTES = 64 * 1024 * 1024
+# An unfinished file this old belongs to no running backup or upload any more.
+PART = ".part"
+PART_SECONDS = 3600
 
 # Encrypted file: magic, salt, nonce, AES-256-GCM ciphertext with its tag. The
 # key comes from the password with scrypt (64 MiB, OWASP's N=2^16, r=8, p=2).
@@ -133,10 +137,14 @@ class BackupStore:
             # It could not be opened again.
             raise BackupFileError(tr("The backup is too large to be stored."))
         self.folder.mkdir(mode=0o700, exist_ok=True)
+        self._remove_unfinished()
         stamp = stamp or dt_util.now().strftime(STAMP)
-        backup_id = f"gateway-{stamp}-{secrets.token_hex(2)}{mark}"
-        target = self.path(backup_id)
-        part = target.with_suffix(".part")
+        while True:
+            backup_id = f"gateway-{stamp}-{secrets.token_hex(2)}{mark}"
+            target = self.path(backup_id)
+            if not target.exists():
+                break
+        part = target.with_suffix(PART)
         fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             with os.fdopen(fd, "wb") as handle:
@@ -148,6 +156,14 @@ class BackupStore:
             part.unlink(missing_ok=True)
             raise
         return backup_id
+
+    def _remove_unfinished(self) -> None:
+        """Remove what a power cut in the middle of writing has left behind."""
+        for path in self.folder.glob(f"*{PART}"):
+            if ID_RE.fullmatch(path.stem) and not path.is_symlink():
+                with suppress(OSError):
+                    if time.time() - path.stat().st_mtime > PART_SECONDS:
+                        path.unlink()
 
     def import_file(self, data: bytes, name: str = "") -> str:
         """Store an uploaded backup after checking what it is.
