@@ -37,7 +37,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from time import monotonic, time
-from typing import Any, Final
+from typing import Final, TypedDict
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -388,6 +388,24 @@ class SettingGuard:
     at: float
 
 
+class StoredSettingGuard(TypedDict):
+    """One protection as it is saved (see ``SettingGuard``)."""
+
+    stale: list[float | str]
+    written: float | str
+    written_at: float
+
+
+class StoredSettingGuards(TypedDict):
+    """Saved protections by device ID and setting key.
+
+    This describes what the integration writes. A loaded file can hold anything
+    and is checked field by field in ``_setting_guards_from_storage``.
+    """
+
+    guards: dict[str, dict[str, StoredSettingGuard]]
+
+
 def _stored_setting_value(value: object) -> float | str | None:
     """Return a saved setting value, or ``None`` if it is not one."""
     if isinstance(value, str):
@@ -401,7 +419,7 @@ def _setting_guards_to_storage(
     guards: Mapping[str, Mapping[str, SettingGuard]],
     now_monotonic: float,
     now_wall: float,
-) -> dict[str, Any]:
+) -> StoredSettingGuards:
     """Return the protection as saved data; times are wall-clock seconds.
 
     A ``monotonic`` time means nothing after a restart, so each protection is
@@ -669,7 +687,7 @@ class OpusGreenNetCoordinator:
         self._setting_guards: dict[str, dict[str, SettingGuard]] = {}
         # Where that protection is saved so a restart keeps it; set by
         # ``async_restore_setting_guards`` (Home Assistant's own setup only).
-        self._guard_store: Store[dict[str, Any]] | None = None
+        self._guard_store: Store[StoredSettingGuards] | None = None
         self._guard_changed = False
         # Counts the configuration writes of a device (one before and one after
         # each), so a settings read that overlapped a write is recognised and
@@ -3259,7 +3277,9 @@ class OpusGreenNetCoordinator:
                 self._save_setting_guards()
         self._dispatch_state(device)
 
-    async def async_restore_setting_guards(self, store: Store[dict[str, Any]]) -> None:
+    async def async_restore_setting_guards(
+        self, store: Store[StoredSettingGuards]
+    ) -> None:
         """Take the protection saved before the last restart, and keep it saved.
 
         Called before the first device list: that list is the one that would
@@ -3279,7 +3299,7 @@ class OpusGreenNetCoordinator:
             return
         self._setting_guards = _setting_guards_from_storage(saved, monotonic(), time())
 
-    def _setting_guards_for_storage(self) -> dict[str, Any]:
+    def _setting_guards_for_storage(self) -> StoredSettingGuards:
         """Return the protection as it is when it is saved."""
         return _setting_guards_to_storage(self._setting_guards, monotonic(), time())
 
@@ -3443,14 +3463,14 @@ class OpusGreenNetCoordinator:
                 translation_placeholders={"device_id": device.device_id, "key": key},
             )
 
-    async def _async_write_setting(
+    async def _async_write_setting[SettingT: float | str](
         self,
         device_id: str,
         key: str,
-        value: float | str,
+        value: SettingT,
         *,
-        read: Callable[[JsonObject, str], Any],
-        same: Callable[[Any], bool],
+        read: Callable[[JsonObject, str], SettingT | None],
+        same: Callable[[SettingT], bool],
     ) -> None:
         self._require_write_access(device_id)
         device = self.get_device(device_id)
