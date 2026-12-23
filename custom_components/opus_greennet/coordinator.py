@@ -1671,7 +1671,11 @@ class OpusGreenNetCoordinator:
     @callback
     def async_forget_device(self, device_id: str) -> None:
         """Discard only this child's state and queued work, without gateway writes."""
-        self._clear_device_deleted(device_id)
+        # The entities still exist until Home Assistant removes the device. Unlike
+        # _clear_device_deleted, send no availability update: it would show their
+        # last state again and could trigger automations.
+        if self._deleted_devices.pop(device_id, None) is not None:
+            ir.async_delete_issue(self.hass, DOMAIN, self._deleted_issue_id(device_id))
         for did, channel_id in list(self._cover_movements):
             if did == device_id:
                 self._clear_cover_movement(did, channel_id, notify=False)
