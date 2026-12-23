@@ -33,6 +33,7 @@ from custom_components.opus_greennet.api import (
     OpusNotReadyError,
     OpusPermissionError,
     OpusRateLimitedError,
+    OpusTimeoutError,
     OpusTokenExpiredError,
 )
 from custom_components.opus_greennet.config_backup import (
@@ -454,6 +455,27 @@ async def test_the_id_of_another_gateway_is_not_shown(
     data = store.encrypt(json.dumps(content).encode(), PASSWORD)
     shown = await jobs.async_gateway_show(jobs.store.write(data), PASSWORD)
     assert shown["devices"][0]["values"]["outbound"] == ["<gateway-id> (D2-05-02)"]
+
+
+@pytest.mark.parametrize(
+    ("error", "unanswered"),
+    [
+        (OpusTimeoutError("odd"), True),
+        (OpusConnectionError("odd"), True),
+        (OpusTokenExpiredError("odd"), False),
+        (OpusRateLimitedError("odd", 60), False),
+        (OpusNotReadyError("odd"), False),
+        (OpusAuthError("odd"), False),
+    ],
+)
+def test_an_answer_that_turns_a_read_down_is_not_a_silent_device(
+    error: Exception, unanswered: bool
+) -> None:
+    """Else an expired login would have the device left alone for the backup."""
+    assert manager._left_unanswered(error) is unanswered
+    wrapped = RuntimeError("odd")
+    wrapped.__cause__ = error
+    assert manager._left_unanswered(wrapped) is unanswered
 
 
 class _Everything(set[str]):

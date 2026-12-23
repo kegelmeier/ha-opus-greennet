@@ -268,16 +268,35 @@ async def test_missing_parts_are_asked_again_until_they_are_read() -> None:
     assert [gw.requests.count(path) for path in paths] == [2, 3, 1 + gb.AGAIN_ROUNDS]
     assert waits.count(gb.AGAIN_REST) == gb.AGAIN_ROUNDS - 1
     assert "Noch einmal werden 3 Teile abgefragt." in lines
-    assert "2 Teile fehlen noch. 30 s Pause, dann Versuch 2 von 5." in lines
-    assert "1 Teile fehlen noch. 30 s Pause, dann Versuch 5 von 5." in lines
+    assert (
+        f"2 Teile fehlen noch. 30 s Pause, dann Versuch 2 von {gb.AGAIN_ROUNDS}."
+        in lines
+    )
+    assert (
+        f"1 Teil fehlt noch. 30 s Pause, dann Versuch 5 von {gb.AGAIN_ROUNDS}." in lines
+    )
     assert [error["path"] for error in backup["errors"]] == [paths[2]]
     assert set(backup["radio_reads"][MANY[1]]) == {"configuration", "linkTables"}
 
 
 async def test_no_further_round_once_everything_is_read() -> None:
     gw = ManyActuators(once={f"/devices/{MANY[1]}/linkTables"})
-    backup, waits, _ = await _paced(gw)
+    backup, waits, lines = await _paced(gw)
     assert gb.AGAIN_REST not in waits and backup["errors"] == []
+    assert "Noch einmal wird 1 Teil abgefragt." in lines
+
+
+async def test_a_round_does_not_end_with_a_rest_of_its_own() -> None:
+    """The rest before the next round follows anyway, and after the last nothing."""
+    lost = [f"/devices/{MANY[1]}/{part}" for part in gb.RADIO_PARTS]
+    lost.append(f"/devices/{MANY[2]}/configuration")
+    gw = ManyActuators(fail=set(lost))
+    backup, waits, _ = await _paced(gw)
+    assert all(gw.requests.count(path) == 1 + gb.AGAIN_ROUNDS for path in lost)
+    # Only the fourth failure in a row of the first pass.
+    assert waits.count(gb.FAILED_REST) == 1
+    assert waits.count(gb.AGAIN_REST) == gb.AGAIN_ROUNDS - 1
+    assert waits[-1] == gb.READ_PAUSE and len(backup["errors"]) == 4
 
 
 async def test_the_backup_ends_if_the_gateway_is_gone_before_a_further_round() -> None:
