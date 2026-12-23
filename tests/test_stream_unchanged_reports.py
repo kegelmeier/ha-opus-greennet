@@ -6,6 +6,7 @@ leaves out the answer to a status query when the value did not change.
 
 from __future__ import annotations
 
+import pytest
 from homeassistant.core import HomeAssistant
 
 from tests.fake_gateway import FakeGateway, device_object, telegram
@@ -86,3 +87,29 @@ async def test_command_to_the_reported_position_records_no_run_time(
     await wait_until(lambda: device.last_update_received_monotonic != received)
 
     assert coordinator.last_cover_runs == {}
+
+
+@pytest.mark.parametrize(
+    ("repositioning", "timed"), [("direct", False), ("firstUp", True)]
+)
+async def test_only_a_reference_run_to_the_shown_position_is_timed(
+    hass: HomeAssistant, gateway: FakeGateway, repositioning: str, timed: bool
+) -> None:
+    """``direct`` is an ordinary run; a reference run leaves the position first."""
+    gateway.devices = [device_object("BLIND1", "D2-05-02")]
+    entry = await setup_bridge(hass, gateway)
+    entity_id = await wait_for_entity(hass, "cover", "AABB0011_BLIND1")
+    coordinator = entry.runtime_data.coordinator
+    device = coordinator.devices["BLIND1"]
+    report = telegram("BLIND1", [{"key": "position", "value": 100}])
+    await gateway.push(report)
+    await wait_until(lambda: hass.states.get(entity_id).state == "closed")
+
+    await coordinator.async_set_cover_position(
+        "BLIND1", 100, 0, repositioning=repositioning
+    )
+    received = device.last_update_received_monotonic
+    await gateway.push(report, unchanged=True)
+    await wait_until(lambda: device.last_update_received_monotonic != received)
+
+    assert (("BLIND1", 0) in coordinator.last_cover_runs) is timed

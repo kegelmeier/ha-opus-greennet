@@ -98,6 +98,7 @@ from .const import (
     KEY_VERTICAL_MOVEMENT_TIME,
     RAMPING_MODE_FADE,
     RAMPING_MODE_SWITCH,
+    REPOSITIONING_DIRECT,
     REPOSITIONING_FIRST_DOWN,
     REPOSITIONING_FIRST_UP,
     ROUTING_OFF,
@@ -2075,7 +2076,10 @@ class OpusGreenNetCoordinator:
 
         A stop ends the timing without a result; a new target replaces it. A
         command to the position already shown is no run: the next report, even
-        an unchanged one, would finish it at once with a wrong time.
+        an unchanged one, would finish it at once with a wrong time. That also
+        drops the timing of a blind sent back to its last position on the way:
+        its start is not known. A reference run leaves the position first and
+        is timed; telegrams of other controllers arrive without that mark.
         """
         if device is None or device.entity_type != "cover":
             return
@@ -2108,7 +2112,7 @@ class OpusGreenNetCoordinator:
                 channel = device.channels.get(channel_id)
                 start = channel.position if channel is not None else None
                 if (
-                    repositioning is None
+                    repositioning in (None, REPOSITIONING_DIRECT)
                     and start is not None
                     and abs(start - target) <= COVER_RUN_TARGET_TOLERANCE
                 ):
