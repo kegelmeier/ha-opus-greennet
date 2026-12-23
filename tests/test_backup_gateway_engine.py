@@ -558,3 +558,91 @@ def test_saved_values_are_shown_for_setting_them_by_hand() -> None:
         "inbound": ["FEF00001 (F6-02-01, Kanal 1, Wippe A0AI, centralOn = false)"],
         "outbound": ["0000DD04"],
     }
+
+
+STORED = {
+    "deviceId": ACTUATOR,
+    "friendlyId": "Kueche-Licht",
+    "repeaterState": "off",
+    "configuration": {
+        "lastUpdateTime": "2026-01-31T21:12:07.267+0100",
+        "parameters": [{"key": "ledColor", "value": "green"}],
+    },
+    "linkTables": {"outbound": [{"deviceId": "GATEWAY"}]},
+}
+NOT_BY_RADIO = (
+    "Per Funk nicht gelesen, gesichert ist der Stand aus dem Speicher des Gateways: "
+)
+NOT_AT_ALL = "Fehlt, auch das Gateway hatte dazu nichts gespeichert: "
+
+
+@pytest.mark.parametrize(
+    ("changes", "read", "notes"),
+    [
+        (
+            {},
+            (),
+            [
+                f"{NOT_BY_RADIO}Einstellungen (Stand 2026-01-31 21:12), "
+                "Verknüpfungen (Stand unbekannt), Repeater"
+            ],
+        ),
+        (
+            {},
+            ("configuration", "repeaterState"),
+            [f"{NOT_BY_RADIO}Verknüpfungen (Stand unbekannt)"],
+        ),
+        ({}, gb.RADIO_PARTS, None),
+        # Not every actuator can repeat; that one is not missing.
+        ({"repeaterState": None}, ("configuration", "linkTables"), None),
+        # The gateway may write anything; the note never repeats it.
+        (
+            {"configuration": {"lastUpdateTime": "bald", "parameters": [{}]}},
+            ("linkTables", "repeaterState"),
+            [f"{NOT_BY_RADIO}Einstellungen (Stand unbekannt)"],
+        ),
+        (
+            {"configuration": {"lastUpdateTime": 5, "parameters": []}},
+            ("linkTables",),
+            [f"{NOT_BY_RADIO}Repeater", f"{NOT_AT_ALL}Einstellungen"],
+        ),
+        # Learned in just now.
+        (
+            {"linkTables": None, "repeaterState": None},
+            ("configuration",),
+            [f"{NOT_AT_ALL}Verknüpfungen, Repeater"],
+        ),
+    ],
+)
+def test_a_gap_names_what_the_gateway_had_stored(
+    changes: dict[str, Any], read: tuple[str, ...], notes: list[str] | None
+) -> None:
+    device = {k: v for k, v in {**STORED, **changes}.items() if v is not None}
+    backup = {
+        "radio": True,
+        "devices": [device],
+        "radio_reads": {ACTUATOR: {part: {"read": True} for part in read}},
+    }
+    assert gb.stored_notes(backup).get(ACTUATOR) == notes
+    lines = gb.summary(backup)
+    assert [line for line in lines if "Kueche-Licht" in line] == [
+        f"  Kueche-Licht: {note}" for note in notes or []
+    ]
+
+
+def test_without_radio_nothing_counts_as_a_gap() -> None:
+    assert gb.stored_notes({"devices": [STORED], "radio_reads": {}}) == {}
+
+
+async def test_an_actuator_learned_in_just_now_is_asked_for_everything(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The gateway lists its settings before its links and its repeater mode."""
+    new = {k: STORED[k] for k in ("deviceId", "friendlyId", "configuration")}
+    unknown = {"deviceId": SENSOR, "friendlyId": "Fenster"}
+    monkeypatch.setitem(globals(), "_devices", lambda: [new, unknown])
+    gw = FakeGateway()
+    backup = await _run(gw, radio=True)
+    assert set(backup["radio_reads"]) == {ACTUATOR}
+    assert set(backup["radio_reads"][ACTUATOR]) == set(gb.RADIO_PARTS)
+    assert gb.stored_notes(backup) == {}

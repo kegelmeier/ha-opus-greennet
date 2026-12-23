@@ -990,7 +990,7 @@ class OpusBackupPanel extends HTMLElement {
       el("span", { className: "tight" }, el("span", {}, device.name || device.id),
         el("span", { className: "muted" }, facts.filter(Boolean).join(" · "))),
       missing && el("span", { className: "tag" }, t("missing")));
-    const box = el("div", {}, row, this._values(device));
+    const box = el("div", {}, row, ...device.notes.map((note) => el("p", { className: "muted" }, note)), this._values(device));
     box.dataset.text = `${device.name || ""} ${device.location || ""} ${device.id}`.toLowerCase();
     return box;
   }

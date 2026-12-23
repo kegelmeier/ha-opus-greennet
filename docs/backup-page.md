@@ -21,6 +21,12 @@ minute in between, and listed as an error if that fails as well. If an actuator
 stays silent at the first part of such an attempt, its other parts are skipped until
 the next one, which then begins with one of them.
 
+What is still missing after that is not lost: the backup also holds what the gateway
+itself had stored for the actuator, usually from the last read that worked. The log and
+the opened backup name these devices and parts. For settings they also say from when
+the stored values are, in the gateway's time. For links and the repeater mode the
+gateway does not tell.
+
 After four failed reads in a row the page waits 10 seconds and checks that the gateway
 still answers. If the gateway leaves a read without any answer for 45 seconds, the page
 waits a minute and leaves that device alone: it is not asked again in this backup. If

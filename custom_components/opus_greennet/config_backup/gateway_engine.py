@@ -12,7 +12,8 @@ any of that. This module reads what the gateway's REST API offers:
   several seconds each), and ``calendar`` of heating zones. What an actuator did
   not answer is asked again at the end, up to five times. After several failed
   reads in a row the gateway gets a rest. If it stops answering, the backup ends
-  there and says so
+  there and says so. For what is still missing then, the backup names what the
+  gateway has stored itself (``stored_notes``)
 
 Nothing is ever written to the gateway. The result holds device keys;
 ``store.py`` encrypts it before it reaches the disk.
@@ -37,6 +38,8 @@ FORMAT_VERSION = 1
 
 DEVICE_ID_RE = re.compile(r"^[0-9A-Fa-f]{8}$")
 RADIO_PARTS = ("configuration", "linkTables", "repeaterState")
+# The gateway's own time, for example 2026-01-31T21:12:07.267+0100.
+STORED_TIME_RE = re.compile(r"(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})", re.ASCII)
 
 # Seconds between two radio reads.
 READ_PAUSE = 0.2
@@ -142,10 +145,30 @@ def device_list(document: Any) -> tuple[list[dict[str, Any]], int]:
     return valid, len(objects) - len(valid)
 
 
+def _is_new(device: Mapping[str, Any]) -> bool:
+    """Tell an actuator whose link tables the gateway has not read yet.
+
+    After learning in it lists the settings first; ``linkTables`` and
+    ``repeaterState`` are left out until it has read them by radio.
+    """
+    return "linkTables" not in device and bool(
+        as_object(device.get("configuration")).get("parameters")
+    )
+
+
 def is_actuator(device: dict[str, Any]) -> bool:
     """Actuators carry a non-empty linkTables block; sensors list an empty one."""
     tables = device.get("linkTables")
-    return isinstance(tables, dict) and bool(tables)
+    return (isinstance(tables, dict) and bool(tables)) or _is_new(device)
+
+
+def _radio_parts(device: Mapping[str, Any]) -> list[str]:
+    """Return what can be asked of an actuator; not every one can repeat."""
+    return [
+        part
+        for part in RADIO_PARTS
+        if part != "repeaterState" or part in device or _is_new(device)
+    ]
 
 
 def strip_envelope(document: Any) -> Any:
@@ -322,9 +345,7 @@ async def _read_actuators(
             raw_id = quote(str(device["deviceId"]))
             name = str(device.get("friendlyId") or did)
             entry = radio_data[did]
-            for part in RADIO_PARTS:
-                if part == "repeaterState" and "repeaterState" not in device:
-                    continue
+            for part in _radio_parts(device):
                 path = f"/devices/{raw_id}/{part}"
                 try:
                     entry[part] = _with_content(
@@ -462,6 +483,75 @@ async def _read_calendars(
 # --------------------------------------------------------------------------
 
 
+def _stored_text(device: Mapping[str, Any], part: str) -> str | None:
+    """Name a part the gateway has stored for a device, None if it has not.
+
+    A failed radio read leaves the stored values as they are. The gateway tells
+    the time of the last successful one for the settings only.
+    """
+    if part == "repeaterState":
+        return tr("repeater mode") if as_text(device.get(part)) else None
+    block = as_object(device.get(part))
+    if part == "linkTables":
+        return tr("links (time unknown)") if block else None
+    if not block.get("parameters"):
+        return None
+    time = STORED_TIME_RE.match(as_text(block.get("lastUpdateTime")) or "")
+    return (
+        tr("settings (as of {time})", time=" ".join(time.groups()))
+        if time
+        else tr("settings (time unknown)")
+    )
+
+
+def stored_notes(backup: Mapping[str, Any]) -> dict[str, list[str]]:
+    """Say for each actuator that was not read completely what fills the gap.
+
+    By upper-case device ID. Those read completely, and all devices of a backup
+    without radio reads, are left out.
+    """
+    names = {
+        "configuration": tr("settings"),
+        "linkTables": tr("links"),
+        "repeaterState": tr("repeater mode"),
+    }
+    reads = as_object(backup.get("radio_reads"))
+    notes: dict[str, list[str]] = {}
+    for device in as_objects(backup.get("devices")):
+        did = device_id(device)
+        if did is None or did not in reads or did in notes:
+            continue
+        read = as_object(reads[did])
+        stored: list[str] = []
+        missing: list[str] = []
+        for part in _radio_parts(device):
+            if part in read:
+                continue
+            if text := _stored_text(device, part):
+                stored.append(text)
+            else:
+                missing.append(names[part])
+        lines = []
+        if stored:
+            lines.append(
+                tr(
+                    "Not read by radio, the backup holds what the gateway had "
+                    "stored: {parts}",
+                    parts=", ".join(stored),
+                )
+            )
+        if missing:
+            lines.append(
+                tr(
+                    "Missing, the gateway had not stored it either: {parts}",
+                    parts=", ".join(missing),
+                )
+            )
+        if lines:
+            notes[did] = lines
+    return notes
+
+
 def summary(backup: dict[str, Any]) -> list[str]:
     """Describe a backup in a few lines, without IDs or keys."""
     devices = backup.get("devices") or []
@@ -501,6 +591,12 @@ def summary(backup: dict[str, Any]) -> list[str]:
                 complete=complete,
                 count=len(reads),
             )
+        )
+        device_names = {device_id(d): d.get("friendlyId") or "?" for d in devices}
+        lines.extend(
+            f"  {device_names[did]}: {note}"
+            for did, notes in stored_notes(backup).items()
+            for note in notes
         )
         lines.append(tr("Calendars: {count}", count=len(backup.get("calendars") or {})))
     else:

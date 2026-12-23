@@ -232,6 +232,10 @@ async def test_gateway_backup_is_encrypted_and_only_reads(
             "links": 0,
             "present_on": [entry.entry_id],
             "values": {"settings": [], "inbound": [], "outbound": []},
+            "notes": [
+                "Per Funk nicht gelesen, gesichert ist der Stand aus dem Speicher "
+                "des Gateways: Verknüpfungen (Stand unbekannt)"
+            ],
         }
     ]
     assert DEVICE_KEY not in json.dumps(shown)
