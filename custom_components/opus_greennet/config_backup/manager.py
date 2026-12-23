@@ -19,10 +19,11 @@ from homeassistant.core import HomeAssistant, callback
 
 from ..api import REQUEST_TIMEOUT, OpusApiError
 from ..const import CONF_EAG_ID, DOMAIN
-from ..coordinator import OpusGreenNetCoordinator
+from ..coordinator import OpusGreenNetCoordinator, mask_gateway_identifiers
 from . import gateway_engine
 from .errors import async_error_text
 from .saved_device import (
+    SavedDevice,
     async_present_devices,
     saved_devices,
     saved_values,
@@ -325,10 +326,21 @@ class BackupManager:
         source = self._entry_of(eurid)
         asked = entry_id or source
         present = {asked: await self._async_present(asked)} if asked else {}
+        # A device can also be linked to another gateway, whose ID is a password.
+        gateways = [
+            entry.data.get(CONF_EAG_ID)
+            for entry in self.hass.config_entries.async_entries(DOMAIN)
+        ]
+
+        def shown(device: SavedDevice) -> dict[str, list[str]]:
+            return {
+                kind: [mask_gateway_identifiers(line, *gateways) for line in lines]
+                for kind, lines in saved_values(device).items()
+            }
 
         def show() -> dict[str, Any]:
             saved = {
-                key: (device, saved_values(device))
+                key: (device, shown(device))
                 for key, device in saved_devices(backup).items()
             }
             devices = [

@@ -80,8 +80,8 @@ const GERMAN = {
   "New password": "Neues Passwort",
   "Repeat password": "Passwort wiederholen",
   "Thorough backup": "Gründlich sichern",
-  "Queries every device by radio, including repeaters and heating calendars. Takes a few minutes.":
-    "Fragt jedes Gerät per Funk ab, auch Repeater und Heizkalender. Dauert einige Minuten.",
+  "Queries actuators and heating zones by radio, including repeaters and heating calendars. Takes a few minutes.":
+    "Fragt Aktoren und Heizzonen per Funk ab, auch Repeater und Heizkalender. Dauert einige Minuten.",
   "Back up": "Sichern",
   "The passwords do not match.": "Die Passwörter sind verschieden.",
   "Back up gateway": "Gateway sichern",
@@ -471,11 +471,12 @@ class OpusBackupPanel extends HTMLElement {
 
   async _refresh() {
     try {
-      const before = this._info && this._loaded.map((gateway) => gateway.entry_id).join();
+      const state = () => JSON.stringify(this._loaded.map((gateway) => [gateway.entry_id, gateway.available]));
+      const before = this._info && state();
       this._info = await this._ws("info");
       if (this._message?.connection) this._message = null;
       this._watch();
-      this._checkTarget(this._loaded.map((gateway) => gateway.entry_id).join() !== before);
+      this._checkTarget(state() !== before);
     } catch (err) {
       // The subscription tries again and refreshes then.
       if (err?.code !== "unknown_command") this._fail(err, true);
@@ -563,7 +564,7 @@ class OpusBackupPanel extends HTMLElement {
     const first = this._passwordField(t("New password"), "new-password");
     const second = this._passwordField(t("Repeat password"), "new-password");
     const radio = this._switch(t("Thorough backup"),
-      t("Queries every device by radio, including repeaters and heating calendars. Takes a few minutes."), false);
+      t("Queries actuators and heating zones by radio, including repeaters and heating calendars. Takes a few minutes."), false);
     const gateways = this._loaded;
     const target = this._gatewaySelect(gateways[0].entry_id, () => {});
     const error = el("div", { className: "note bad", role: "alert", hidden: true }, icon(ICONS.bad), el("div"));

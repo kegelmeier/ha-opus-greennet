@@ -132,23 +132,21 @@ async def test_a_missed_radio_read_is_repeated_once_at_the_end() -> None:
 
 
 async def test_a_device_listed_twice_does_not_end_the_backup() -> None:
-    """Both reads of the same part fail, and it is asked for once more."""
+    """It is read once, and a missed part is asked for once more."""
 
     class Twice(FakeGateway):
-        missed = 0
-
         async def get(
             self, path: str, *, timeout: float = 15.0, query: str = ""
         ) -> Any:
-            if path.endswith("/linkTables") and self.missed < 2:
-                self.missed += 1
-                self.once.add(path)
             answer = await super().get(path, timeout=timeout, query=query)
             if path == "/devices" and not query:
                 answer["devices"].insert(1, answer["devices"][0])
             return answer
 
-    backup = await _run(Twice(), radio=True)
+    path = f"/devices/{ACTUATOR}/linkTables"
+    gw = Twice(once={path})
+    backup = await _run(gw, radio=True)
+    assert gw.requests.count(path) == 2
     assert set(backup["radio_reads"][ACTUATOR]) == set(gb.RADIO_PARTS)
     assert [error["path"] for error in backup["errors"]] == ["/devices"]
 
@@ -225,7 +223,10 @@ def test_saved_values_are_shown_for_setting_them_by_hand() -> None:
                     "deviceId": "FEF00001",
                     "eep": "F6-02-01",
                     "channel": 1,
-                    "parameters": [{"key": "rocker", "value": "A0AI"}],
+                    "parameters": [
+                        {"key": "rocker", "value": "A0AI"},
+                        {"key": "centralOn", "value": False},
+                    ],
                 }
             ],
             "outbound": [{"deviceId": "AABB0011"}, {"deviceId": "0000DD04"}],
@@ -237,6 +238,6 @@ def test_saved_values_are_shown_for_setting_them_by_hand() -> None:
     }
     assert saved_values(saved_devices(backup)[ACTUATOR]) == {
         "settings": ["LED-Farbe: green", "unknownKey: 3 s", "Repeater: off"],
-        "inbound": ["FEF00001 (F6-02-01, Kanal 1, Wippe A0AI)"],
+        "inbound": ["FEF00001 (F6-02-01, Kanal 1, Wippe A0AI, centralOn = false)"],
         "outbound": ["0000DD04"],
     }

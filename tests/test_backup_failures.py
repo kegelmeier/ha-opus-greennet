@@ -407,6 +407,27 @@ async def test_the_number_of_settings_is_that_of_the_saved_values(
     assert listed["parameters"] == len(listed["values"]["settings"]) == 1
 
 
+async def test_the_id_of_another_gateway_is_not_shown(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """A device can report to two gateways; the ID is the password of each.
+
+    The backup does not come from the gateway that is set up here.
+    """
+    jobs, entry_id, _ = await _gateway_backup(hass, gateway)
+    entry = hass.config_entries.async_get_known_entry(entry_id)
+    links = [{"deviceId": entry.data["eag_id"].lower(), "eep": "D2-05-02"}]
+    device = {"deviceId": DEVICE, "linkTables": {"outbound": links}}
+    content = {
+        "format": gateway_engine.FORMAT_NAME,
+        "version": gateway_engine.FORMAT_VERSION,
+        "devices": [device],
+    }
+    data = store.encrypt(json.dumps(content).encode(), PASSWORD)
+    shown = await jobs.async_gateway_show(jobs.store.write(data), PASSWORD)
+    assert shown["devices"][0]["values"]["outbound"] == ["<gateway-id> (D2-05-02)"]
+
+
 async def test_a_wrong_password_does_not_ask_the_gateway(
     hass: HomeAssistant, gateway: FakeGateway
 ) -> None:

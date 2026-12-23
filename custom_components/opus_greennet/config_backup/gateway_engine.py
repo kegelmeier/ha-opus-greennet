@@ -172,7 +172,8 @@ async def read_gateway(
     radio_data: dict[str, dict[str, Any]] = {}
     calendars: dict[str, Any] = {}
     if radio:
-        actuators = [d for d in devices if is_actuator(d)]
+        # One that is listed twice is only asked once.
+        actuators = list({device_id(d): d for d in devices if is_actuator(d)}.values())
         progress(
             tr(
                 "Reading {count} actuators over the radio, one after the "

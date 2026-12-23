@@ -175,13 +175,20 @@ def link_parameters(link: Link) -> dict[str, Any]:
     }
 
 
+def value_text(value: Any) -> str:
+    """Return a value as the gateway writes it: true, not True."""
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
 def describe_link(link: Link) -> str:
     """Name everything that a link consists of."""
     parts = [str(link["eep"])] if "eep" in link else []
     if "channel" in link:
         parts.append(tr("channel {channel}", channel=link["channel"]))
     parts.extend(
-        tr("rocker {value}", value=value) if key == "rocker" else f"{key} = {value}"
+        tr("rocker {value}", value=value)
+        if key == "rocker"
+        else f"{key} = {value_text(value)}"
         for key, value in link_parameters(link).items()
     )
     return f"{link['deviceId']} ({', '.join(parts)})" if parts else link["deviceId"]
@@ -190,7 +197,7 @@ def describe_link(link: Link) -> str:
 def saved_values(device: SavedDevice) -> dict[str, list[str]]:
     """Return settings and links as text, for setting them by hand."""
     settings = [
-        f"{parameter_name(key)}: {value}"
+        f"{parameter_name(key)}: {value_text(value)}"
         + (f" {device.units[key]}" if key in device.units else "")
         for key, value in device.parameters.items()
         if key.partition("#")[0] not in READ_ONLY_PARAMETERS
