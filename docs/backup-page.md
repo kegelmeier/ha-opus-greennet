@@ -4,11 +4,9 @@ Administrators get an **Opus GreenNet Bridge** entry in the Home Assistant sideb
 saves what the gateway keeps about your devices, which no Home Assistant backup
 contains. The page only reads: nothing on it writes to the gateway.
 
-The entry is shown only while **write access to device settings** is enabled for
-at least one gateway (Settings > Devices & services > Opus GreenNet Bridge >
-Configure). It appears and disappears right away, without a restart. A gateway
-set up before that option existed counts as enabled. Hiding the page is no
-protection of its own: its commands always need an administrator.
+The entry is there as long as a gateway is set up, whether or not **write access
+to device settings** is enabled. The page and its commands always need an
+administrator.
 
 The page follows the language in the user's Home Assistant profile: German for
 German users, English for everyone else.
@@ -41,6 +39,11 @@ yourself:
 If you delete a **host device**, all its associated devices are gone as well. Each
 one has to be learned in again.
 
+The page compares the backup with the gateway it came from. If that gateway is not
+set up in Home Assistant, the page says that no comparison is possible and reports
+no device as missing. You can then choose another gateway to compare with, for
+example a replacement.
+
 1. Learn the device in again (**Start learn mode** at the gateway in Home
    Assistant, then the learn button on the device).
 2. Open the gateway backup. Devices that the gateway does not know are listed
@@ -61,8 +64,9 @@ one has to be learned in again.
 
 Backups are in `<config>/opus_greennet_backups`, readable by the owner only. An
 update or removal of the integration does not touch them, and a full Home
-Assistant backup includes them. After a deleted gateway was added again, write
-access is off. Once you turn it on, the page is back with all backups.
+Assistant backup includes them. After a deleted gateway was added again, the page
+is back with all backups. A backup larger than 64 MiB is refused instead of stored,
+because it could not be opened again.
 
 `gateway-*.ogwp` holds device keys and is encrypted with a password of at least
 12 characters (scrypt, AES-256-GCM). The password is not stored. Without it the

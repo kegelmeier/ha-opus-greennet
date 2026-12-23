@@ -3623,6 +3623,20 @@ class OpusGreenNetCoordinator:
             kind="repeater_state_read",
         )
 
+    async def async_get_device_calendar(self, device_id: str) -> JsonObject:
+        """Read the calendar of a heating zone (``GET .../calendar``).
+
+        Whether the gateway asks the device for it is not documented, so it
+        waits for its turn like a radio request.
+        """
+        path = OpusGatewayClient.device_path(device_id, "calendar")
+        return await self._async_radio_request(
+            device_id,
+            lambda: self.client.async_get(path, timeout=RECOM_TIMEOUT),
+            priority=PRIORITY_QUERY,
+            kind="calendar_read",
+        )
+
     async def _async_set_repeater_state(
         self, device: EnOceanDevice, option: str
     ) -> None:

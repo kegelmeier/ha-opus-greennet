@@ -21,6 +21,7 @@ from ..api import REQUEST_TIMEOUT, OpusApiError
 from ..const import CONF_EAG_ID, DOMAIN
 from ..coordinator import OpusGreenNetCoordinator
 from . import gateway_engine
+from .errors import async_error_text
 from .saved_device import (
     async_present_devices,
     saved_devices,
@@ -42,6 +43,7 @@ _LOGGER = logging.getLogger(__name__)
 MAX_LINES = 10_000
 NOTIFY_SECONDS = 0.2
 RADIO_PATHS: dict[str, Callable[..., Awaitable[Any]]] = {
+    "calendar": OpusGreenNetCoordinator.async_get_device_calendar,
     "configuration": OpusGreenNetCoordinator.async_get_device_configuration,
     "linkTables": OpusGreenNetCoordinator.async_get_device_link_tables,
     "repeaterState": OpusGreenNetCoordinator.async_get_repeater_state,
@@ -62,7 +64,10 @@ class _GatewayReader:
     first while a backup runs.
     """
 
-    def __init__(self, coordinator: OpusGreenNetCoordinator) -> None:
+    def __init__(
+        self, hass: HomeAssistant, coordinator: OpusGreenNetCoordinator
+    ) -> None:
+        self._hass = hass
         self._coordinator = coordinator
 
     async def get(
@@ -77,11 +82,8 @@ class _GatewayReader:
                 path + (f"?{query}" if query else ""), timeout=timeout
             )
         except Exception as err:
-            if not isinstance(err, OpusApiError):
-                _LOGGER.debug("Gateway backup read failed", exc_info=True)
-            # The gateway's text may name the gateway, and its ID is a password.
-            text = self._coordinator.mask_gateway_identifiers(str(err))
-            raise gateway_engine.GatewayError(f"{path}: {text}") from err
+            text = await async_error_text(self._hass, self._coordinator, err)
+            raise gateway_engine.GatewayError(text) from err
 
 
 class BackupManager:
@@ -226,7 +228,7 @@ class BackupManager:
                 )
             )
         coordinator = self._coordinator(entry_id)
-        reader: Any = _GatewayReader(coordinator)
+        reader: Any = _GatewayReader(self.hass, coordinator)
 
         async def work(say: Say) -> JobResult:
             backup = await gateway_engine.read_gateway(
@@ -258,6 +260,7 @@ class BackupManager:
         coordinator: OpusGreenNetCoordinator = entry.runtime_data.coordinator
         return coordinator
 
+    @callback
     def _entry_of(self, eurid: str | None) -> str | None:
         """Return the entry of the gateway a backup came from; never its ID."""
         for entry in self.hass.config_entries.async_entries(
@@ -267,6 +270,17 @@ class BackupManager:
                 return entry.entry_id
         return None
 
+    async def _async_present(self, entry_id: str) -> set[str] | None:
+        """Return the devices a gateway has now, None if it does not say.
+
+        The gateway's own list, not Home Assistant's: a device deleted there may
+        still be known here for a while.
+        """
+        try:
+            return set(await async_present_devices(self._coordinator(entry_id)))
+        except JobError, OpusApiError, gateway_engine.GatewayError:
+            return None
+
     # -- direct answers --------------------------------------------------------
 
     async def async_gateway_show(self, backup_id: str, password: str) -> dict[str, Any]:
@@ -274,41 +288,46 @@ class BackupManager:
 
         Device keys stay out: only a fixed set of fields leaves this method.
         """
-        # The gateway's own list, not Home Assistant's: a device deleted there
-        # may still be known here for a while.
-        present: dict[str, set[str]] = {}
-        # One gateway that is off must not keep the backup of another one shut.
-        unreachable: list[str] = []
-        for gateway in self.gateways():
-            entry_id = gateway["entry_id"]
-            try:
-                present[entry_id] = set(
-                    await async_present_devices(self._coordinator(entry_id))
-                )
-            except JobError, OpusApiError, gateway_engine.GatewayError:
-                unreachable.append(entry_id)
+
+        def read() -> tuple[dict[str, Any], str | None]:
+            backup = parse_gateway_backup(self.store.read(backup_id), password)
+            return backup, source_eurid(backup)
+
+        # First the password: a gateway that is off takes a while to find out.
+        backup, eurid = await self.async_executor(read)
+        source = self._entry_of(eurid)
+        entry_ids = [gateway["entry_id"] for gateway in self.gateways()]
+        lists = await asyncio.gather(*map(self._async_present, entry_ids))
+        present = dict(zip(entry_ids, lists, strict=True))
 
         def show() -> dict[str, Any]:
-            backup = parse_gateway_backup(self.store.read(backup_id), password)
-            saved = saved_devices(backup)
+            saved = {
+                key: (device, saved_values(device))
+                for key, device in saved_devices(backup).items()
+            }
             devices = [
                 {
                     "id": device.device_id,
                     "name": device.name,
                     "location": device.location,
                     "eep": device.eep,
-                    "parameters": len(device.parameters),
+                    "parameters": len(values["settings"]),
                     "links": len(device.links["inbound"]),
-                    "present_on": [e for e, ids in present.items() if key in ids],
-                    "values": saved_values(device),
+                    "present_on": [
+                        entry_id
+                        for entry_id, ids in present.items()
+                        if ids and key in ids
+                    ],
+                    "values": values,
                 }
-                for key, device in saved.items()
+                for key, (device, values) in saved.items()
             ]
             return {
                 "summary": gateway_engine.summary(backup),
                 "devices": devices,
-                "unreachable": unreachable,
-                "source": self._entry_of(source_eurid(backup)),
+                "compared": [e for e, ids in present.items() if ids is not None],
+                "unreachable": [e for e, ids in present.items() if ids is None],
+                "source": source,
             }
 
         return await self.async_executor(show)

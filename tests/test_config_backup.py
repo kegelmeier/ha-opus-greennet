@@ -30,7 +30,7 @@ from custom_components.opus_greennet.config_backup.store import (
     BackupFileError,
     BackupStore,
 )
-from custom_components.opus_greennet.const import CONF_ALLOW_SETTING_WRITES, DOMAIN
+from custom_components.opus_greennet.const import CONF_ALLOW_SETTING_WRITES
 from tests.fake_gateway import FakeGateway, device_object
 from tests.ha_helpers import configure_bridge, setup_bridge
 
@@ -134,25 +134,19 @@ async def test_no_page_without_the_frontend(hass: HomeAssistant) -> None:
     assert DATA_MANAGER not in hass.data
 
 
-async def test_page_follows_the_write_access(
+async def test_page_does_not_depend_on_the_write_access(
     hass: HomeAssistant, gateway: FakeGateway, admin: User
 ) -> None:
-    """The sidebar entry is there only while a gateway may write settings."""
+    """Administrators see the page as long as a gateway is set up."""
     hass.config.components.add("frontend")
     entry = await setup_bridge(hass, gateway)
     assert DATA_MANAGER in hass.data
-    panel = hass.data[DATA_PANELS][PANEL_URL_PATH]
-    assert panel.require_admin
-
-    def allow(value: bool) -> None:
+    for allowed in (False, True):
         hass.config_entries.async_update_entry(
-            entry, options={CONF_ALLOW_SETTING_WRITES: value}
+            entry, options={CONF_ALLOW_SETTING_WRITES: allowed}
         )
-
-    allow(False)
-    assert not async_panel_exists(hass, PANEL_URL_PATH)
-    allow(True)
-    assert async_panel_exists(hass, PANEL_URL_PATH)
+        panel = hass.data[DATA_PANELS][PANEL_URL_PATH]
+        assert panel.require_admin
     await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
     assert not async_panel_exists(hass, PANEL_URL_PATH)
@@ -160,10 +154,8 @@ async def test_page_follows_the_write_access(
     # A gateway that was added again starts without write access.
     await configure_bridge(hass, gateway, allow_writes=False)
     await hass.async_block_till_done()
-    assert not async_panel_exists(hass, PANEL_URL_PATH)
-    entry = hass.config_entries.async_entries(DOMAIN)[0]
-    allow(True)
     assert async_panel_exists(hass, PANEL_URL_PATH)
+    assert hass.data[DATA_PANELS][PANEL_URL_PATH].require_admin
 
 
 async def _finish(manager: BackupManager) -> dict[str, Any]:

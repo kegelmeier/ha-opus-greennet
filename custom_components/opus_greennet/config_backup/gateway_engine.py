@@ -126,6 +126,17 @@ def strip_envelope(document: Any) -> Any:
     return document
 
 
+def _with_content(document: Any, key: str | None = None) -> Any:
+    """Return an answer without its header, or fail if it holds nothing.
+
+    A sleeping device can accept a request without answering it yet.
+    """
+    content = strip_envelope(document)
+    if not content or (key is not None and as_object(content).get(key) is None):
+        raise GatewayError(tr("The answer holds no data."))
+    return content
+
+
 Progress = Callable[[str], None]
 
 
@@ -180,8 +191,8 @@ async def read_gateway(
                     continue
                 path = f"/devices/{raw_id}/{part}"
                 try:
-                    entry[part] = strip_envelope(
-                        await client.get(path, timeout=RECOM_TIMEOUT)
+                    entry[part] = _with_content(
+                        await client.get(path, timeout=RECOM_TIMEOUT), part
                     )
                 except GatewayError as err:
                     errors.append({"path": path, "error": str(err)})
@@ -208,7 +219,7 @@ async def read_gateway(
             assert did is not None
             path = f"/devices/{quote(str(device['deviceId']))}/calendar"
             try:
-                calendars[did] = strip_envelope(
+                calendars[did] = _with_content(
                     await client.get(path, timeout=RECOM_TIMEOUT)
                 )
             except GatewayError as err:
@@ -283,5 +294,5 @@ def summary(backup: dict[str, Any]) -> list[str]:
         lines.append(tr("Radio readout: not done (gateway cache only)"))
     errors = backup.get("errors") or []
     lines.append(tr("Errors: {count}", count=len(errors)))
-    lines.extend(f"  {e.get('path')}: {e.get('error')}" for e in errors[:20])
+    lines.extend(f"  {e.get('path')}: {e.get('error')}" for e in errors)
     return lines

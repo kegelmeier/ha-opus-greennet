@@ -20,7 +20,6 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util.hass_dict import HassKey
 
 from ..const import DOMAIN
-from ..write_access import setting_writes_allowed
 from .manager import BackupManager
 
 _LOGGER = logging.getLogger(__name__)
@@ -34,10 +33,9 @@ STATIC_URL = f"/{DOMAIN}_static/{PANEL_ELEMENT}.js"
 
 @callback
 def _async_page_wanted(hass: HomeAssistant) -> bool:
-    """Return whether a gateway has write access to device settings enabled."""
-    return any(
-        setting_writes_allowed(entry)
-        for entry in hass.config_entries.async_entries(
+    """Return whether a gateway is set up; the page itself only reads."""
+    return bool(
+        hass.config_entries.async_entries(
             DOMAIN, include_ignore=False, include_disabled=False
         )
     )
@@ -46,9 +44,9 @@ def _async_page_wanted(hass: HomeAssistant) -> bool:
 async def async_setup_backup_page(hass: HomeAssistant) -> None:
     """Register the commands and the download view once and show the page.
 
-    The sidebar entry follows the write access of the gateways: it appears when
-    the first one enables it in the options dialog and goes when none has it
-    any more, without a restart. Without the frontend there is no page.
+    The sidebar entry appears with the first gateway and goes with the last one,
+    without a restart. Whether a gateway may be written to does not matter.
+    Without the frontend there is no page.
     """
     if DATA_MANAGER in hass.data or not {"frontend", "http"}.issubset(
         hass.config.components

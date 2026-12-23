@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,15 +21,23 @@ from homeassistant.config_entries import (
     ConfigEntryChange,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from custom_components.opus_greennet.api import REQUEST_TIMEOUT
+from custom_components.opus_greennet.api import (
+    REQUEST_TIMEOUT,
+    OpusApiError,
+    OpusAuthError,
+    OpusConnectionError,
+    OpusPermissionError,
+)
 from custom_components.opus_greennet.config_backup import (
     PANEL_URL_PATH,
     gateway_engine,
     manager,
     store,
 )
+from custom_components.opus_greennet.config_backup.errors import async_error_text
 from custom_components.opus_greennet.config_backup.manager import (
     BackupManager,
     JobError,
@@ -40,6 +49,10 @@ from custom_components.opus_greennet.config_backup.saved_device import (
 from custom_components.opus_greennet.config_backup.store import (
     BackupFileError,
     BackupStore,
+)
+from custom_components.opus_greennet.config_backup.texts import (
+    LANGUAGE,
+    set_language,
 )
 from tests.fake_gateway import FakeGateway
 from tests.ha_helpers import setup_bridge
@@ -189,6 +202,30 @@ def test_an_old_backup_does_not_pass_for_a_new_one(
     assert files.read(backup_id)
 
 
+def test_a_backup_that_could_not_be_opened_again_is_not_stored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The limit counts for the encrypted file, for new and uploaded ones."""
+    files = BackupStore(tmp_path / "backups")
+    data = store.encrypt(b"{}", PASSWORD)
+    monkeypatch.setattr(store, "MAX_FILE_BYTES", len(data) - 1)
+    for keep in (files.write, files.import_file):
+        with pytest.raises(BackupFileError, match="too large"):
+            keep(data)
+    assert not files.folder.exists()
+    monkeypatch.setattr(store, "MAX_FILE_BYTES", len(data))
+    for keep in (files.write, files.import_file):
+        assert files.read(keep(data)) == data
+
+
+def test_an_upload_that_was_cut_off_is_refused(tmp_path: Path) -> None:
+    """The start of a file alone does not make it a backup."""
+    files = BackupStore(tmp_path / "backups")
+    with pytest.raises(BackupFileError, match="not an encrypted"):
+        files.import_file(store.MAGIC + b"x" * 43)
+    assert files.describe_all() == []
+
+
 def test_damaged_backups_are_refused() -> None:
     """The list of devices has to hold devices."""
     content = {
@@ -213,32 +250,172 @@ async def test_without_the_device_list_there_is_no_backup(
     gateway.drop_connection.add("/devices")
     jobs.async_gateway_create(entry.entry_id, PASSWORD, radio=False)
     job = await _finish(jobs)
-    assert job["state"] == "failed" and job["error"].startswith("/devices: ")
+    assert (job["state"], job["error"]) == ("failed", "The gateway does not answer.")
     assert not jobs.store.folder.exists()
 
 
 async def test_an_unexpected_read_error_is_logged_and_reported(
-    caplog: pytest.LogCaptureFixture,
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The backup carries on with other documents, whatever went wrong."""
     coordinator: Any = SimpleNamespace(
         client=SimpleNamespace(), mask_gateway_identifiers=str
     )
     coordinator.client.async_get = AsyncMock(side_effect=ValueError("odd"))
-    reader = manager._GatewayReader(coordinator)
+    reader = manager._GatewayReader(hass, coordinator)
     caplog.set_level("DEBUG")
-    with pytest.raises(gateway_engine.GatewayError, match="/devices: odd"):
+    with pytest.raises(gateway_engine.GatewayError, match="^odd$"):
         await reader.get("/devices")
-    assert "Gateway backup read failed" in caplog.text
+    assert "Gateway request of the backup page failed" in caplog.text
 
 
-async def test_plain_reads_keep_the_timeout_of_the_client() -> None:
+async def test_a_backup_too_large_to_open_ends_as_an_error(
+    hass: HomeAssistant, gateway: FakeGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job does not report success for it."""
+    entry = await setup_bridge(hass, gateway)
+    monkeypatch.setattr(store, "MAX_FILE_BYTES", 10)
+    jobs = BackupManager(hass)
+    jobs.async_gateway_create(entry.entry_id, PASSWORD, radio=False)
+    job = await _finish(jobs)
+    assert (job["state"], job["error"]) == (
+        "failed",
+        "The backup is too large to be stored.",
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "english", "german"),
+    [
+        (
+            OpusConnectionError("odd"),
+            "The gateway does not answer.",
+            "Das Gateway antwortet nicht.",
+        ),
+        (
+            OpusAuthError("odd"),
+            "The gateway refused the login.",
+            "Das Gateway hat die Anmeldung abgelehnt.",
+        ),
+        (
+            OpusPermissionError("odd"),
+            "The gateway refused the login.",
+            "Das Gateway hat die Anmeldung abgelehnt.",
+        ),
+        (
+            OpusApiError("status 502 from A1B2C3D4"),
+            "The gateway answered with an error: status 502 from **",
+            "Das Gateway hat mit einem Fehler geantwortet: status 502 from **",
+        ),
+        (
+            HomeAssistantError(
+                translation_domain="opus_greennet",
+                translation_key="device_not_found",
+                translation_placeholders={"device_id": DEVICE},
+            ),
+            f"Device {DEVICE} was not discovered on the selected gateway.",
+            f"{DEVICE}",
+        ),
+        (
+            HomeAssistantError("own text", translation_key="no_such_text"),
+            "own text",
+            "own text",
+        ),
+    ],
+)
+async def test_errors_of_the_gateway_are_told_in_the_users_language(
+    hass: HomeAssistant, error: Exception, english: str, german: str
+) -> None:
+    """The ID of the gateway is its password and stays out."""
+    coordinator: Any = SimpleNamespace(
+        mask_gateway_identifiers=lambda text: text.replace("A1B2C3D4", "**")
+    )
+    before = LANGUAGE.get()
+    try:
+        set_language("en")
+        assert await async_error_text(hass, coordinator, error) == english
+        set_language("de")
+        assert german in (text := await async_error_text(hass, coordinator, error))
+        assert "was not discovered" not in text
+    finally:
+        LANGUAGE.set(before)
+
+
+async def test_calendars_wait_for_their_turn_on_the_radio(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """Like all requests that may reach a device."""
+    entry = await setup_bridge(hass, gateway)
+    coordinator = entry.runtime_data.coordinator
+    path = f"/devices/{DEVICE}/calendar"
+    gateway.responses[path] = {"header": {"httpStatus": 200}, "calendar": {"x": 1}}
+    kinds = []
+    queued = coordinator._async_radio_request
+
+    async def note(*args: Any, **kwargs: Any) -> Any:
+        kinds.append(kwargs["kind"])
+        return await queued(*args, **kwargs)
+
+    coordinator._async_radio_request = note
+    answer = await manager._GatewayReader(hass, coordinator).get(path)
+    assert answer["calendar"] == {"x": 1} and kinds == ["calendar_read"]
+
+
+async def test_the_number_of_settings_is_that_of_the_saved_values(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """Internal parameters are not shown, so they are not counted either."""
+    jobs, _, _ = await _gateway_backup(hass, gateway)
+    rows = [("timer", 1), ("lastVerticalMovementTime", 3)]
+    parameters = [{"key": key, "value": value} for key, value in rows]
+    device = {"deviceId": DEVICE, "configuration": {"parameters": parameters}}
+    content = {
+        "format": gateway_engine.FORMAT_NAME,
+        "version": gateway_engine.FORMAT_VERSION,
+        "devices": [device],
+    }
+    data = store.encrypt(json.dumps(content).encode(), PASSWORD)
+    shown = await jobs.async_gateway_show(jobs.store.write(data), PASSWORD)
+    (listed,) = shown["devices"]
+    assert listed["parameters"] == len(listed["values"]["settings"]) == 1
+
+
+async def test_a_wrong_password_does_not_ask_the_gateway(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """A gateway that is off would keep the user waiting for that answer."""
+    jobs, _, backup_id = await _gateway_backup(hass, gateway)
+    gateway.requests.clear()
+    with pytest.raises(BackupFileError, match="Wrong password"):
+        await jobs.async_gateway_show(backup_id, "another password")
+    assert gateway.requests == []
+
+
+async def test_entries_are_looked_up_in_the_event_loop(
+    hass: HomeAssistant, gateway: FakeGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Worker threads only handle the file and its data."""
+    jobs, entry_id, backup_id = await _gateway_backup(hass, gateway)
+    threads = []
+    look_up = jobs._entry_of
+
+    def note(eurid: str | None) -> str | None:
+        threads.append(threading.get_ident())
+        return look_up(eurid)
+
+    monkeypatch.setattr(jobs, "_entry_of", note)
+    shown = await jobs.async_gateway_show(backup_id, PASSWORD)
+    assert shown["source"] == entry_id
+    assert threads == [threading.get_ident()]
+
+
+async def test_plain_reads_keep_the_timeout_of_the_client(hass: HomeAssistant) -> None:
     """With a longer one the client takes them for radio reads.
 
     Those are not sent again when the gateway has closed an idle connection.
     """
     coordinator: Any = SimpleNamespace(client=SimpleNamespace(async_get=AsyncMock()))
-    await manager._GatewayReader(coordinator).get("/devices")
+    await manager._GatewayReader(hass, coordinator).get("/devices")
     coordinator.client.async_get.assert_awaited_once_with(
         "/devices", timeout=REQUEST_TIMEOUT
     )
@@ -300,6 +477,9 @@ async def test_a_backup_names_the_gateway_it_came_from(
         await hass.config_entries.async_remove(entry_id)
         shown = await jobs.async_gateway_show(backup_id, PASSWORD)
         assert shown["source"] is None
+        # The other gateway can still be chosen; the page does not do it itself.
+        assert shown["compared"] == [first.entry_id]
+        assert [d["present_on"] for d in shown["devices"]] == [[]]
     finally:
         await other.stop()
 
@@ -395,13 +575,15 @@ async def test_optional_documents_may_fail() -> None:
     actuator = {"deviceId": "0000AA01", "linkTables": {"inbound": []}}
     documents: dict[str, Any] = {
         "/devices": {"devices": [actuator]},
-        "/devices/0000AA01/configuration": "odd",
+        "/devices/0000AA01/configuration": {"configuration": {"parameters": []}},
         "/devices/0000AA01/linkTables": {"linkTables": {}},
     }
     backup, gateway = await _read(documents)
     # The device has no repeater, so it is not asked for one.
     assert not any("repeaterState" in path for path in gateway.asked)
-    assert backup["radio_reads"]["0000AA01"]["configuration"] == "odd"
+    assert backup["radio_reads"]["0000AA01"]["configuration"] == {
+        "configuration": {"parameters": []}
+    }
     assert backup["states"] is None and backup["calendars"] == {}
     failed = [error["path"] for error in backup["errors"]]
     assert failed == ["/devices/states", "/devices?category=Heating"]
@@ -414,6 +596,39 @@ async def test_optional_documents_may_fail() -> None:
     backup, _ = await _read(documents)
     assert backup["errors"][-1]["path"] == "/devices/0000CC03/calendar"
     assert backup["calendars"] == {}
+
+
+@pytest.mark.parametrize("answer", [{}, {"header": {"httpStatus": 201}}, "", None])
+async def test_an_answer_without_content_is_noted_as_missing(answer: Any) -> None:
+    """A device that has not answered yet does not count as read."""
+    actuator = {"deviceId": "0000AA01", "linkTables": {"inbound": []}}
+    zones = {"devices": [{"deviceId": "0000CC03"}]}
+    documents: dict[str, Any] = {
+        "/devices": {"devices": [actuator]},
+        "/devices/states": {},
+        "/devices?category=Heating": zones,
+        "/devices/0000AA01/configuration": answer,
+        "/devices/0000AA01/linkTables": {"other": 1},
+        "/devices/0000CC03/calendar": answer,
+    }
+    backup, _ = await _read(documents)
+    assert backup["errors"] == [
+        {"path": f"/devices/{path}", "error": "The answer holds no data."}
+        for path in (
+            "0000AA01/configuration",
+            "0000AA01/linkTables",
+            "0000CC03/calendar",
+        )
+    ]
+    assert backup["radio_reads"].get("0000AA01", {}) == {}
+    assert backup["calendars"] == {}
+
+
+def test_the_summary_lists_every_error() -> None:
+    """The page counts them all, so the log has to show them all."""
+    errors = [{"path": f"/devices/{number}", "error": "x"} for number in range(30)]
+    lines = gateway_engine.summary({"devices": [], "errors": errors})
+    assert lines[-31:] == ["Errors: 30", *(f"  /devices/{n}: x" for n in range(30))]
 
 
 def test_the_summary_tells_a_plain_backup_from_a_full_one() -> None:

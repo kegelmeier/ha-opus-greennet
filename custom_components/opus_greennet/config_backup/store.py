@@ -66,11 +66,17 @@ def encrypt(data: bytes, password: str) -> bytes:
     return header + nonce + AESGCM(key).encrypt(nonce, data, header)
 
 
+def _is_encrypted(data: bytes) -> bool:
+    return data.startswith(MAGIC) and len(data) >= (
+        len(MAGIC) + SALT_BYTES + NONCE_BYTES + TAG_BYTES
+    )
+
+
 def decrypt(data: bytes, password: str) -> bytes:
     """Decrypt; a wrong password and a changed file look the same."""
     header_end = len(MAGIC) + SALT_BYTES
     body = header_end + NONCE_BYTES
-    if not data.startswith(MAGIC) or len(data) < body + TAG_BYTES:
+    if not _is_encrypted(data):
         raise BackupFileError(tr("This is not an encrypted gateway backup."))
     header, nonce = data[:header_end], data[header_end:body]
     key = _key(password, header[len(MAGIC) :])
@@ -123,6 +129,9 @@ class BackupStore:
 
     def write(self, data: bytes, stamp: str | None = None, mark: str = "") -> str:
         """Store a new backup completely or not at all; owner access only."""
+        if len(data) > MAX_FILE_BYTES:
+            # It could not be opened again.
+            raise BackupFileError(tr("The backup is too large to be stored."))
         self.folder.mkdir(mode=0o700, exist_ok=True)
         stamp = stamp or dt_util.now().strftime(STAMP)
         backup_id = f"gateway-{stamp}-{secrets.token_hex(2)}{mark}"
@@ -146,7 +155,7 @@ class BackupStore:
         It keeps the time in its file name. Without one it is marked as uploaded,
         so that an old backup does not pass for a new one.
         """
-        if not data.startswith(MAGIC):
+        if not _is_encrypted(data):
             raise BackupFileError(tr("This is not an encrypted gateway backup."))
         if (match := NAME_RE.search(name)) is not None:
             try:
