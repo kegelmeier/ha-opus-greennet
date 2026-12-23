@@ -748,6 +748,12 @@
       }
     },
     "number": {
+      "local_travel_time": {
+        "name": "Travel time (Home Assistant)"
+      },
+      "local_travel_time_channel": {
+        "name": "Channel {channel} travel time (Home Assistant)"
+      },
       "vertical_movement_time": {
         "name": "Vertical movement time"
       },

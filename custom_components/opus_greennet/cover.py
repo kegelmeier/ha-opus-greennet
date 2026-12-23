@@ -146,17 +146,23 @@ class OpusGreenNetCover(OpusGreenNetEntity, CoverEntity):
 
     @property
     def is_opening(self) -> bool | None:
-        """Return the configured travel estimate, when supported."""
+        """Return the travel estimate, None without a travel time."""
         channel = self._device.channels.get(self._channel_id)
-        if channel is None or not channel.vertical_movement_time:
+        if channel is None or (
+            channel.movement is None
+            and self._device.travel_time(self._channel_id) is None
+        ):
             return None
         return channel.movement == "opening"
 
     @property
     def is_closing(self) -> bool | None:
-        """Return the configured travel estimate, when supported."""
+        """Return the travel estimate, None without a travel time."""
         channel = self._device.channels.get(self._channel_id)
-        if channel is None or not channel.vertical_movement_time:
+        if channel is None or (
+            channel.movement is None
+            and self._device.travel_time(self._channel_id) is None
+        ):
             return None
         return channel.movement == "closing"
 

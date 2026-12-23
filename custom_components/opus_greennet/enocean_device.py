@@ -355,6 +355,9 @@ class EnOceanDevice:
     dbm: int | None = None
     last_command_error: str | None = None
     channels: dict[int, EnOceanChannel] = field(default_factory=dict)
+    # Seconds of a full run per channel, entered in Home Assistant for a blind
+    # that reports no travel time. Never sent to the device.
+    local_travel_times: dict[int, float] = field(default_factory=dict)
     # Channel identity and state before the first unconfirmed switch command.
     _switch_estimates: dict[int, tuple[EnOceanChannel, bool | None]] = field(
         default_factory=dict, init=False, repr=False, compare=False
@@ -684,6 +687,16 @@ class EnOceanDevice:
     def supports_tilt(self) -> bool:
         """Check if this cover supports tilt/angle control."""
         return self.supports_tilt_for_channel()
+
+    def reported_travel_time(self, channel_id: int = DEFAULT_CHANNEL) -> float | None:
+        """Return the travel time the gateway reports, None without a usable one."""
+        channel = self.channels.get(channel_id)
+        return (channel.vertical_movement_time or None) if channel else None
+
+    def travel_time(self, channel_id: int = DEFAULT_CHANNEL) -> float | None:
+        """Return the seconds of a full run: the reported time, else the entered one."""
+        reported = self.reported_travel_time(channel_id)
+        return self.local_travel_times.get(channel_id) if reported is None else reported
 
     def supports_tilt_for_channel(self, channel_id: int = DEFAULT_CHANNEL) -> bool:
         """Use the reported rotation time when available, otherwise the EEP."""

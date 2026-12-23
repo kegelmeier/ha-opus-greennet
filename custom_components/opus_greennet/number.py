@@ -44,6 +44,8 @@ from .coordinator import SIGNAL_DEVICE_DISCOVERED, OpusGreenNetCoordinator
 from .enocean_device import EnOceanDevice
 from .entity import OpusGreenNetEntity
 from .readings import COMMANDS, CommandSpec
+from .travel_time import MAX_LOCAL_TRAVEL_SECONDS, async_store_travel_times
+from .write_access import LOCAL_TRAVEL_TIME_KEY
 
 # Writes are serialized by the coordinator's radio queue.
 PARALLEL_UPDATES = 0
@@ -324,6 +326,14 @@ async def async_setup_entry(
             for command in COMMANDS.get(eep, ())
             if command.kind == "number"
         )
+        if device.entity_type == "cover":
+            entities.extend(
+                OpusGreenNetLocalTravelTimeNumber(
+                    coordinator, eag_id, gateway_device_id, device, channel_id, entry
+                )
+                for channel_id in range(device.channel_count)
+                if device.reported_travel_time(channel_id) is None
+            )
         async_add_entities(entities)
 
     entry.async_on_unload(
@@ -400,6 +410,72 @@ class OpusGreenNetTimeNumber(OpusGreenNetEntity, NumberEntity):
             step=self._device_time.step,
             minimum=self._device_time.minimum,
         )
+
+
+class OpusGreenNetLocalTravelTimeNumber(OpusGreenNetEntity, NumberEntity):
+    """The time of a full run of a blind that reports no travel time.
+
+    Kept in the options of the config entry and used for the estimated movement
+    of this integration only; nothing is sent to the gateway or the blind. Zero
+    means that no time was entered. A travel time reported by the gateway always
+    wins, and the entity is unavailable then.
+    """
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_entity_registry_enabled_default = False
+    _attr_translation_key = LOCAL_TRAVEL_TIME_KEY
+    _attr_device_class = NumberDeviceClass.DURATION
+    _attr_native_unit_of_measurement = UnitOfTime.SECONDS
+    _attr_native_min_value = 0
+    _attr_native_max_value = MAX_LOCAL_TRAVEL_SECONDS
+    _attr_native_step = 0.1
+    _attr_mode = NumberMode.BOX
+
+    def __init__(
+        self,
+        coordinator: OpusGreenNetCoordinator,
+        eag_id: str,
+        gateway_device_id: str,
+        device: EnOceanDevice,
+        channel_id: int,
+        entry: OpusGreenNetConfigEntry,
+    ) -> None:
+        """Initialize the number."""
+        super().__init__(coordinator, eag_id, gateway_device_id, device, channel_id)
+        self._entry = entry
+        suffix = ""
+        if device.channel_count > 1:
+            suffix = f"_ch{channel_id}"
+            self._attr_translation_key = f"{LOCAL_TRAVEL_TIME_KEY}_channel"
+            self._attr_translation_placeholders = {"channel": str(channel_id)}
+        # Part of the unique ID: never rename it.
+        self._attr_unique_id = (
+            f"{eag_id}_{device.device_id}_{LOCAL_TRAVEL_TIME_KEY}{suffix}"
+        )
+
+    @property
+    def available(self) -> bool:
+        """Return whether the entered time is the one that counts."""
+        return (
+            super().available
+            and self._device.reported_travel_time(self._channel_id) is None
+        )
+
+    @property
+    def native_value(self) -> float:
+        """Return the entered time, zero without one."""
+        return self._device.local_travel_times.get(self._channel_id, 0)
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Keep the time; the next position command uses it."""
+        times = dict(self._device.local_travel_times)
+        times.pop(self._channel_id, None)
+        if (seconds := round(value, 1)) > 0:
+            times[self._channel_id] = seconds
+        self._device.local_travel_times = times
+        async_store_travel_times(self.hass, self._entry, self._device.device_id, times)
+        self.async_write_ha_state()
 
 
 class OpusGreenNetCommandNumber(OpusGreenNetEntity, NumberEntity):

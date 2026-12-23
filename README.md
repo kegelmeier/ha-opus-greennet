@@ -150,8 +150,8 @@ you only enter the password. To add it by hand, use
 
 ### Write access to device settings
 
-Settings that change an actuator (the number and select entities, the repeater
-mode, ViNET and the action `opus_greennet.set_device_configuration`) are written
+Settings that change an actuator (the number and select entities except *Travel
+time (Home Assistant)*, the repeater mode, ViNET and the action `opus_greennet.set_device_configuration`) are written
 directly to the device by radio, and a wrong value can make it malfunction. A
 **new entry therefore starts with write access off**. Reading settings (the
 *Read settings* button) is not affected. To switch it on, open
@@ -267,7 +267,8 @@ diagnostics** on the integration entry). More in
 - An acknowledgement confirms the gateway, not the actuator; the actual state
   follows from the device's report or a status check.
 - Cover positions during movement are estimated from the configured travel
-  time.
+  time. For motors without one (for example Becker), a time can be
+  [entered in Home Assistant](docs/devices.md#travel-time-entered-in-home-assistant).
 - The gateway API before WebUI 2026 is plain HTTP with basic authentication (no
   TLS). Keep the gateway in a trusted network; new or changed addresses must be
   local, for both generations.

@@ -207,6 +207,7 @@ async def test_unloaded_entry_removes_a_stale_child_without_the_coordinator(
     entry = SimpleNamespace(
         entry_id="entry-id",
         data={"eag_id": "AABB0011"},
+        options={},
         state=ConfigEntryState.NOT_LOADED,
         runtime_data=SimpleNamespace(coordinator=coordinator),
     )
