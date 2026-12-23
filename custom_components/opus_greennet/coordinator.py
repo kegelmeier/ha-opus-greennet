@@ -1714,9 +1714,9 @@ class OpusGreenNetCoordinator:
 
     def _cancel_device_commands(self, device_id: str) -> None:
         """Prevent queued commands and estimates from outliving a deletion."""
-        for key in list(self._cover_runs):
-            if key[0] == device_id:
-                del self._cover_runs[key]
+        for run_key in list(self._cover_runs):
+            if run_key[0] == device_id:
+                del self._cover_runs[run_key]
         for did, channel_id in list(self._cover_movements):
             if did == device_id:
                 self._clear_cover_movement(did, channel_id, notify=False)
