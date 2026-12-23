@@ -238,7 +238,8 @@ class BackupManager:
             backup["eurid"] = coordinator.eag_id
 
             def save() -> str:
-                data = json.dumps(backup, ensure_ascii=False).encode()
+                # Half of an emoji in a name must not cost the whole backup.
+                data = json.dumps(backup, ensure_ascii=False).encode(errors="replace")
                 return self.store.write(encrypt(data, password))
 
             backup_id = await self.async_executor(save)

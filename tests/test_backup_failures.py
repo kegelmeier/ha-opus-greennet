@@ -37,6 +37,7 @@ from custom_components.opus_greennet.api import (
 )
 from custom_components.opus_greennet.config_backup import (
     PANEL_URL_PATH,
+    errors,
     gateway_engine,
     manager,
     store,
@@ -58,7 +59,7 @@ from custom_components.opus_greennet.config_backup.texts import (
     LANGUAGE,
     set_language,
 )
-from tests.fake_gateway import FakeGateway
+from tests.fake_gateway import FakeGateway, device_object
 from tests.ha_helpers import setup_bridge
 from tests.test_config_backup import (
     DEVICE,
@@ -528,9 +529,10 @@ async def test_only_gateways_in_use_are_listed_with_their_real_state(
 
 
 async def test_an_error_text_does_not_show_the_id_of_the_gateway(
-    hass: HomeAssistant, gateway: FakeGateway
+    hass: HomeAssistant, gateway: FakeGateway, caplog: pytest.LogCaptureFixture
 ) -> None:
     """It is the factory password, and people copy the log into an issue."""
+    caplog.set_level("DEBUG", logger=errors.__name__)
     entry = await setup_bridge(hass, gateway)
     gateway.responses["/devices/states"] = {
         "header": {"httpStatus": 500, "message": f"{gateway.eurid} is busy"}
@@ -541,6 +543,25 @@ async def test_an_error_text_does_not_show_the_id_of_the_gateway(
     assert job["result"]["errors"] == 1
     assert "<gateway-id> is busy" in "\n".join(job["lines"])
     assert gateway.eurid not in json.dumps(job)
+    logged = [r.getMessage() for r in caplog.records if r.name == errors.__name__]
+    assert "<gateway-id> is busy" in logged[0]
+    assert all(r.exc_info is None for r in caplog.records if r.name == errors.__name__)
+
+
+async def test_half_an_emoji_does_not_cost_the_backup(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """A name that was cut off in the middle of a character."""
+    gateway.devices.append(
+        device_object("FEF00001", "A5-04-05", friendly_id="Lamp \ud83d")
+    )
+    entry = await setup_bridge(hass, gateway)
+    jobs = BackupManager(hass)
+    jobs.async_gateway_create(entry.entry_id, PASSWORD, radio=False)
+    job = await _finish(jobs)
+    assert job["state"] == "done", job
+    shown = await jobs.async_gateway_show(job["result"]["backup_id"], PASSWORD)
+    assert "Lamp ?" in [device["name"] for device in shown["devices"]]
 
 
 # -- reading the gateway -------------------------------------------------------------
