@@ -249,7 +249,7 @@ async def test_one_device_out_of_reach_does_not_slow_the_backup_down() -> None:
 
 
 async def test_missing_parts_are_asked_again_until_they_are_read() -> None:
-    """Up to three times, with a rest before each further round."""
+    """Up to five times, with a rest before each further round."""
     paths = [f"/devices/{MANY[1]}/{part}" for part in gb.RADIO_PARTS]
 
     class Late(ManyActuators):
@@ -265,11 +265,11 @@ async def test_missing_parts_are_asked_again_until_they_are_read() -> None:
 
     gw = Late()
     backup, waits, lines = await _paced(gw)
-    assert [gw.requests.count(path) for path in paths] == [2, 3, 4]
+    assert [gw.requests.count(path) for path in paths] == [2, 3, 1 + gb.AGAIN_ROUNDS]
     assert waits.count(gb.AGAIN_REST) == gb.AGAIN_ROUNDS - 1
     assert "Noch einmal werden 3 Teile abgefragt." in lines
-    assert "2 Teile fehlen noch. 30 s Pause, dann Versuch 2 von 3." in lines
-    assert "1 Teile fehlen noch. 30 s Pause, dann Versuch 3 von 3." in lines
+    assert "2 Teile fehlen noch. 30 s Pause, dann Versuch 2 von 5." in lines
+    assert "1 Teile fehlen noch. 30 s Pause, dann Versuch 5 von 5." in lines
     assert [error["path"] for error in backup["errors"]] == [paths[2]]
     assert set(backup["radio_reads"][MANY[1]]) == {"configuration", "linkTables"}
 
