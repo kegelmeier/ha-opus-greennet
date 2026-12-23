@@ -19,7 +19,12 @@ one after the other, and reads repeater modes and heating calendars. What an
 actuator did not answer is asked once more at the end, and listed as an error if
 that fails as well.
 
-If the gateway goes offline meanwhile, the backup ends right there: nothing is asked
+After four failed reads in a row the page waits 10 seconds and checks that the gateway
+still answers. If the gateway leaves a read without any answer for 45 seconds, the page
+waits a minute and leaves that device alone. If that happens a second time, the backup
+ends.
+
+If the gateway stops answering meanwhile, the backup ends right there: nothing is asked
 again and no further device is queried. What was read until then is saved, for the
 other devices with the values the gateway had stored. The list, the message at the
 end and the opened backup call it **incomplete**, and it does not count as the last

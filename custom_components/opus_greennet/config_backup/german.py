@@ -67,13 +67,15 @@ GERMAN: dict[str, str] = {
     "Radio readout: not done (gateway cache only)": "Funkabfrage: nicht ausgeführt (nur Gateway-Cache)",
     "Errors: {count}": "Fehler: {count}",
     (
-        "The gateway went offline: {err} The backup ends here and keeps what was "
-        "read until then."
+        "The gateway stopped answering: {err} The backup ends here and keeps what "
+        "was read until then."
     ): (
-        "Das Gateway ist ausgefallen: {err} Die Sicherung endet hier und behält, was "
-        "bis dahin gelesen wurde."
+        "Das Gateway antwortet nicht mehr: {err} Die Sicherung endet hier und behält, "
+        "was bis dahin gelesen wurde."
     ),
-    "Incomplete: the gateway went offline while it was read ({err})": "Unvollständig: Das Gateway ist beim Lesen ausgefallen ({err})",
+    "Incomplete: the gateway stopped answering while it was read ({err})": "Unvollständig: Das Gateway hat beim Lesen nicht mehr geantwortet ({err})",
+    "Several reads failed. Waiting {seconds} s.": "Mehrere Abfragen sind fehlgeschlagen. {seconds} s Pause.",
+    "The gateway did not answer in time. Waiting {seconds} s.": "Das Gateway hat nicht rechtzeitig geantwortet. {seconds} s Pause.",
     "Dimming mode": "Dimmverfahren",
     "External input function": "Funktion externer Eingang",
     "Rocker A function": "Funktion Wippe A",

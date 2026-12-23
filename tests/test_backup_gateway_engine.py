@@ -202,8 +202,126 @@ async def test_nothing_is_asked_after_the_gateway_went_offline(
     assert len(backup["devices"]) == 2
     # The part that failed before the outage is still named.
     assert [e["path"] for e in backup["errors"][1:]] == ([lost] if again else [])
-    assert lines[-1].startswith("Das Gateway ist ausgefallen: weg")
+    assert lines[-1].startswith("Das Gateway antwortet nicht mehr: weg")
     assert "Unvollständig" in gb.summary(backup)[1]
+
+
+class ManyActuators(FakeGateway):
+    """Six actuators; ``silent`` paths get no answer at all."""
+
+    def __init__(self, *, silent: set[str] | None = None, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.silent = silent or set()
+
+    async def get(self, path: str, *, timeout: float = 15.0, query: str = "") -> Any:
+        if path in self.silent:
+            self.requests.append(path)
+            raise gb.GatewayNoAnswerError("stumm")
+        answer = await super().get(path, timeout=timeout, query=query)
+        if path == "/devices":
+            first = answer["devices"][0]
+            answer["devices"] = (
+                [] if query else [{**first, "deviceId": did} for did in MANY]
+            )
+        return answer
+
+
+MANY = [f"0000AA0{number}" for number in range(1, 7)]
+
+
+async def _paced(gw: FakeGateway) -> tuple[dict[str, Any], list[float], list[str]]:
+    waits: list[float] = []
+    lines: list[str] = []
+
+    async def pause(seconds: float) -> None:
+        waits.append(seconds)
+
+    backup = await gb.read_gateway(gw, radio=True, progress=lines.append, pause=pause)
+    return backup, waits, lines
+
+
+async def test_one_device_out_of_reach_does_not_slow_the_backup_down() -> None:
+    gw = ManyActuators(fail={f"/devices/{MANY[1]}/{part}" for part in gb.RADIO_PARTS})
+    backup, waits, _ = await _paced(gw)
+    assert set(waits) == {gb.READ_PAUSE}
+    assert backup["interrupted"] is None and len(backup["errors"]) == 3
+    assert gw.requests.count("/system/info") == 1
+
+
+async def test_several_failed_reads_in_a_row_give_the_gateway_a_rest() -> None:
+    """It is asked whether it still answers before the backup goes on."""
+    missed = {f"/devices/{did}/{part}" for did in MANY[:2] for part in gb.RADIO_PARTS}
+    gw = ManyActuators(once=set(missed))
+    backup, waits, lines = await _paced(gw)
+    assert waits[:5] == [gb.READ_PAUSE] * 3 + [gb.FAILED_REST, gb.READ_PAUSE]
+    assert waits.count(gb.FAILED_REST) == 1
+    after_rest = gw.requests.index(f"/devices/{MANY[1]}/configuration") + 1
+    assert gw.requests[after_rest] == "/system/info"
+    assert "Mehrere Abfragen sind fehlgeschlagen. 10 s Pause." in lines
+    # All of it was read in the second attempt.
+    assert backup["interrupted"] is None and backup["errors"] == []
+
+
+async def test_the_backup_ends_if_the_gateway_is_gone_after_the_rest() -> None:
+    missed = {f"/devices/{did}/{part}" for did in MANY[:2] for part in gb.RADIO_PARTS}
+
+    class Gone(ManyActuators):
+        async def get(
+            self, path: str, *, timeout: float = 15.0, query: str = ""
+        ) -> Any:
+            if path == "/system/info" and path in self.requests:
+                self.fail.add(path)
+            return await super().get(path, timeout=timeout, query=query)
+
+    gw = Gone(fail=missed)
+    backup, _, _ = await _paced(gw)
+    assert gw.requests[-1] == "/system/info"
+    assert backup["interrupted"] == "/system/info: kaputt"
+    assert len(backup["errors"]) == 4
+
+
+async def test_a_gateway_without_system_information_is_not_asked_for_it() -> None:
+    missed = {f"/devices/{did}/{part}" for did in MANY[:2] for part in gb.RADIO_PARTS}
+    gw = ManyActuators(fail={*missed, "/system/info"})
+    backup, waits, _ = await _paced(gw)
+    assert gb.FAILED_REST in waits and backup["interrupted"] is None
+    assert gw.requests.count("/system/info") == 1
+
+
+async def test_a_device_the_gateway_does_not_answer_for_is_left_alone() -> None:
+    silent = f"/devices/{MANY[1]}/configuration"
+    gw = ManyActuators(silent={silent})
+    backup, waits, lines = await _paced(gw)
+    assert [path for path in gw.requests if MANY[1] in path] == [silent]
+    assert waits.count(gb.NO_ANSWER_REST) == 1
+    assert "Das Gateway hat nicht rechtzeitig geantwortet. 60 s Pause." in lines
+    assert backup["interrupted"] is None
+    assert backup["errors"] == [{"path": silent, "error": "stumm"}]
+    assert set(backup["radio_reads"][MANY[2]]) == set(gb.RADIO_PARTS)
+
+
+@pytest.mark.parametrize("again", [False, True])
+async def test_the_backup_ends_at_the_second_read_without_an_answer(
+    again: bool,
+) -> None:
+    """Also if that happens in the second attempt."""
+    first = f"/devices/{MANY[1]}/configuration"
+    second = f"/devices/{MANY[3]}/linkTables"
+
+    class Silent(ManyActuators):
+        async def get(
+            self, path: str, *, timeout: float = 15.0, query: str = ""
+        ) -> Any:
+            if again and path == second and path in self.requests:
+                self.silent.add(path)
+            return await super().get(path, timeout=timeout, query=query)
+
+    gw = Silent(
+        silent={first} if again else {first, second}, once={second} if again else None
+    )
+    backup, _, _ = await _paced(gw)
+    assert gw.requests[-1] == second and backup["interrupted"] == "stumm"
+    assert [error["path"] for error in backup["errors"]] == [first, second]
 
 
 async def test_failed_device_list_aborts() -> None:

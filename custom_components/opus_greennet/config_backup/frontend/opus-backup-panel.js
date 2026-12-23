@@ -115,10 +115,10 @@ const GERMAN = {
   "missing": "fehlt",
   "incomplete": "unvollständig",
   "Backup incomplete": "Sicherung unvollständig",
-  "The gateway went offline. What was read until then is saved. Please back up again once it is back.":
-    "Das Gateway ist ausgefallen. Was bis dahin gelesen war, ist gesichert. Bitte sichere noch einmal, sobald es wieder da ist.",
-  "This backup is incomplete: the gateway went offline while it was made. Values that could not be read by radio are the ones the gateway had stored.":
-    "Diese Sicherung ist unvollständig: Das Gateway ist währenddessen ausgefallen. Was sich nicht per Funk lesen ließ, zeigt sie so, wie es im Gateway gespeichert war.",
+  "The gateway stopped answering. What was read until then is saved. Please back up again later.":
+    "Das Gateway hat nicht mehr geantwortet. Was bis dahin gelesen war, ist gesichert. Bitte sichere später noch einmal.",
+  "This backup is incomplete: the gateway stopped answering while it was made. Values that could not be read by radio are the ones the gateway had stored.":
+    "Diese Sicherung ist unvollständig: Das Gateway hat währenddessen nicht mehr geantwortet. Was sich nicht per Funk lesen ließ, zeigt sie so, wie es im Gateway gespeichert war.",
   "Open backup": "Sicherung öffnen",
   "Open": "Öffnen",
   "Opening …": "Wird geöffnet …",
@@ -910,7 +910,7 @@ class OpusBackupPanel extends HTMLElement {
     let parts = this._jobState(job, close);
     if (!parts && job.result.partial) {
       parts = [this._jobHead(job, "warn", "mdi:alert",
-        t("The gateway went offline. What was read until then is saved. Please back up again once it is back."), close), this._log(job)];
+        t("The gateway stopped answering. What was read until then is saved. Please back up again later."), close), this._log(job)];
     }
     if (!parts && job.kind === "gateway_create" && job.result.errors) {
       parts = [this._jobHead(job, "warn", "mdi:alert",
@@ -930,7 +930,7 @@ class OpusBackupPanel extends HTMLElement {
       this._iconButton("mdi:download", t("Download"), () => this._download(backup.id)),
       this._iconButton("mdi:delete-outline", t("Delete"), () => this._delete(backup), this._busy));
     const partial = (backup.partial || this._opened?.partial)
-      && this._note("warn", t("This backup is incomplete: the gateway went offline while it was made. Values that could not be read by radio are the ones the gateway had stored."));
+      && this._note("warn", t("This backup is incomplete: the gateway stopped answering while it was made. Values that could not be read by radio are the ones the gateway had stored."));
     return [head, partial, ...this._content()];
   }
 

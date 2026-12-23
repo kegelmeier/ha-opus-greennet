@@ -10,8 +10,8 @@ any of that. This module reads what the gateway's REST API offers:
 * with ``radio`` additionally per actuator, one request at a time:
   ``configuration``, ``linkTables`` and ``repeaterState`` (ReCom over the radio,
   several seconds each), and ``calendar`` of heating zones. What an actuator did
-  not answer is asked once more at the end. If the gateway goes offline, the
-  backup ends there and says so
+  not answer is asked once more at the end. After several failed reads in a row
+  the gateway gets a rest. If it stops answering, the backup ends there and says so
 
 Nothing is ever written to the gateway. The result holds device keys;
 ``store.py`` encrypts it before it reaches the disk.
@@ -37,13 +37,29 @@ FORMAT_VERSION = 1
 DEVICE_ID_RE = re.compile(r"^[0-9A-Fa-f]{8}$")
 RADIO_PARTS = ("configuration", "linkTables", "repeaterState")
 
+# Seconds between two radio reads.
+READ_PAUSE = 0.2
+# So many failed reads in a row are more than one device out of reach, which has
+# three parts. The gateway then gets a rest before the next one.
+FAILED_IN_ROW = 4
+FAILED_REST = 10.0
+# The gateway gives up on a device by itself after about 12 s, seen up to 17 s. No
+# answer within RECOM_TIMEOUT is therefore not normal: rest longer, and stop if
+# it happens with a second device.
+NO_ANSWER_REST = 60.0
+NO_ANSWER_LIMIT = 2
+
 
 class GatewayError(Exception):
     """Raised when the gateway cannot be read."""
 
 
+class GatewayNoAnswerError(GatewayError):
+    """The gateway did not answer this read at all, but others it still does."""
+
+
 class GatewayOfflineError(Exception):
-    """The gateway itself is gone, so asking for anything else is no use."""
+    """The gateway stopped answering, so asking for anything else is no use."""
 
 
 class GatewayReader(Protocol):
@@ -182,17 +198,16 @@ async def read_gateway(
         except GatewayError as err:
             errors.append({"path": "/devices/states", "error": str(err)})
         if radio:
-            await _read_actuators(
-                client, actuators, radio_data, errors, progress, pause
-            )
+            pace = _Pace(client, progress, pause, check=info is not None)
+            await _read_actuators(client, actuators, radio_data, errors, progress, pace)
             await _read_calendars(client, calendars, errors, progress)
     except GatewayOfflineError as err:
         # Every further request would fail as well, and it may be restarting.
         interrupted = str(err)
         progress(
             tr(
-                "The gateway went offline: {err} The backup ends here and keeps "
-                "what was read until then.",
+                "The gateway stopped answering: {err} The backup ends here and "
+                "keeps what was read until then.",
                 err=interrupted,
             )
         )
@@ -214,13 +229,64 @@ async def read_gateway(
     }
 
 
+class _Pace:
+    """Waits between radio reads, and longer when the gateway seems to struggle."""
+
+    def __init__(
+        self,
+        client: GatewayReader,
+        progress: Progress,
+        pause: Callable[[float], Awaitable[None]],
+        *,
+        check: bool,
+    ) -> None:
+        """Take ``check``: whether this gateway offers its system information."""
+        self._client = client
+        self._progress = progress
+        self._pause = pause
+        self._check = check
+        self._failed = 0
+        self._no_answer = 0
+
+    async def wait(self, err: GatewayError | None = None) -> None:
+        """Wait after a read that failed with ``err``, or that was answered."""
+        self._failed = self._failed + 1 if err else 0
+        if isinstance(err, GatewayNoAnswerError):
+            self._no_answer += 1
+            if self._no_answer >= NO_ANSWER_LIMIT:
+                raise GatewayOfflineError(str(err)) from err
+            await self._rest(NO_ANSWER_REST)
+        elif self._failed >= FAILED_IN_ROW:
+            await self._rest(FAILED_REST)
+        else:
+            await self._pause(READ_PAUSE)
+
+    async def _rest(self, seconds: float) -> None:
+        """Leave the gateway alone, then make sure that it still answers."""
+        self._failed = 0
+        self._progress(
+            tr("Several reads failed. Waiting {seconds} s.", seconds=round(seconds))
+            if seconds == FAILED_REST
+            else tr(
+                "The gateway did not answer in time. Waiting {seconds} s.",
+                seconds=round(seconds),
+            )
+        )
+        await self._pause(seconds)
+        if self._check:
+            try:
+                await self._client.get("/system/info")
+            except GatewayError as err:
+                raise GatewayOfflineError(str(err)) from err
+
+
 async def _read_actuators(
     client: GatewayReader,
     actuators: Mapping[str, dict[str, Any]],
     radio_data: dict[str, dict[str, Any]],
     errors: list[dict[str, str]],
     progress: Progress,
-    pause: Callable[[float], Awaitable[None]],
+    pace: _Pace,
 ) -> None:
     """Ask every actuator by radio; what is read goes to ``radio_data`` at once."""
     progress(
@@ -246,10 +312,17 @@ async def _read_actuators(
                     entry[part] = _with_content(
                         await client.get(path, timeout=RECOM_TIMEOUT), part
                     )
+                except GatewayNoAnswerError as err:
+                    # Neither its other parts nor this one again.
+                    unread[path] = str(err)
+                    await pace.wait(err)
+                    break
                 except GatewayError as err:
                     failed[path] = name, part, entry
                     unread[path] = str(err)
-                await pause(0.2)
+                    await pace.wait(err)
+                else:
+                    await pace.wait()
             progress(
                 tr(
                     "  [{number}/{count}] {name}: {count_2} parts read",
@@ -270,12 +343,14 @@ async def _read_actuators(
                 )
             except GatewayError as err:
                 unread[path] = str(err)
+                problem: GatewayError | None = err
                 text = tr("no answer")
             else:
                 del unread[path]
+                problem = None
                 text = tr("read")
             progress(f"  [{number}/{len(again)}] {name}, {part}: {text}")
-            await pause(0.2)
+            await pace.wait(problem)
     finally:
         errors += [{"path": path, "error": err} for path, err in unread.items()]
 
@@ -358,7 +433,7 @@ def summary(backup: dict[str, Any]) -> list[str]:
         lines.insert(
             1,
             tr(
-                "Incomplete: the gateway went offline while it was read ({err})",
+                "Incomplete: the gateway stopped answering while it was read ({err})",
                 err=reason,
             ),
         )

@@ -59,6 +59,12 @@ class JobError(Exception):
     """A job cannot start or finish; the text is meant for the user."""
 
 
+def _no_answer(err: Exception) -> bool:
+    """Tell a request without any answer from one the gateway refused."""
+    cause = err if isinstance(err, OpusApiError) else err.__cause__
+    return isinstance(cause, OpusConnectionError)
+
+
 class _GatewayReader:
     """Reads the gateway through the integration's own connection.
 
@@ -90,6 +96,8 @@ class _GatewayReader:
             text = await async_error_text(self._hass, self._coordinator, err)
             if await self._offline(err):
                 raise gateway_engine.GatewayOfflineError(text) from err
+            if _no_answer(err):
+                raise gateway_engine.GatewayNoAnswerError(text) from err
             raise gateway_engine.GatewayError(text) from err
 
     async def _offline(self, err: Exception) -> bool:
@@ -98,8 +106,7 @@ class _GatewayReader:
         if not coordinator.available or coordinator.outages != self._outages:
             # Also if it is back already: it has restarted meanwhile.
             return True
-        cause = err if isinstance(err, OpusApiError) else err.__cause__
-        if not isinstance(cause, OpusConnectionError):
+        if not _no_answer(err):
             return False
         # No answer in time can also be the device: ask the gateway itself.
         try:

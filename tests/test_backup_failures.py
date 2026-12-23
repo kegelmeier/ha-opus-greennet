@@ -514,7 +514,7 @@ async def test_a_backup_ends_when_the_gateway_goes_offline(
     assert job["state"] == "done" and job["result"]["partial"] is True
     assert not any("0000AA02" in path or path == lost for path in after)
     text = "\n".join(job["lines"])
-    assert "The gateway went offline" in text and "Asking once more" not in text
+    assert "The gateway stopped answering" in text and "Asking once more" not in text
     assert "Radio readout: 0 of 2 actuators complete" in text
 
     gateway.on_request, gateway.drop_connection = None, set()
@@ -527,9 +527,10 @@ async def test_a_backup_ends_when_the_gateway_goes_offline(
 
 
 async def test_one_device_without_an_answer_does_not_end_the_backup(
-    hass: HomeAssistant, gateway: FakeGateway
+    hass: HomeAssistant, gateway: FakeGateway, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The gateway itself still answers, so the part is asked for once more."""
+    """The gateway itself still answers, so only this device is left alone."""
+    monkeypatch.setattr(gateway_engine, "NO_ANSWER_REST", 0)
     _two_actuators(gateway)
     entry = await setup_bridge(hass, gateway)
     lost = "/devices/0000AA01/linkTables"
@@ -538,7 +539,7 @@ async def test_one_device_without_an_answer_does_not_end_the_backup(
     jobs.async_gateway_create(entry.entry_id, PASSWORD, radio=True)
     job = await _finish(jobs)
     assert job["result"]["partial"] is False and job["result"]["errors"] == 1
-    assert len(gateway.requests_to("GET", lost)) == 2
+    assert len(gateway.requests_to("GET", lost)) == 1
     assert "Radio readout: 1 of 2 actuators complete" in job["lines"]
     assert (await jobs.async_info())["backups"][0]["partial"] is False
 
