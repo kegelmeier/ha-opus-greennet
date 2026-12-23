@@ -32,6 +32,7 @@ const GERMAN = {
   "Then set the saved values by hand. This page does not write to the gateway.":
     "Danach stellst du die gesicherten Werte von Hand ein. Diese Seite schreibt nichts ins Gateway.",
   "Refresh": "Aktualisieren",
+  "Comparing …": "Wird verglichen …",
   "Saved devices": "Gesicherte Geräte",
   "Backup failed": "Sichern fehlgeschlagen",
   "Backing up the gateway": "Gateway wird gesichert",
@@ -614,9 +615,18 @@ class OpusBackupPanel extends HTMLElement {
 
   _compareWith(entryId) {
     this._target = entryId;
-    this._render();
+    if (this._compared) this._render();
     // It did not answer before, or was added after the backup was opened.
-    if (!this._compared) this._run(() => this._load(this._selected, this._password));
+    else this._compareAgain();
+  }
+
+  _compareAgain() {
+    this._comparing = true;
+    this._render();
+    this._run(() => this._load(this._selected, this._password).finally(() => {
+      this._comparing = false;
+      this._render();
+    }));
   }
 
   _missing() {
@@ -697,9 +707,10 @@ class OpusBackupPanel extends HTMLElement {
       text && el("span", { className: "muted" }, text)), input);
   }
 
-  _gatewaySelect(selected, onchange) {
+  /** A gateway that was chosen instead of the saved one stays visible. */
+  _gatewaySelect(selected, onchange, always = false) {
     const gateways = this._info.gateways.filter((gateway) => gateway.loaded || gateway.entry_id === selected);
-    if (gateways.length < (selected ? 2 : 1)) return null;
+    if (gateways.length < (selected && !always ? 2 : 1)) return null;
     const box = el("select", { onchange: (event) => onchange(event.target.value) },
       !selected && el("option", { value: "", selected: true, disabled: true }, t("Compare with a gateway …")),
       ...gateways.map((gateway) => el("option", { value: gateway.entry_id,
@@ -863,6 +874,15 @@ class OpusBackupPanel extends HTMLElement {
     return this._devices();
   }
 
+  /** Why nothing is said about missing devices; empty once it is compared. */
+  _compareState() {
+    if (!this._target || this._compared) return [];
+    if (this._comparing) return [el("p", { className: "muted" }, t("Comparing …"))];
+    return [this._note("warn", t("The gateway is not answering right now. Check its power and network.")),
+      el("div", {}, this._button(t("Refresh"), () => this._compareAgain(),
+        { disabled: this._busy, name: "mdi:refresh" }))];
+  }
+
   _devices() {
     const { devices, summary } = this._opened;
     const missing = this._missing();
@@ -876,15 +896,14 @@ class OpusBackupPanel extends HTMLElement {
               : t("{number} devices are missing on the gateway", { number: missing.length })),
             el("p", { className: "muted" }, t("Learn in again first: at the gateway in Home Assistant press “Start learn mode”, then press the learn button on the device.")),
             el("p", { className: "muted" }, t("Then set the saved values by hand. This page does not write to the gateway.")))),
-        el("div", {}, this._button(t("Refresh"), () => this._run(() => this._load(this._selected, this._password)),
+        el("div", {}, this._button(t("Refresh"), () => this._compareAgain(),
           { disabled: this._busy, name: "mdi:refresh" }))),
       el("section", { className: "card stack" }, el("h2", {}, t("Saved devices")),
         !this._target && this._note("warn",
           el("p", {}, t("No comparison: the gateway of this backup is not set up here, so the page cannot tell which devices are missing.")),
           this._loaded.length > 0 && el("p", {}, t("To compare with another gateway, choose it below."))),
-        this._target && !this._compared &&
-          this._note("warn", t("The gateway is not answering right now. Check its power and network.")),
-        this._gatewaySelect(this._target, (value) => this._compareWith(value)),
+        ...this._compareState(),
+        this._gatewaySelect(this._target, (value) => this._compareWith(value), this._target !== this._opened.source),
         devices.length > 8 && this._search,
         el("div", { className: "list" }, ...this._rows),
         this._fold("summary", t("More about this backup"), el("ul", {}, ...summary.map((line) => el("li", {}, line))))),

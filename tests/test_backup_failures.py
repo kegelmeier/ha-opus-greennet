@@ -28,8 +28,12 @@ from custom_components.opus_greennet.api import (
     REQUEST_TIMEOUT,
     OpusApiError,
     OpusAuthError,
+    OpusCertificateError,
     OpusConnectionError,
+    OpusNotReadyError,
     OpusPermissionError,
+    OpusRateLimitedError,
+    OpusTokenExpiredError,
 )
 from custom_components.opus_greennet.config_backup import (
     PANEL_URL_PATH,
@@ -299,8 +303,30 @@ async def test_a_backup_too_large_to_open_ends_as_an_error(
         ),
         (
             OpusPermissionError("odd"),
-            "The gateway refused the login.",
-            "Das Gateway hat die Anmeldung abgelehnt.",
+            "The gateway user is not allowed to do this.",
+            "Der Gateway-Benutzer darf das nicht.",
+        ),
+        (
+            OpusCertificateError("odd"),
+            "The certificate of the gateway is not the one that was confirmed. "
+            "Please check the gateway under Settings > Devices & services.",
+            "Das Zertifikat des Gateways ist nicht das bestätigte.",
+        ),
+        (
+            OpusRateLimitedError("odd", 60),
+            "The gateway refuses logins for the moment. Please try again in a "
+            "few minutes.",
+            "Das Gateway lässt gerade keine Anmeldung zu.",
+        ),
+        (
+            OpusNotReadyError("odd"),
+            "The gateway is still starting. Please try again in a minute.",
+            "Das Gateway startet noch.",
+        ),
+        (
+            OpusTokenExpiredError("odd"),
+            "The login at the gateway has expired. Please try again.",
+            "Die Anmeldung am Gateway ist abgelaufen.",
         ),
         (
             OpusApiError("status 502 from A1B2C3D4"),

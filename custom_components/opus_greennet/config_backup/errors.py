@@ -11,8 +11,12 @@ from homeassistant.helpers.translation import async_get_translations
 from ..api import (
     OpusApiError,
     OpusAuthError,
+    OpusCertificateError,
     OpusConnectionError,
+    OpusNotReadyError,
     OpusPermissionError,
+    OpusRateLimitedError,
+    OpusTokenExpiredError,
 )
 from ..const import DOMAIN
 from ..coordinator import OpusGreenNetCoordinator
@@ -38,9 +42,26 @@ async def async_error_text(
         key = f"component.{DOMAIN}.exceptions.{err.translation_key}.message"
         if (template := texts.get(key)) is not None:
             text = template.format_map(err.translation_placeholders or {})
+    # These answered, so they come before the classes they belong to.
+    elif isinstance(err, OpusCertificateError):
+        text = tr(
+            "The certificate of the gateway is not the one that was confirmed. "
+            "Please check the gateway under Settings > Devices & services."
+        )
+    elif isinstance(err, OpusRateLimitedError):
+        text = tr(
+            "The gateway refuses logins for the moment. Please try again in a "
+            "few minutes."
+        )
+    elif isinstance(err, OpusNotReadyError):
+        text = tr("The gateway is still starting. Please try again in a minute.")
+    elif isinstance(err, OpusTokenExpiredError):
+        text = tr("The login at the gateway has expired. Please try again.")
     elif isinstance(err, OpusConnectionError):
         text = tr("The gateway does not answer.")
-    elif isinstance(err, (OpusAuthError, OpusPermissionError)):
+    elif isinstance(err, OpusPermissionError):
+        text = tr("The gateway user is not allowed to do this.")
+    elif isinstance(err, OpusAuthError):
         text = tr("The gateway refused the login.")
     elif isinstance(err, OpusApiError):
         text = tr("The gateway answered with an error: {text}", text=text)
