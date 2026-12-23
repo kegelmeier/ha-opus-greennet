@@ -85,6 +85,7 @@ GERMAN: dict[str, str] = {
     "links": "Verknüpfungen",
     "links (time unknown)": "Verknüpfungen (Stand unbekannt)",
     "repeater mode": "Repeater",
+    "repeater mode (time unknown)": "Repeater (Stand unbekannt)",
     "Not read by radio, the backup holds what the gateway had stored: {parts}": "Per Funk nicht gelesen, gesichert ist der Stand aus dem Speicher des Gateways: {parts}",
     "Missing, the gateway had not stored it either: {parts}": "Fehlt, auch das Gateway hatte dazu nichts gespeichert: {parts}",
     "Calendars: {count}": "Kalender: {count}",

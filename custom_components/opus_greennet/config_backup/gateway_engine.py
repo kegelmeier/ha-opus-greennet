@@ -490,7 +490,8 @@ def _stored_text(device: Mapping[str, Any], part: str) -> str | None:
     the time of the last successful one for the settings only.
     """
     if part == "repeaterState":
-        return tr("repeater mode") if as_text(device.get(part)) else None
+        known = as_text(device.get(part))
+        return tr("repeater mode (time unknown)") if known else None
     block = as_object(device.get(part))
     if part == "linkTables":
         return tr("links (time unknown)") if block else None

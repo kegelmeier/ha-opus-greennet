@@ -584,7 +584,7 @@ NOT_AT_ALL = "Fehlt, auch das Gateway hatte dazu nichts gespeichert: "
             (),
             [
                 f"{NOT_BY_RADIO}Einstellungen (Stand 2026-01-31 21:12), "
-                "Verknüpfungen (Stand unbekannt), Repeater"
+                "Verknüpfungen (Stand unbekannt), Repeater (Stand unbekannt)"
             ],
         ),
         (
@@ -604,7 +604,7 @@ NOT_AT_ALL = "Fehlt, auch das Gateway hatte dazu nichts gespeichert: "
         (
             {"configuration": {"lastUpdateTime": 5, "parameters": []}},
             ("linkTables",),
-            [f"{NOT_BY_RADIO}Repeater", f"{NOT_AT_ALL}Einstellungen"],
+            [f"{NOT_BY_RADIO}Repeater (Stand unbekannt)", f"{NOT_AT_ALL}Einstellungen"],
         ),
         # Learned in just now.
         (
