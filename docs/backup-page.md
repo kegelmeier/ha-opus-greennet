@@ -58,6 +58,9 @@ other devices with the values the gateway had stored. The list, the message at t
 end and the opened backup call it **incomplete**, and it does not count as the last
 backup. Back up again once the gateway is back.
 
+The list shows when each backup was made and which firmware the gateway had. The
+version is part of the file name, because the content is encrypted.
+
 Open a backup with its password to see the devices. **Saved values** shows the
 settings, buttons and sensors of a device. Device keys are never shown.
 

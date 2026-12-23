@@ -30,15 +30,23 @@ SUFFIX = ".ogwp"
 UPLOADED = "-upload"
 # The list cannot look into the file, so its name tells that it is incomplete.
 PARTIAL = "-partial"
+# The same goes for the firmware the gateway had.
+FIRMWARE = r"-v(\d{1,4}(?:\.\d{1,4}){1,3})"
 ID_RE = re.compile(
-    rf"gateway-\d{{8}}-\d{{6}}-[0-9a-f]{{4}}(?:{PARTIAL})?(?:{UPLOADED})?", re.ASCII
-)
-NAME_RE = re.compile(
-    rf"gateway-(\d{{8}}-\d{{6}})-[0-9a-f]{{4}}(?:{PARTIAL})?"
-    rf"(?!{PARTIAL}|{UPLOADED}|[0-9a-f])",
+    rf"gateway-\d{{8}}-\d{{6}}-[0-9a-f]{{4}}(?:{FIRMWARE})?"
+    rf"(?:{PARTIAL})?(?:{UPLOADED})?",
     re.ASCII,
 )
-PARTIAL_NAME_RE = re.compile(rf"gateway-[\d-]+-[0-9a-f]{{4}}{PARTIAL}", re.ASCII)
+NAME_RE = re.compile(
+    rf"gateway-(\d{{8}}-\d{{6}})-[0-9a-f]{{4}}(?![0-9a-f]|[-.\w]*{UPLOADED})",
+    re.ASCII,
+)
+FIRMWARE_NAME_RE = re.compile(
+    rf"gateway-[\d-]+-[0-9a-f]{{4}}{FIRMWARE}(?![\d.]*\d)", re.ASCII
+)
+PARTIAL_NAME_RE = re.compile(
+    rf"gateway-[\d-]+-[0-9a-f]{{4}}(?:{FIRMWARE})?{PARTIAL}", re.ASCII
+)
 STAMP = "%Y%m%d-%H%M%S"
 MAX_FILE_BYTES = 64 * 1024 * 1024
 # An unfinished file this old belongs to no running backup or upload any more.
@@ -115,6 +123,11 @@ def parse_gateway_backup(data: bytes, password: str) -> dict[str, Any]:
     return backup
 
 
+def firmware_mark(firmware: str | None) -> str:
+    """Return the part of a file name that tells the firmware."""
+    return f"-v{firmware}" if firmware else ""
+
+
 class BackupStore:
     """Synchronous access to the backup folder; call it in the executor."""
 
@@ -180,7 +193,9 @@ class BackupStore:
         """
         if not _is_encrypted(data):
             raise BackupFileError(tr("This is not an encrypted gateway backup."))
-        partial = PARTIAL if PARTIAL_NAME_RE.search(name) else ""
+        version = FIRMWARE_NAME_RE.search(name)
+        mark = firmware_mark(version[1] if version else None)
+        mark += PARTIAL if PARTIAL_NAME_RE.search(name) else ""
         if (match := NAME_RE.search(name)) is not None:
             try:
                 made = datetime.strptime(match[1], STAMP)
@@ -188,8 +203,8 @@ class BackupStore:
                 pass
             else:
                 if made <= dt_util.now().replace(tzinfo=None):
-                    return self.write(data, match[1], mark=partial)
-        return self.write(data, mark=partial + UPLOADED)
+                    return self.write(data, match[1], mark=mark)
+        return self.write(data, mark=mark + UPLOADED)
 
     def delete(self, backup_id: str) -> None:
         """Delete one backup."""
@@ -217,6 +232,7 @@ class BackupStore:
     @staticmethod
     def _describe(path: Path) -> dict[str, Any]:
         created = datetime.strptime("-".join(path.stem.split("-")[1:3]), STAMP)
+        version = FIRMWARE_NAME_RE.match(path.stem)
         return {
             "id": path.stem,
             "kind": "gateway",
@@ -224,4 +240,5 @@ class BackupStore:
             "stored_at": created.isoformat(),
             "uploaded": path.stem.endswith(UPLOADED),
             "partial": PARTIAL in path.stem,
+            "firmware": version[1] if version else None,
         }

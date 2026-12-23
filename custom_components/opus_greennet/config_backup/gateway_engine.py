@@ -38,6 +38,7 @@ FORMAT_VERSION = 1
 
 DEVICE_ID_RE = re.compile(r"^[0-9A-Fa-f]{8}$")
 RADIO_PARTS = ("configuration", "linkTables", "repeaterState")
+FIRMWARE_RE = re.compile(r"(?<![\d.])\d{1,4}(?:\.\d{1,4}){1,3}(?![\d.])", re.ASCII)
 # The gateway's own time, for example 2026-01-31T21:12:07.267+0100.
 STORED_TIME_RE = re.compile(r"(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})", re.ASCII)
 
@@ -160,6 +161,24 @@ def _is_new(device: Mapping[str, Any]) -> bool:
     return "linkTables" not in device and bool(
         as_object(device.get("configuration")).get("parameters")
     )
+
+
+def firmware_text(info: Any, header: Any = None) -> str | None:
+    """Return the firmware version out of the gateway's texts, None if unknown.
+
+    For example "OPUS-IQ-DOT v1.21.30_2025-07-31T10:52:05Z"; the header of every
+    answer names it as well. ``appVersion`` counts on its own.
+    """
+    system = as_object(as_object(info).get("systemInfo"))
+    for value in (system.get("version"), header):
+        if match := FIRMWARE_RE.search(as_text(value) or ""):
+            return match[0]
+    return None
+
+
+def firmware(backup: Mapping[str, Any]) -> str | None:
+    """Return the firmware the gateway had when a backup was made."""
+    return firmware_text(backup.get("system_info"), backup.get("gateway_header"))
 
 
 def is_actuator(device: dict[str, Any]) -> bool:

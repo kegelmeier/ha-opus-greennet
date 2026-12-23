@@ -133,6 +133,8 @@ const GERMAN = {
   "The gateway is not answering right now. Check its power and network.":
     "Das Gateway antwortet gerade nicht. Schau, ob es Strom und Netzwerk hat.",
   "More about this backup": "Mehr zu dieser Sicherung",
+  "Firmware {version}": "Firmware {version}",
+  "unknown": "unbekannt",
   "Today, {time}": "Heute, {time}",
   "Yesterday, {time}": "Gestern, {time}",
 };
@@ -281,18 +283,19 @@ function hourCycle() {
   return new Intl.DateTimeFormat(language, { hour: "numeric" }).resolvedOptions().hour12 ? "h12" : "h23";
 }
 
-/** "Today, 08:36", "Yesterday, 21:10" or "December 12, 2026, 07:00". */
+/** "Today, December 14, 2026, 08:36", or without "Today" for an older one. */
 function when(value) {
   const date = new Date(value);
   const language = german || /^en\b/.test(locale.language || "") ? locale.language : "en";
   const cycle = hourCycle();
   const time = date.toLocaleTimeString(language,
     { hour: cycle === "h12" ? "numeric" : "2-digit", minute: "2-digit", hourCycle: cycle });
+  const full = `${date.toLocaleDateString(language, { day: "numeric", month: "long", year: "numeric" })}, ${time}`;
   const day = new Date();
-  if (date.toDateString() === day.toDateString()) return t("Today, {time}", { time });
+  if (date.toDateString() === day.toDateString()) return t("Today, {time}", { time: full });
   day.setDate(day.getDate() - 1);
-  if (date.toDateString() === day.toDateString()) return t("Yesterday, {time}", { time });
-  return `${date.toLocaleDateString(language, { day: "numeric", month: "long", year: "numeric" })}, ${time}`;
+  if (date.toDateString() === day.toDateString()) return t("Yesterday, {time}", { time: full });
+  return full;
 }
 
 /** "today" and "yesterday" are lower case inside a sentence. */
@@ -300,6 +303,9 @@ const inText = (text) => text.replace(/^(Today|Yesterday|Heute|Gestern)/, (word)
 
 /** When a backup was made; for some uploads only the upload is known. */
 const made = (backup) => (backup.uploaded ? t("Uploaded {when}", { when: inText(when(backup.stored_at)) }) : when(backup.stored_at));
+
+/** The firmware a gateway had when a backup was made; opened, the file tells it. */
+const firmware = (backup, opened) => t("Firmware {version}", { version: opened?.firmware || backup.firmware || t("unknown") });
 
 /** Names a control by what it does and what it belongs to, to find it again. */
 const FOCUSABLE = "button, input, select, summary, pre";
@@ -715,7 +721,7 @@ class OpusBackupPanel extends HTMLElement {
   }
 
   _delete(backup) {
-    this._confirm(t("Delete the backup?"), [made(backup),
+    this._confirm(t("Delete the backup?"), [`${made(backup)}, ${firmware(backup)}`,
       t("This cannot be undone.")], t("Delete"), () => this._run(async () => {
       await this._ws("delete", { backup_id: backup.id });
       if (this._selected === backup.id) this._go();
@@ -874,7 +880,7 @@ class OpusBackupPanel extends HTMLElement {
       el("button", { type: "button", className: "open", onclick: () => this._go(backup.id) },
         badge("mdi:router-wireless", "", true),
         el("span", { className: "tight" }, el("span", {}, made(backup)),
-          el("span", { className: "muted" }, t("Encrypted"))),
+          el("span", { className: "muted" }, `${firmware(backup)} · ${t("Encrypted")}`)),
         backup.partial && el("span", { className: "tag" }, t("incomplete"))),
       this._iconButton("mdi:download", t("Download"), () => this._download(backup.id)),
       this._iconButton("mdi:delete-outline", t("Delete"), () => this._delete(backup), this._busy));
@@ -930,7 +936,7 @@ class OpusBackupPanel extends HTMLElement {
     const head = el("div", { className: "head" },
       badge("mdi:router-wireless"),
       el("div", { className: "tight" }, el("h1", {}, made(backup)),
-        el("p", { className: "muted" }, t("Encrypted"))),
+        el("p", { className: "muted" }, `${firmware(backup, this._opened)} · ${t("Encrypted")}`)),
       this._iconButton("mdi:download", t("Download"), () => this._download(backup.id)),
       this._iconButton("mdi:delete-outline", t("Delete"), () => this._delete(backup), this._busy));
     const partial = (backup.partial || this._opened?.partial)

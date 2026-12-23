@@ -44,6 +44,7 @@ from .store import (
     BackupFileError,
     BackupStore,
     encrypt,
+    firmware_mark,
     parse_gateway_backup,
 )
 from .texts import tr
@@ -313,8 +314,9 @@ class BackupManager:
             def save() -> str:
                 # Half of an emoji in a name must not cost the whole backup.
                 data = json.dumps(backup, ensure_ascii=False).encode(errors="replace")
+                mark = firmware_mark(gateway_engine.firmware(backup))
                 return self.store.write(
-                    encrypt(data, password), mark=PARTIAL if partial else ""
+                    encrypt(data, password), mark=mark + (PARTIAL if partial else "")
                 )
 
             backup_id = await self.async_executor(save)
@@ -438,6 +440,7 @@ class BackupManager:
                 "compared": [e for e, ids in present.items() if ids is not None],
                 "unreachable": [e for e, ids in present.items() if ids is None],
                 "source": source,
+                "firmware": gateway_engine.firmware(backup),
                 "partial": bool(backup.get("interrupted")),
             }
 
