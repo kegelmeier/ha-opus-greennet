@@ -2,7 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.3.0b6] - Unreleased
+## [1.3.0b7] - Unreleased
+
+### Optional blind travel time
+
+If the gateway provides no travel time, you can now tell Home Assistant how long a blind takes to travel from one end to the other. On the blind’s device page, enable **Travel time (Home Assistant)** and enter the longer of the opening and closing times in seconds (0.1–300). The number is disabled by default. Set it to `0` to clear the estimate for future commands.
+
+- Home Assistant stores the value locally. No gateway write access is needed. A travel time reported by the gateway takes priority.
+- During a run, Home Assistant shows **Opening** or **Closing** and waits until after the estimated end to check the position. This lets **Last run time** use the motor’s end report when the motor would otherwise answer an early query with its target.
+- **Missed commands take longer to detect.** With a 23.1-second travel time, the first check after a full movement command runs after about 40 seconds instead of 5. The integration never repeats the movement command automatically.
+
+### Reliability
+
+- The first command to a blind with no known position now retains its estimate.
+- A status query from another controller during travel no longer produces a misleading run time. A numeric reply can still end the movement estimate early.
+- Invalid saved travel times are ignored individually so other channels can still load.
+
+### Contributors
+
+Thanks to @fubu2k for [#243](https://github.com/kegelmeier/ha-opus-greennet/pull/243) and @shuette42 for [testing beta 6 on Becker blinds](https://github.com/kegelmeier/ha-opus-greennet/issues/187#issuecomment-7990421747) and identifying how the motors answer during travel.
+
+## [1.3.0b6] - 2026-12-23
 
 ### Blind feedback and connection reliability
 
