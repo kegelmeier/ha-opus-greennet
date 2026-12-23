@@ -1,0 +1,69 @@
+# Backup page
+
+Administrators get an **Opus GreenNet Bridge** entry in the Home Assistant sidebar. It
+saves what the gateway keeps about your devices, which no Home Assistant backup
+contains. The page only reads: nothing on it writes to the gateway.
+
+The entry is shown only while **write access to device settings** is enabled for
+at least one gateway (Settings > Devices & services > Opus GreenNet Bridge >
+Configure). It appears and disappears right away, without a restart. A gateway
+set up before that option existed counts as enabled. Hiding the page is no
+protection of its own: its commands always need an administrator.
+
+The page follows the language in the user's Home Assistant profile: German for
+German users, English for everyone else.
+
+## Save the gateway
+
+**Back up gateway** only reads. It saves names, rooms, profiles, settings, link
+tables and device keys. **Thorough backup** also asks every actuator by radio,
+one after the other, and reads repeater modes and heating calendars.
+
+Open a backup with its password to see the devices. **Saved values** shows the
+settings, buttons and sensors of a device. Device keys are never shown.
+
+## A device was deleted on the gateway
+
+The page cannot restore anything. It shows the saved values, and you set them
+yourself:
+
+| What | How it comes back |
+|---|---|
+| The device itself | You learn it in again. No backup can create it |
+| Name, room, settings, links to buttons and sensors, repeater mode | By hand, the page shows the saved values |
+| Heating calendar | By hand. It is in the file after a thorough backup, but not shown on the page |
+| States | Not restored, the device reports them again |
+
+If you delete a **host device**, all its associated devices are gone as well. Each
+one has to be learned in again.
+
+1. Learn the device in again (**Start learn mode** at the gateway in Home
+   Assistant, then the learn button on the device).
+2. Open the gateway backup. Devices that the gateway does not know are listed
+   first and marked as missing.
+3. Set the values under **Saved values** by hand.
+
+## When something goes wrong
+
+- A file that is not an encrypted gateway backup is refused on upload.
+- A document that the gateway does not deliver is noted in the log, the rest is
+  saved. Without the device list there is no backup.
+- If Home Assistant stops during a backup, no file is left behind. Start it again.
+- A gateway that does not answer is named as such. Its devices are not reported
+  as missing.
+
+## Files and protection
+
+Backups are in `<config>/opus_greennet_backups`, readable by the owner only. An
+update or removal of the integration does not touch them, and a full Home
+Assistant backup includes them. After a deleted gateway was added again, write
+access is off. Once you turn it on, the page is back with all backups.
+
+`gateway-*.ogwp` holds device keys and is encrypted with a password of at least
+12 characters (scrypt, AES-256-GCM). The password is not stored. Without it the
+content is lost.
+
+Without HTTPS the password crosses the network unencrypted between browser and
+Home Assistant; the page says so. No additional ports or firewall rules are
+needed: the browser talks to Home Assistant, and Home Assistant uses its existing
+connection to the gateway.

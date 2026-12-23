@@ -1,0 +1,74 @@
+"""German texts of the backup page; the English ones are in the code."""
+
+# ruff: noqa: E501
+from __future__ import annotations
+
+GERMAN: dict[str, str] = {
+    "The file is too large.": "Die Datei ist zu groß.",
+    "The password needs at least {min_password_length} characters.": "Das Passwort braucht mindestens {min_password_length} Zeichen.",
+    "This is not an encrypted gateway backup.": "Das ist keine verschlüsselte Gateway-Sicherung.",
+    "Wrong password, or the file is damaged.": "Falsches Passwort, oder die Datei ist beschädigt.",
+    "The content is not a gateway backup.": "Der Inhalt ist keine Gateway-Sicherung.",
+    "The gateway backup is damaged.": "Die Gateway-Sicherung ist beschädigt.",
+    "Unknown backup.": "Unbekannte Sicherung.",
+    "The backup cannot be read.": "Die Sicherung ist nicht lesbar.",
+    "The backup no longer exists.": "Die Sicherung gibt es nicht mehr.",
+    "Something is already running. Wait until it has finished.": "Es läuft schon ein Vorgang. Warte, bis er fertig ist.",
+    "Unexpected error, see the Home Assistant log for details.": "Unerwarteter Fehler, Details stehen im Protokoll.",
+    "The job was cancelled.": "Der Vorgang wurde abgebrochen.",
+    "The gateway is not connected.": "Das Gateway ist nicht verbunden.",
+    "Nothing can be deleted while a job is running.": "Während eines Vorgangs lässt sich nichts löschen.",
+    "Not a gateway backup.": "Keine Gateway-Sicherung.",
+    "Unknown version {version}.": "Unbekannte Version {version}.",
+    "/devices: no device list in the answer.": "/devices: keine Geräteliste in der Antwort.",
+    "System information read.": "Systeminformationen gelesen.",
+    "Device list read: {count} devices.": "Geräteliste gelesen: {count} Geräte.",
+    (
+        "Reading {count} actuators over the radio, one after the other. This takes "
+        "a few minutes."
+    ): (
+        "Funkabfrage bei {count} Aktoren, eine nach der anderen. Das dauert einige "
+        "Minuten."
+    ),
+    "  [{number}/{count}] {name}: {count_2} parts read": "  [{number}/{count}] {name}: {count_2} Teile gelesen",
+    "Calendars of {count} heating zones read.": "Kalender von {count} Heizzonen gelesen.",
+    "Backup of {created} ({gateway_header})": "Sicherung vom {created} ({gateway_header})",
+    (
+        "Devices: {count} (with name {named}, with room {located}, with stored "
+        "parameters {with_cfg})"
+    ): (
+        "Geräte: {count} (mit Namen {named}, mit Raum {located}, mit gespeicherten "
+        "Parametern {with_cfg})"
+    ),
+    "Profiles: ": "Profile: ",
+    "Radio readout: {complete} of {count} actuators complete": "Funkabfrage: {complete} von {count} Aktoren vollständig",
+    "Calendars: {count}": "Kalender: {count}",
+    "Radio readout: not done (gateway cache only)": "Funkabfrage: nicht ausgeführt (nur Gateway-Cache)",
+    "Errors: {count}": "Fehler: {count}",
+    "Dimming mode": "Dimmverfahren",
+    "External input function": "Funktion externer Eingang",
+    "Rocker A function": "Funktion Wippe A",
+    "Rocker B function": "Funktion Wippe B",
+    "Brightness threshold": "Helligkeitsschwelle",
+    "Long press time": "Zeit langer Druck",
+    "Lower dimming limit": "Untere Dimmgrenze",
+    "Maximum holding time": "Maximale Haltezeit",
+    "Operating mode": "Betriebsart",
+    "Dimming ramp": "Dimmrampe",
+    "Slat rotation time": "Drehzeit der Lamellen",
+    "Short press time": "Zeit kurzer Druck",
+    "Switch-off warning": "Ausschaltwarnung",
+    "Warning signal duration": "Dauer des Warnsignals",
+    "Timer after a long press": "Timer bei langem Druck",
+    "Upper dimming limit": "Obere Dimmgrenze",
+    "Travel time": "Laufzeit",
+    "Repeater: {state}": "Repeater: {state}",
+    "channel {channel}": "Kanal {channel}",
+    "rocker {value}": "Wippe {value}",
+    "Timer": "Timer",
+    "Routing": "Routing",
+    "LED channel": "LED-Kanal",
+    "LED colour": "LED-Farbe",
+    "States: yes": "Zustände: ja",
+    "States: no": "Zustände: nein",
+}
