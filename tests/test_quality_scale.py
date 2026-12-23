@@ -40,7 +40,7 @@ from custom_components.opus_greennet import (
     sensor,
     switch,
 )
-from custom_components.opus_greennet.entity import OpusGreenNetEntity
+from custom_components.opus_greennet.entity import OpusGreenNetBaseEntity
 
 ROOT = Path(__file__).resolve().parents[1]
 INTEGRATION = ROOT / "custom_components/opus_greennet"
@@ -434,7 +434,7 @@ def test_every_entity_class_has_entity_name_and_no_polling() -> None:
         # use the device base class. The source check below still applies to
         # every class, so they keep entity names and never poll.
         if cls.__name__ not in GATEWAY_LEVEL_ENTITY_CLASSES:
-            assert issubclass(cls, OpusGreenNetEntity), cls
+            assert issubclass(cls, OpusGreenNetBaseEntity), cls
     # HA turns _attr_* class values into properties, so check the source.
     assignments: dict[str, list[object]] = {}
     for path in INTEGRATION.glob("*.py"):
