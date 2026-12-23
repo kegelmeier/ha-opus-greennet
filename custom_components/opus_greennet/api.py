@@ -28,6 +28,7 @@ import heapq
 import itertools
 import logging
 import re
+import socket
 import ssl
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import aclosing
@@ -61,6 +62,15 @@ LOGOUT_TIMEOUT: Final = 5.0
 # After this many seconds without data it is reopened; the fresh device list
 # that every new stream starts with also resynchronises all state.
 STREAM_IDLE_TIMEOUT: Final = 900.0
+# TCP keepalive of the stream connection (seconds, seconds, count). When a
+# firewall drops only this connection, no data and no error arrives while the
+# health probe still succeeds. The operating system then ends the connection
+# after about 60 + 3 * 10 = 90 s. An empty TCP packet per idle minute, no HTTP
+# request and no radio telegram. It proves the connection, not the gateway
+# process, so the idle timeout stays.
+STREAM_KEEPALIVE_IDLE: Final = 60
+STREAM_KEEPALIVE_INTERVAL: Final = 10
+STREAM_KEEPALIVE_COUNT: Final = 3
 # Maximum length of a gateway message included in an error text.
 MAX_GATEWAY_MESSAGE_LENGTH: Final = 200
 # Longest ``header.code`` read from a string (documented codes have four digits).
@@ -990,6 +1000,7 @@ class OpusGatewayClient:
                         http_status=response.status,
                     )
                 self._stream_framing = "line" if line_framing else "plain"
+                _enable_stream_keepalive(response)
                 async for chunk in response.content.iter_any():
                     for text in splitter.feed(chunk):
                         document = as_object(parse_json(text))
@@ -1004,6 +1015,31 @@ class OpusGatewayClient:
             raise OpusConnectionError(f"The event stream failed: {err}") from err
         except ValueError as err:
             raise OpusResponseError("The event stream contains invalid JSON") from err
+
+
+def _enable_stream_keepalive(response: aiohttp.ClientResponse) -> None:
+    """Let the operating system detect a dead stream connection.
+
+    Set on this one socket only: the session is shared with Home Assistant.
+    Best effort: without it the idle timeout still ends a silent stream.
+    """
+    connection = response.connection
+    transport = connection.transport if connection is not None else None
+    sock = transport.get_extra_info("socket") if transport is not None else None
+    if sock is None:
+        return
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        for name, value in (
+            ("TCP_KEEPIDLE", STREAM_KEEPALIVE_IDLE),
+            ("TCP_KEEPINTVL", STREAM_KEEPALIVE_INTERVAL),
+            ("TCP_KEEPCNT", STREAM_KEEPALIVE_COUNT),
+        ):
+            # Not every platform has all three constants.
+            if (option := getattr(socket, name, None)) is not None:
+                sock.setsockopt(socket.IPPROTO_TCP, option, value)
+    except OSError as err:
+        _LOGGER.debug("TCP keepalive for the event stream is unavailable: %s", err)
 
 
 def _logged_out_error() -> OpusConnectionError:
