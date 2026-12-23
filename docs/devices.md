@@ -467,8 +467,8 @@ show `opening` / `closing` while travelling instead of jumping to the target:
 - A new target replaces the estimate. A numeric position report, Stop or a
   rejected command ends it immediately.
 - Status checks run 10 and 20 seconds after the estimate ends. Example: for a
-  25-second full travel the UI shows movement for up to 30 seconds and checks
-  the status at 40 and 50 seconds.
+  25-second full travel the UI shows movement for up to 32 seconds and checks
+  the status at 42 and 52 seconds.
 - Without feedback, the target becomes the assumed position when the estimate
   ends. Covers with neither a configured nor an entered travel
   time show the target at once.
