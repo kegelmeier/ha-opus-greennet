@@ -48,6 +48,7 @@ RUNTIME_FIELDS = {
     "profile",
     # Size of the link tables, read on request only; a list does not carry it.
     "link_table_capacity",
+    "local_travel_times",
     # Read time of the settings: a list moves it forward only, never back past
     # a "Read settings" made since (see apply_listed_metadata).
     "settings_read_at",

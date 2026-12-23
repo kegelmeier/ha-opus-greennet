@@ -181,8 +181,8 @@ report updates the state as usual.
 
 The same applies to a blind position: without a position report Home Assistant
 restores the last reported position 30 seconds after the estimated end of the
-movement, or 120 seconds after the command when the blind has no configured
-travel time. The command is not sent again. If the blind did move and only its
+movement, or 120 seconds after the command when the blind has neither a
+configured nor an entered travel time. The command is not sent again. If the blind did move and only its
 report was lost, the restored position is wrong until the next report.
 
 If an action is not acknowledged within 10 seconds it fails, but the gateway
@@ -201,7 +201,7 @@ cancels the queued commands instead of replaying them after recovery.
 - An acknowledgement (`200`, `201`) confirms the gateway, not the actuator.
   Physical completion is only known from device feedback or a status query.
 - Cover positions during movement are estimates from the configured travel
-  time.
+  time, or from the one entered in Home Assistant.
 - A HOPPE AutoLock answer queued for the sleeping handle takes effect when the
   handle wakes up (for example at its next button press).
 - Discovery needs mDNS between Home Assistant and the gateway. Without it, a

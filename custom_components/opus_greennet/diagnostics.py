@@ -302,6 +302,8 @@ async def async_get_config_entry_diagnostics(
         devices[-1]["last_vertical_movement_time"] = dict(
             movement_times.get(device.device_id, {})
         )
+        # Entered in Home Assistant, per channel; empty without one.
+        devices[-1]["local_travel_times"] = dict(device.local_travel_times)
         devices[-1]["position_origin"] = {
             channel_id: coordinator.position_origin(device.device_id, channel_id)
             for channel_id, channel in device.channels.items()

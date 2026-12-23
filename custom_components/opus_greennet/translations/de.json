@@ -748,6 +748,12 @@
       }
     },
     "number": {
+      "local_travel_time": {
+        "name": "Fahrzeit (Home Assistant)"
+      },
+      "local_travel_time_channel": {
+        "name": "Kanal {channel} Fahrzeit (Home Assistant)"
+      },
       "vertical_movement_time": {
         "name": "Fahrzeit vertikal"
       },

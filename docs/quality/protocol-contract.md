@@ -472,9 +472,12 @@ No credentials, device addresses or serial numbers belong in this document.
   among them 38 `pressed` and 38 `released` of four F6-02-01 rockers (short,
   rapid and held presses, one release received through a repeater). **[HW]**
   Other firmware was not tested.
-- **[Assumption]** A blind that is moving answers a status query with
-  `unknown`, not with its old position. An old position reported during the
-  travel would end the movement estimate until the end report arrives.
+- A Becker D2-05-02 motor that is moving reports `unknown` once and then
+  answers a status query with its **target**, 16 to 18 s before it arrives
+  (firmware 1.21.31, two full runs, issue #187). The answer shows that the
+  command was received, not that the blind arrived, and it ends the movement
+  estimate early. The integration's own checks run after the estimated travel;
+  without a travel time the first one runs 5 s after the command. **[HW]**
 
 ### 13.3 `transmitModes` per function
 

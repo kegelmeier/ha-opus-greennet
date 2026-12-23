@@ -598,8 +598,12 @@ class OpusGreenNetCoordinator:
         generation_check: Callable[[], Awaitable[bool]] | None = None,
         write_access_allowed: Callable[[], bool] | None = None,
         config_entry_id: str | None = None,
+        local_travel_times: Callable[[str], dict[int, float]] | None = None,
     ) -> None:
         """Initialize the coordinator.
+
+        ``local_travel_times`` returns the travel times entered in Home
+        Assistant for a device, per channel; without it there are none.
 
         ``config_entry_id`` links the notice for a device the gateway found but
         has not taken over to its entry; without it no notice is shown.
@@ -615,6 +619,7 @@ class OpusGreenNetCoordinator:
         self.client = client
         self.eag_id = eag_id
         self._config_entry_id = config_entry_id
+        self._local_travel_times = local_travel_times
         self.devices: dict[str, EnOceanDevice] = {}
         self.gateway_info: JsonObject = {}
         self.gateway_uptime: str | None = None
@@ -1411,6 +1416,8 @@ class OpusGreenNetCoordinator:
         if existing is None:
             device = listed
             device.profile = self.profiles.get(device.eep_names)
+            if self._local_travel_times is not None:
+                device.local_travel_times = self._local_travel_times(device_id)
         else:
             # Update in place (REST phase 02, E6/B-4): channels, the last
             # command error and update timestamps stay on the same object that
@@ -2003,8 +2010,8 @@ class OpusGreenNetCoordinator:
                 )
                 current += (previous.target - current) * progress
         self._clear_cover_movement(device.device_id, channel_id, notify=False)
-        full_time = channel.vertical_movement_time
-        if full_time is None or full_time <= 0:
+        full_time = device.travel_time(channel_id)
+        if full_time is None:
             return None
         if via is not None:
             # Reference run: first to the end position ``via``, then back.

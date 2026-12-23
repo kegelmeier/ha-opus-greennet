@@ -74,7 +74,7 @@ rules:
   config-entry-unloading: done
   docs-configuration-parameters:
     status: done
-    comment: README section Configuration describes the one option, write access to device settings.
+    comment: README section Configuration describes the one option of the dialog, write access to device settings. Travel times entered with a number entity are kept in the options as well (docs/devices.md).
   docs-installation-parameters:
     status: done
     comment: README section Configuration describes host, port, username and password.

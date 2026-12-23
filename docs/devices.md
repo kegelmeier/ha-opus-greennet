@@ -36,7 +36,7 @@ access does not block them, and they raise no notice.
 
 | Device | Number entities | Select entities | Not offered |
 |--------|-----------------|-----------------|-------------|
-| Blinds (D2-05-02) | Vertical movement time, Rotation time, Maximum holding time | Function of rocker A and B, ViNET Router, Repeater mode | – |
+| Blinds (D2-05-02) | Vertical movement time, Rotation time, Maximum holding time (not a device setting: [Travel time (Home Assistant)](#travel-time-entered-in-home-assistant)) | Function of rocker A and B, ViNET Router, Repeater mode | – |
 | Dimmers (D2-01-03) | Ramping time, Short-press time, Long-press time | Repeater mode; universal dimmer 563.076 also: Dimming principle, Function of rocker A and B | – |
 | Switches (D2-01-01) | Timer duration, Timer duration (long press), Switch-off warning, Switch-off warning signal, Illumination threshold | Operation mode, LED colour, External input function, Function of rocker A and B, ViNET Router, Repeater mode | – |
 | 2-channel switches (D2-01-11) | as D2-01-01 | as D2-01-01, plus LED channel | as D2-01-01 |
@@ -452,7 +452,11 @@ visibility.
 they move; Home Assistant keeps the last known value until the end report
 arrives. Command targets of `unknown` are ignored.
 
+Exception: Becker motors report `unknown` once when they start and then answer
+a status query with their target while they are still moving.
+
 **Estimated movement.** Covers with a positive configured `verticalMovementTime`
+or a [travel time entered in Home Assistant](#travel-time-entered-in-home-assistant)
 show `opening` / `closing` while travelling instead of jumping to the target:
 
 - The estimate uses the distance from the last known position (a full travel
@@ -466,11 +470,35 @@ show `opening` / `closing` while travelling instead of jumping to the target:
   25-second full travel the UI shows movement for up to 30 seconds and checks
   the status at 40 and 50 seconds.
 - Without feedback, the target becomes the assumed position when the estimate
-  ends. Covers without a configured travel time show the target at once.
+  ends. Covers with neither a configured nor an entered travel
+  time show the target at once.
 - If no position report arrives within another 30 seconds (120 seconds after the
-  command without a configured travel time), the last reported position is
+  command without any travel time), the last reported position is
   shown again. The integration logs a warning if that changes the position.
   Nothing is sent again.
+
+#### Travel time entered in Home Assistant
+
+Some motors, for example Becker tubular motors, have no `verticalMovementTime`.
+For these blinds you can enter the time yourself:
+
+1. Measure a full run with a stopwatch, or see
+   [Measure the real travel time of a blind](examples.md#measure-the-real-travel-time-of-a-blind).
+   If opening and closing differ, use the longer time.
+2. On the device page, enable the number **Travel time (Home Assistant)** (disabled by
+   default) and enter the seconds (0.1 to 300). `0` means no time is entered.
+
+The next position command then shows `opening` / `closing`, and the first status
+check waits until 10 seconds after the estimated end. Without a time it runs
+after 5 seconds, in the middle of a longer run, and *Last run time* stays empty
+for such runs. The other side: after a missed command the position is corrected
+later, for a full run of 22 seconds after about 39 seconds instead of 5.
+
+The time is stored in Home Assistant only. Nothing is sent to the gateway or
+the blind, so write access is not needed. A travel time reported by the gateway
+always wins; the number is then unavailable. Moves from a wall switch are not
+estimated. A status query sent during a run, for example with
+`opus_greennet.query_device_status`, can end the estimate early.
 
 **Tilt.** Tilt controls are hidden when the gateway reports `rotationTime` as `0`
 or `noRotation` (plain roller shutters). Without a valid rotation time, tilt
