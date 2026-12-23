@@ -658,11 +658,16 @@ class OpusBackupPanel extends HTMLElement {
 
   /** What was compared with a gateway that is gone must not look like another one's. */
   _checkTarget(changed) {
-    const known = (entryId) => this._info.gateways.some((gateway) => gateway.entry_id === entryId);
-    // Without a gateway the backup's own may be back as another entry: ask again.
-    if (!this._opened || (this._target ? known(this._target) : !changed)) return;
+    if (!this._opened) return;
     const { source } = this._opened;
-    this._target = known(source) ? source : null;
+    const has = (gateways, entryId) => gateways.some((gateway) => gateway.entry_id === entryId);
+    if (this._target && !has(this._info.gateways, this._target)) {
+      this._target = has(this._info.gateways, source) ? source : null;
+    } else if (!changed || this._compared || (this._target && !has(this._loaded, this._target))) {
+      // Else nothing was compared yet: the backup's own gateway may be back as
+      // another entry, or the chosen one is loaded now.
+      return;
+    }
     this._request("_comparing", this._selected, this._password);
   }
 

@@ -131,6 +131,28 @@ async def test_a_missed_radio_read_is_repeated_once_at_the_end() -> None:
     assert "  [1/1] Kueche-Licht, configuration: gelesen" in lines
 
 
+async def test_a_device_listed_twice_does_not_end_the_backup() -> None:
+    """Both reads of the same part fail, and it is asked for once more."""
+
+    class Twice(FakeGateway):
+        missed = 0
+
+        async def get(
+            self, path: str, *, timeout: float = 15.0, query: str = ""
+        ) -> Any:
+            if path.endswith("/linkTables") and self.missed < 2:
+                self.missed += 1
+                self.once.add(path)
+            answer = await super().get(path, timeout=timeout, query=query)
+            if path == "/devices" and not query:
+                answer["devices"].insert(1, answer["devices"][0])
+            return answer
+
+    backup = await _run(Twice(), radio=True)
+    assert set(backup["radio_reads"][ACTUATOR]) == set(gb.RADIO_PARTS)
+    assert [error["path"] for error in backup["errors"]] == ["/devices"]
+
+
 async def test_nothing_is_repeated_if_no_device_answers() -> None:
     """Then the gateway has no radio, and each request takes its time."""
     paths = {f"/devices/{ACTUATOR}/{part}" for part in gb.RADIO_PARTS}

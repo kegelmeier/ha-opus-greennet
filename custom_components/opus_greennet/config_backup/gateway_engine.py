@@ -180,7 +180,7 @@ async def read_gateway(
                 count=len(actuators),
             )
         )
-        failed: list[tuple[str, str, str, dict[str, Any]]] = []
+        failed: dict[str, tuple[str, str, dict[str, Any]]] = {}
         unread: dict[str, str] = {}
         for number, device in enumerate(actuators, start=1):
             did = device_id(device)
@@ -198,7 +198,7 @@ async def read_gateway(
                         await client.get(path, timeout=RECOM_TIMEOUT), part
                     )
                 except GatewayError as err:
-                    failed.append((name, part, path, entry))
+                    failed[path] = name, part, entry
                     unread[path] = str(err)
                 await pause(0.2)
             radio_data[did] = entry
@@ -212,10 +212,10 @@ async def read_gateway(
                 )
             )
         # Without a single answer it is not the reception of one device.
-        again = failed if any(radio_data.values()) else []
+        again = failed if any(radio_data.values()) else {}
         if again:
             progress(tr("Asking once more for {count} parts.", count=len(again)))
-        for number, (name, part, path, entry) in enumerate(again, start=1):
+        for number, (path, (name, part, entry)) in enumerate(again.items(), start=1):
             try:
                 entry[part] = _with_content(
                     await client.get(path, timeout=RECOM_TIMEOUT), part
