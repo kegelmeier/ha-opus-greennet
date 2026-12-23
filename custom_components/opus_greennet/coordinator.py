@@ -2073,7 +2073,9 @@ class OpusGreenNetCoordinator:
     ) -> None:
         """Start timing every cover position command in ``functions``.
 
-        A stop ends the timing without a result; a new target replaces it.
+        A stop ends the timing without a result; a new target replaces it. A
+        command to the position already shown is no run: the next report, even
+        an unchanged one, would finish it at once with a wrong time.
         """
         if device is None or device.entity_type != "cover":
             return
@@ -2104,8 +2106,16 @@ class OpusGreenNetCoordinator:
                 is not None
             ):
                 channel = device.channels.get(channel_id)
+                start = channel.position if channel is not None else None
+                if (
+                    repositioning is None
+                    and start is not None
+                    and abs(start - target) <= COVER_RUN_TARGET_TOLERANCE
+                ):
+                    self._cover_runs.pop(key, None)
+                    continue
                 self._cover_runs[key] = CoverRun(
-                    channel.position if channel is not None else None,
+                    start,
                     target,
                     repositioning,
                     started_at,

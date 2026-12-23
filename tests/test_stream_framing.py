@@ -27,7 +27,7 @@ from custom_components.opus_greennet.api import (
 from tests.fake_gateway import FakeGateway, device_object, telegram
 from tests.ha_helpers import setup_bridge, wait_for_entity, wait_until
 
-QUERY = "delimited=newLine&output=singleLine"
+QUERY = "delimited=newLine&output=singleLine&duplicates=true"
 SWITCH = "050BF714"
 
 
@@ -169,12 +169,13 @@ async def test_line_framing_asks_for_single_line_output(
     assert client.stream_framing == "line"
 
 
-async def test_refused_single_line_output_falls_back_to_the_plain_stream(
-    session: aiohttp.ClientSession, gateway: FakeGateway
+@pytest.mark.parametrize("parameter", ["output", "duplicates"])
+async def test_a_refused_added_parameter_falls_back_to_the_plain_stream(
+    session: aiohttp.ClientSession, gateway: FakeGateway, parameter: str
 ) -> None:
-    """Firmware that refuses only the added ``output`` uses the existing fallback."""
+    """Firmware that refuses only an added parameter uses the existing fallback."""
     gateway.stream_framing = "reject"
-    gateway.reject_parameter = "output"
+    gateway.reject_parameter = parameter
     gateway.close_after_snapshot = True
     gateway.devices = [device_object("DEV1", "D2-01-01")]
     client = _client(session, gateway)
