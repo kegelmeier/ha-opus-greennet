@@ -35,6 +35,7 @@ from custom_components.opus_greennet.config_backup.manager import (
 )
 from custom_components.opus_greennet.config_backup.saved_device import (
     saved_devices,
+    saved_values,
 )
 from custom_components.opus_greennet.config_backup.store import (
     BackupFileError,
@@ -451,6 +452,16 @@ def test_a_radio_read_wins_only_if_it_read_something() -> None:
         saved = saved_devices(backup)[DEVICE]
         assert (saved.links["inbound"], saved.repeater) == (links, repeater)
         assert (saved.name, saved.location) == ("123", None)
+
+
+def test_no_channel_hides_the_settings_of_another_one() -> None:
+    """Both channels of a switch have a timer."""
+    rows = [("timer", 1), (5, 0), ("channel", 1), ("timer", 2)]
+    rows.append(("lastVerticalMovementTime", 3))
+    parameters = [{"key": key, "value": value} for key, value in rows]
+    device = {"deviceId": DEVICE, "configuration": {"parameters": parameters}}
+    saved = saved_devices({"devices": [device]})[DEVICE]
+    assert saved_values(saved)["settings"] == ["Timer: 1", "Timer (channel 1): 2"]
 
 
 def test_a_device_without_a_valid_id_is_left_out_of_the_list() -> None:

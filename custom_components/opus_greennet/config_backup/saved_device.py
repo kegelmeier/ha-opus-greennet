@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..const import KEY_CHANNEL
 from ..coordinator import OpusGreenNetCoordinator
 from ..protocol import MASKED_GATEWAY_ID, metadata_text
 from .gateway_engine import (
@@ -70,25 +71,44 @@ def name_text(value: Any) -> str | None:
     return metadata_text(value).strip() or None
 
 
+def _parameters(document: Any) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Yield the entries of a ``configuration`` block with their key.
+
+    An entry ``channel`` says which channel the following ones belong to. Their
+    key then ends in ``#`` and the channel, so no channel hides another one.
+    """
+    block = as_object(as_object(document).get("configuration"))
+    channel = block.get("channel", 0)
+    for entry in as_objects(block.get("parameters")):
+        if (key := entry.get("key")) == KEY_CHANNEL:
+            channel = entry.get("value")
+        elif isinstance(key, str):
+            yield key if str(channel) == "0" else f"{key}#{channel}", entry
+
+
 def parameter_values(document: Any) -> dict[str, Any]:
     """Return key and value of a ``configuration`` block."""
-    block = as_object(as_object(document).get("configuration"))
     return {
-        entry["key"]: entry["value"]
-        for entry in as_objects(block.get("parameters"))
-        if isinstance(entry.get("key"), str)
-        and isinstance(entry.get("value"), (str, int, float))
+        key: entry["value"]
+        for key, entry in _parameters(document)
+        if isinstance(entry.get("value"), (str, int, float))
     }
 
 
 def parameter_units(document: Any) -> dict[str, str]:
     """Return the units a ``configuration`` block names, by key."""
-    block = as_object(as_object(document).get("configuration"))
     return {
-        entry["key"]: unit
-        for entry in as_objects(block.get("parameters"))
-        if isinstance(entry.get("key"), str) and (unit := as_text(entry.get("unit")))
+        key: unit
+        for key, entry in _parameters(document)
+        if (unit := as_text(entry.get("unit")))
     }
+
+
+def parameter_name(key: str) -> str:
+    """Return the name of a setting for the page."""
+    base, _, channel = key.partition("#")
+    name = tr(PARAMETER_NAMES.get(base, base))
+    return f"{name} ({tr('channel {channel}', channel=channel)})" if channel else name
 
 
 def _has_links(document: Any) -> bool:
@@ -170,10 +190,10 @@ def describe_link(link: Link) -> str:
 def saved_values(device: SavedDevice) -> dict[str, list[str]]:
     """Return settings and links as text, for setting them by hand."""
     settings = [
-        f"{tr(PARAMETER_NAMES.get(key, key))}: {value}"
+        f"{parameter_name(key)}: {value}"
         + (f" {device.units[key]}" if key in device.units else "")
         for key, value in device.parameters.items()
-        if key not in READ_ONLY_PARAMETERS
+        if key.partition("#")[0] not in READ_ONLY_PARAMETERS
     ]
     if device.repeater:
         settings.append(tr("Repeater: {state}", state=device.repeater))
