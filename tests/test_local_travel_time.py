@@ -270,3 +270,45 @@ def test_every_channel_has_its_own_time(monkeypatch) -> None:
     assert second.unique_id == f"{UNIQUE_ID}_ch1"
     assert second.translation_key == "local_travel_time_channel"
     assert second.translation_placeholders == {"channel": "1"}
+
+
+@pytest.mark.parametrize("travel_time", [None, 22.0])
+async def test_the_first_command_to_a_blind_without_any_state(
+    hass: HomeAssistant, gateway: FakeGateway, travel_time: float | None
+) -> None:
+    """The estimate is not lost when no report created the channel before."""
+    gateway.devices = [device_object("BLIND1", "D2-05-02")]
+    entry = await setup_bridge(hass, gateway)
+    cover = await wait_for_entity(hass, "cover", "AABB0011_BLIND1")
+    device = entry.runtime_data.coordinator.devices["BLIND1"]
+    assert device.channels == {}
+    if travel_time is not None:
+        device.local_travel_times = {0: travel_time}
+
+    await hass.services.async_call(
+        "cover", "open_cover", {"entity_id": cover}, blocking=True
+    )
+
+    expected = "open" if travel_time is None else "opening"
+    assert hass.states.get(cover).state == expected
+
+
+@pytest.mark.parametrize("queried", [False, True])
+async def test_a_foreign_status_query_makes_the_run_time_unusable(
+    hass: HomeAssistant, gateway: FakeGateway, queried: bool
+) -> None:
+    """A moving motor may answer with its target long before it arrives."""
+    entry = await _setup(hass, gateway)
+    coordinator = entry.runtime_data.coordinator
+    device = coordinator.devices["BLIND1"]
+    await gateway.push(telegram("BLIND1", [CLOSED]))
+    await wait_until(lambda: device.channels[0].position == 100)
+    await coordinator.async_set_cover_position("BLIND1", 0, 0)
+
+    if queried:
+        query = [{"key": "query", "value": "status"}]
+        await gateway.push(telegram("BLIND1", query, direction="to"))
+    await gateway.push(telegram("BLIND1", [{"key": "position", "value": 0}]))
+    await wait_until(lambda: device.channels[0].position == 0)
+
+    assert (("BLIND1", 0) in coordinator.last_cover_runs) is not queried

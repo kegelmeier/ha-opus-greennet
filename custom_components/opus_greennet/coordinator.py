@@ -1828,6 +1828,11 @@ class OpusGreenNetCoordinator:
             and function.get("value") is not None
         ]
         if is_outbound:
+            if any(function.get("key") == KEY_QUERY for function in functions):
+                # Whoever asked: the answer is no arrival time.
+                queried = protocol.channel_from_functions(functions)
+                if queried is not None:
+                    self._mark_cover_runs_queried(device_id, queried)
             functions = protocol.outbound_state_functions(functions)
             if not protocol.has_target_state(functions):
                 return
@@ -1991,16 +1996,18 @@ class OpusGreenNetCoordinator:
         target: int,
         via: int | None = None,
     ) -> CoverMovement | None:
-        channel = device.get_or_create_channel(channel_id)
+        # Not created here: the entity's estimate of a blind without a travel
+        # time only applies while the channel is the one it saw before.
+        known = device.channels.get(channel_id)
         key = (device.device_id, channel_id)
         previous = self._cover_movements.get(key)
         if previous is not None and previous.target == target:
             # An outbound echo must not extend the same movement's deadline.
             # A repeated local request must also suppress the entity's target
             # assignment after its acknowledgement, like the first request.
-            channel.state_revision += 1
+            device.get_or_create_channel(channel_id).state_revision += 1
             return previous
-        current: float | None = channel.position
+        current: float | None = known.position if known is not None else None
         now = monotonic()
         if previous is not None:
             current = previous.start_position
@@ -2013,6 +2020,7 @@ class OpusGreenNetCoordinator:
         full_time = device.travel_time(channel_id)
         if full_time is None:
             return None
+        channel = device.get_or_create_channel(channel_id)
         if via is not None:
             # Reference run: first to the end position ``via``, then back.
             first_leg = (
