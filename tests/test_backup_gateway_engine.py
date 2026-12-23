@@ -169,6 +169,43 @@ async def test_a_radio_read_that_fails_twice_is_recorded_once() -> None:
     assert "linkTables" not in backup["radio_reads"][ACTUATOR]
 
 
+@pytest.mark.parametrize(
+    ("lost", "again", "read"),
+    [
+        ("/devices/states", False, set()),
+        (f"/devices/{ACTUATOR}/linkTables", False, {"configuration"}),
+        (f"/devices/{ACTUATOR}/linkTables", True, {"configuration", "repeaterState"}),
+        (f"/devices/{HEATZONE}/calendar", False, set(gb.RADIO_PARTS)),
+    ],
+)
+async def test_nothing_is_asked_after_the_gateway_went_offline(
+    lost: str, again: bool, read: set[str]
+) -> None:
+    """Whatever was read until then stays in the backup, which says so."""
+
+    class Offline(FakeGateway):
+        async def get(
+            self, path: str, *, timeout: float = 15.0, query: str = ""
+        ) -> Any:
+            if path == lost and (not again or path in self.requests):
+                self.requests.append(path)
+                raise gb.GatewayOfflineError("weg")
+            return await super().get(path, timeout=timeout, query=query)
+
+    gw = Offline(once={lost} if again else None)
+    lines: list[str] = []
+    backup = await gb.read_gateway(
+        gw, radio=True, progress=lines.append, pause=_no_pause
+    )
+    assert gw.requests[-1] == lost and backup["interrupted"] == "weg"
+    assert set(backup["radio_reads"][ACTUATOR]) == read
+    assert len(backup["devices"]) == 2
+    # The part that failed before the outage is still named.
+    assert [e["path"] for e in backup["errors"][1:]] == ([lost] if again else [])
+    assert lines[-1].startswith("Das Gateway ist ausgefallen: weg")
+    assert "Unvollständig" in gb.summary(backup)[1]
+
+
 async def test_failed_device_list_aborts() -> None:
     with pytest.raises(gb.GatewayError, match="/devices"):
         await _run(FakeGateway(fail={"/devices"}), radio=False)

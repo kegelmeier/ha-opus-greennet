@@ -745,6 +745,11 @@ class OpusGreenNetCoordinator:
         return not self._unloaded and self._gateway_available
 
     @property
+    def outages(self) -> int:
+        """Return how often the gateway has become unavailable."""
+        return self._outage_generation
+
+    @property
     def unloaded(self) -> bool:
         """Return whether the entry was unloaded; a reload makes a new coordinator."""
         return self._unloaded

@@ -113,6 +113,12 @@ const GERMAN = {
   "Log": "Protokoll",
   "Hide": "Ausblenden",
   "missing": "fehlt",
+  "incomplete": "unvollständig",
+  "Backup incomplete": "Sicherung unvollständig",
+  "The gateway went offline. What was read until then is saved. Please back up again once it is back.":
+    "Das Gateway ist ausgefallen. Was bis dahin gelesen war, ist gesichert. Bitte sichere noch einmal, sobald es wieder da ist.",
+  "This backup is incomplete: the gateway went offline while it was made. Values that could not be read by radio are the ones the gateway had stored.":
+    "Diese Sicherung ist unvollständig: Das Gateway ist währenddessen ausgefallen. Was sich nicht per Funk lesen ließ, zeigt sie so, wie es im Gateway gespeichert war.",
   "Open backup": "Sicherung öffnen",
   "Open": "Öffnen",
   "Opening …": "Wird geöffnet …",
@@ -813,7 +819,7 @@ class OpusBackupPanel extends HTMLElement {
 
   _home() {
     const { gateways, backups } = this._info;
-    const last = backups.find((backup) => !backup.uploaded)?.stored_at;
+    const last = backups.find((backup) => !backup.uploaded && !backup.partial)?.stored_at;
     return [this._status(last), this._homeJob(), gateways.length > 0 && this._gatewayCard(last), this._list()];
   }
 
@@ -867,7 +873,8 @@ class OpusBackupPanel extends HTMLElement {
       el("button", { type: "button", className: "open", onclick: () => this._go(backup.id) },
         badge("mdi:router-wireless", "", true),
         el("span", { className: "tight" }, el("span", {}, made(backup)),
-          el("span", { className: "muted" }, t("Encrypted")))),
+          el("span", { className: "muted" }, t("Encrypted"))),
+        backup.partial && el("span", { className: "tag" }, t("incomplete"))),
       this._iconButton("mdi:download", t("Download"), () => this._download(backup.id)),
       this._iconButton("mdi:delete-outline", t("Delete"), () => this._delete(backup), this._busy));
   }
@@ -881,7 +888,7 @@ class OpusBackupPanel extends HTMLElement {
 
   _jobHead(job, tone, name, text, ...actions) {
     const [running, done, failed] = JOBS[job.kind] || [job.kind, job.kind, job.kind];
-    const title = t({ running, done, failed }[job.state]);
+    const title = job.result?.partial ? t("Backup incomplete") : t({ running, done, failed }[job.state]);
     return el("div", { className: "head" }, badge(name, tone, true),
       el("div", { className: "tight" }, el("h2", {}, title), text && el("p", { className: "muted" }, text)), ...actions);
   }
@@ -901,6 +908,10 @@ class OpusBackupPanel extends HTMLElement {
     if (!job || job.id === this._closedJob) return null;
     const close = this._iconButton("mdi:close", t("Hide"), () => { this._closedJob = job.id; this._render(); });
     let parts = this._jobState(job, close);
+    if (!parts && job.result.partial) {
+      parts = [this._jobHead(job, "warn", "mdi:alert",
+        t("The gateway went offline. What was read until then is saved. Please back up again once it is back."), close), this._log(job)];
+    }
     if (!parts && job.kind === "gateway_create" && job.result.errors) {
       parts = [this._jobHead(job, "warn", "mdi:alert",
         t("{problems}, see the log. The rest is saved.", { problems: count(job.result.errors, "problem", "problems") }), close), this._log(job)];
@@ -918,7 +929,9 @@ class OpusBackupPanel extends HTMLElement {
         el("p", { className: "muted" }, t("Encrypted"))),
       this._iconButton("mdi:download", t("Download"), () => this._download(backup.id)),
       this._iconButton("mdi:delete-outline", t("Delete"), () => this._delete(backup), this._busy));
-    return [head, ...this._content()];
+    const partial = (backup.partial || this._opened?.partial)
+      && this._note("warn", t("This backup is incomplete: the gateway went offline while it was made. Values that could not be read by radio are the ones the gateway had stored."));
+    return [head, partial, ...this._content()];
   }
 
   _content() {

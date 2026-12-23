@@ -10,7 +10,8 @@ any of that. This module reads what the gateway's REST API offers:
 * with ``radio`` additionally per actuator, one request at a time:
   ``configuration``, ``linkTables`` and ``repeaterState`` (ReCom over the radio,
   several seconds each), and ``calendar`` of heating zones. What an actuator did
-  not answer is asked once more at the end
+  not answer is asked once more at the end. If the gateway goes offline, the
+  backup ends there and says so
 
 Nothing is ever written to the gateway. The result holds device keys;
 ``store.py`` encrypts it before it reaches the disk.
@@ -39,6 +40,10 @@ RADIO_PARTS = ("configuration", "linkTables", "repeaterState")
 
 class GatewayError(Exception):
     """Raised when the gateway cannot be read."""
+
+
+class GatewayOfflineError(Exception):
+    """The gateway itself is gone, so asking for anything else is no use."""
 
 
 class GatewayReader(Protocol):
@@ -163,33 +168,76 @@ async def read_gateway(
     if skipped:
         text = tr("{count} entries without a valid device ID left out", count=skipped)
         errors.append({"path": "/devices", "error": text})
-    try:
-        states: Any = strip_envelope(await client.get("/devices/states"))
-    except GatewayError as err:
-        states = None
-        errors.append({"path": "/devices/states", "error": str(err)})
-
-    radio_data: dict[str, dict[str, Any]] = {}
+    states: Any = None
+    actuators = {
+        did: d for d in devices if radio and is_actuator(d) and (did := device_id(d))
+    }
+    # One that is listed twice is only asked once. Not asked yet: nothing read.
+    radio_data: dict[str, dict[str, Any]] = {did: {} for did in actuators}
     calendars: dict[str, Any] = {}
-    if radio:
-        # One that is listed twice is only asked once.
-        actuators = list({device_id(d): d for d in devices if is_actuator(d)}.values())
+    interrupted = None
+    try:
+        try:
+            states = strip_envelope(await client.get("/devices/states"))
+        except GatewayError as err:
+            errors.append({"path": "/devices/states", "error": str(err)})
+        if radio:
+            await _read_actuators(
+                client, actuators, radio_data, errors, progress, pause
+            )
+            await _read_calendars(client, calendars, errors, progress)
+    except GatewayOfflineError as err:
+        # Every further request would fail as well, and it may be restarting.
+        interrupted = str(err)
         progress(
             tr(
-                "Reading {count} actuators over the radio, one after the "
-                "other. This takes a few minutes.",
-                count=len(actuators),
+                "The gateway went offline: {err} The backup ends here and keeps "
+                "what was read until then.",
+                err=interrupted,
             )
         )
-        failed: dict[str, tuple[str, str, dict[str, Any]]] = {}
-        unread: dict[str, str] = {}
-        for number, device in enumerate(actuators, start=1):
-            did = device_id(device)
-            assert did is not None
+
+    return {
+        "format": FORMAT_NAME,
+        "version": FORMAT_VERSION,
+        "created": datetime.now(UTC).isoformat(timespec="seconds"),
+        "radio": radio,
+        "system_info": info,
+        "gateway_header": (devices_doc.get("header") or {}).get("gateway"),
+        "devices": devices,
+        "states": states,
+        "radio_reads": radio_data,
+        "calendars": calendars,
+        "errors": errors,
+        # Why the backup ended early, None if everything was asked for.
+        "interrupted": interrupted,
+    }
+
+
+async def _read_actuators(
+    client: GatewayReader,
+    actuators: Mapping[str, dict[str, Any]],
+    radio_data: dict[str, dict[str, Any]],
+    errors: list[dict[str, str]],
+    progress: Progress,
+    pause: Callable[[float], Awaitable[None]],
+) -> None:
+    """Ask every actuator by radio; what is read goes to ``radio_data`` at once."""
+    progress(
+        tr(
+            "Reading {count} actuators over the radio, one after the "
+            "other. This takes a few minutes.",
+            count=len(actuators),
+        )
+    )
+    failed: dict[str, tuple[str, str, dict[str, Any]]] = {}
+    unread: dict[str, str] = {}
+    try:
+        for number, (did, device) in enumerate(actuators.items(), start=1):
             # Ask with the ID exactly as the gateway writes it.
             raw_id = quote(str(device["deviceId"]))
             name = str(device.get("friendlyId") or did)
-            entry: dict[str, Any] = {}
+            entry = radio_data[did]
             for part in RADIO_PARTS:
                 if part == "repeaterState" and "repeaterState" not in device:
                     continue
@@ -202,7 +250,6 @@ async def read_gateway(
                     failed[path] = name, part, entry
                     unread[path] = str(err)
                 await pause(0.2)
-            radio_data[did] = entry
             progress(
                 tr(
                     "  [{number}/{count}] {name}: {count_2} parts read",
@@ -229,42 +276,34 @@ async def read_gateway(
                 text = tr("read")
             progress(f"  [{number}/{len(again)}] {name}, {part}: {text}")
             await pause(0.2)
+    finally:
         errors += [{"path": path, "error": err} for path, err in unread.items()]
+
+
+async def _read_calendars(
+    client: GatewayReader,
+    calendars: dict[str, Any],
+    errors: list[dict[str, str]],
+    progress: Progress,
+) -> None:
+    """Read the calendar of every heating zone."""
+    try:
+        heating, _ = device_list(await client.get("/devices", query="category=Heating"))
+    except GatewayError as err:
+        heating = []
+        errors.append({"path": "/devices?category=Heating", "error": str(err)})
+    for device in heating:
+        did = device_id(device)
+        assert did is not None
+        path = f"/devices/{quote(str(device['deviceId']))}/calendar"
         try:
-            heating, _ = device_list(
-                await client.get("/devices", query="category=Heating")
+            calendars[did] = _with_content(
+                await client.get(path, timeout=RECOM_TIMEOUT)
             )
         except GatewayError as err:
-            heating = []
-            errors.append({"path": "/devices?category=Heating", "error": str(err)})
-        for device in heating:
-            did = device_id(device)
-            assert did is not None
-            path = f"/devices/{quote(str(device['deviceId']))}/calendar"
-            try:
-                calendars[did] = _with_content(
-                    await client.get(path, timeout=RECOM_TIMEOUT)
-                )
-            except GatewayError as err:
-                errors.append({"path": path, "error": str(err)})
-        if heating:
-            progress(
-                tr("Calendars of {count} heating zones read.", count=len(calendars))
-            )
-
-    return {
-        "format": FORMAT_NAME,
-        "version": FORMAT_VERSION,
-        "created": datetime.now(UTC).isoformat(timespec="seconds"),
-        "radio": radio,
-        "system_info": info,
-        "gateway_header": (devices_doc.get("header") or {}).get("gateway"),
-        "devices": devices,
-        "states": states,
-        "radio_reads": radio_data,
-        "calendars": calendars,
-        "errors": errors,
-    }
+            errors.append({"path": path, "error": str(err)})
+    if heating:
+        progress(tr("Calendars of {count} heating zones read.", count=len(calendars)))
 
 
 # --------------------------------------------------------------------------
@@ -315,6 +354,14 @@ def summary(backup: dict[str, Any]) -> list[str]:
         lines.append(tr("Calendars: {count}", count=len(backup.get("calendars") or {})))
     else:
         lines.append(tr("Radio readout: not done (gateway cache only)"))
+    if reason := backup.get("interrupted"):
+        lines.insert(
+            1,
+            tr(
+                "Incomplete: the gateway went offline while it was read ({err})",
+                err=reason,
+            ),
+        )
     errors = backup.get("errors") or []
     lines.append(tr("Errors: {count}", count=len(errors)))
     lines.extend(f"  {e.get('path')}: {e.get('error')}" for e in errors)

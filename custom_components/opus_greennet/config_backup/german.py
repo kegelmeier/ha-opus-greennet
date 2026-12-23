@@ -66,6 +66,14 @@ GERMAN: dict[str, str] = {
     "Calendars: {count}": "Kalender: {count}",
     "Radio readout: not done (gateway cache only)": "Funkabfrage: nicht ausgeführt (nur Gateway-Cache)",
     "Errors: {count}": "Fehler: {count}",
+    (
+        "The gateway went offline: {err} The backup ends here and keeps what was "
+        "read until then."
+    ): (
+        "Das Gateway ist ausgefallen: {err} Die Sicherung endet hier und behält, was "
+        "bis dahin gelesen wurde."
+    ),
+    "Incomplete: the gateway went offline while it was read ({err})": "Unvollständig: Das Gateway ist beim Lesen ausgefallen ({err})",
     "Dimming mode": "Dimmverfahren",
     "External input function": "Funktion externer Eingang",
     "Rocker A function": "Funktion Wippe A",

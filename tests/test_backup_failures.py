@@ -207,6 +207,29 @@ def test_an_old_backup_does_not_pass_for_a_new_one(
     assert files.read(backup_id)
 
 
+@pytest.mark.parametrize(
+    ("name", "uploaded"),
+    [
+        ("opus-gateway-20250102-030405-abcd-partial.ogwp", False),
+        ("opus-gateway-20250102-030405-abcd-partial (1).ogwp", False),
+        ("opus-gateway-20250102-030405-abcd-partial-upload.ogwp", True),
+    ],
+)
+def test_an_incomplete_backup_stays_marked(
+    tmp_path: Path, name: str, uploaded: bool
+) -> None:
+    """Also after it was downloaded and uploaded again."""
+    files = BackupStore(tmp_path)
+    data = store.encrypt(b"{}", PASSWORD)
+    backup_id = files.import_file(data, name)
+    (shown,) = files.describe_all()
+    assert (shown["id"], shown["partial"]) == (backup_id, True)
+    assert shown["uploaded"] is uploaded
+    files.delete(backup_id)
+    files.import_file(data, name.replace("-partial", ""))
+    assert files.describe_all()[0]["partial"] is False
+
+
 def test_a_backup_that_could_not_be_opened_again_is_not_stored(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -264,7 +287,11 @@ async def test_an_unexpected_read_error_is_logged_and_reported(
 ) -> None:
     """The backup carries on with other documents, whatever went wrong."""
     coordinator: Any = SimpleNamespace(
-        client=SimpleNamespace(), mask_gateway_identifiers=str, unloaded=False
+        client=SimpleNamespace(),
+        mask_gateway_identifiers=str,
+        unloaded=False,
+        available=True,
+        outages=0,
     )
     coordinator.client.async_get = AsyncMock(side_effect=ValueError("odd"))
     reader = manager._GatewayReader(hass, coordinator)
@@ -428,6 +455,107 @@ async def test_the_id_of_another_gateway_is_not_shown(
     assert shown["devices"][0]["values"]["outbound"] == ["<gateway-id> (D2-05-02)"]
 
 
+class _Everything(set[str]):
+    """Every path of the gateway."""
+
+    def __contains__(self, path: object) -> bool:
+        return True
+
+
+def _two_actuators(gateway: FakeGateway) -> None:
+    links = {"inbound": [{"deviceId": "FEF00001"}]}
+    gateway.devices = [
+        device_object(did, "D2-01-01", linkTables=links)
+        for did in ("0000AA01", "0000AA02")
+    ]
+    parts = {
+        "configuration": {"parameters": [{"key": "timer", "value": 1}]},
+        "linkTables": links,
+        "calendar": {"entries": 1},
+    }
+    header = {"httpStatus": 200}
+    for did in ("0000AA01", "0000AA02"):
+        for part, content in parts.items():
+            gateway.responses[f"/devices/{did}/{part}"] = {
+                "header": header,
+                part: content,
+            }
+    gateway.responses["/devices/states"] = {"header": header, "states": []}
+
+
+@pytest.mark.parametrize("back", [False, True])
+async def test_a_backup_ends_when_the_gateway_goes_offline(
+    hass: HomeAssistant, gateway: FakeGateway, back: bool
+) -> None:
+    """What was read is kept, nothing is repeated, and the backup is marked.
+
+    A gateway that is back already has restarted: it is left alone as well.
+    """
+    _two_actuators(gateway)
+    entry = await setup_bridge(hass, gateway)
+    coordinator = entry.runtime_data.coordinator
+    lost = "/devices/0000AA01/linkTables"
+    after: list[str] = []
+
+    async def go_offline(_method: str, path: str, _body: Any) -> None:
+        after.append(path)
+        if path == lost:
+            after.clear()
+            gateway.drop_connection = {lost} if back else _Everything()
+            if back:
+                coordinator._set_gateway_available(False)
+                coordinator._set_gateway_available(True)
+            raise ConnectionResetError
+
+    gateway.on_request = go_offline
+    jobs = BackupManager(hass)
+    jobs.async_gateway_create(entry.entry_id, PASSWORD, radio=True)
+    job = await _finish(jobs)
+    assert job["state"] == "done" and job["result"]["partial"] is True
+    assert not any("0000AA02" in path or path == lost for path in after)
+    text = "\n".join(job["lines"])
+    assert "The gateway went offline" in text and "Asking once more" not in text
+    assert "Radio readout: 0 of 2 actuators complete" in text
+
+    gateway.on_request, gateway.drop_connection = None, set()
+    (listed,) = (await jobs.async_info())["backups"]
+    assert listed["partial"] is True
+    shown = await jobs.async_gateway_show(listed["id"], PASSWORD)
+    assert shown["partial"] is True and len(shown["devices"]) == 2
+    assert "Timer: 1" in shown["devices"][0]["values"]["settings"]
+    assert shown["devices"][1]["values"]["inbound"] == ["FEF00001"]
+
+
+async def test_one_device_without_an_answer_does_not_end_the_backup(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """The gateway itself still answers, so the part is asked for once more."""
+    _two_actuators(gateway)
+    entry = await setup_bridge(hass, gateway)
+    lost = "/devices/0000AA01/linkTables"
+    gateway.drop_connection = {lost}
+    jobs = BackupManager(hass)
+    jobs.async_gateway_create(entry.entry_id, PASSWORD, radio=True)
+    job = await _finish(jobs)
+    assert job["result"]["partial"] is False and job["result"]["errors"] == 1
+    assert len(gateway.requests_to("GET", lost)) == 2
+    assert "Radio readout: 1 of 2 actuators complete" in job["lines"]
+    assert (await jobs.async_info())["backups"][0]["partial"] is False
+
+
+async def test_without_a_device_list_an_offline_gateway_is_an_error(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """There is nothing to keep yet."""
+    entry = await setup_bridge(hass, gateway)
+    gateway.drop_connection = {"/devices", "/system/info"}
+    jobs = BackupManager(hass)
+    jobs.async_gateway_create(entry.entry_id, PASSWORD, radio=True)
+    job = await _finish(jobs)
+    assert job["state"] == "failed" and "does not answer" in job["error"]
+    assert (await jobs.async_info())["backups"] == []
+
+
 async def test_a_wrong_password_does_not_ask_the_gateway(
     hass: HomeAssistant, gateway: FakeGateway
 ) -> None:
@@ -463,7 +591,7 @@ async def test_plain_reads_keep_the_timeout_of_the_client(hass: HomeAssistant) -
     Those are not sent again when the gateway has closed an idle connection.
     """
     coordinator: Any = SimpleNamespace(
-        client=SimpleNamespace(async_get=AsyncMock()), unloaded=False
+        client=SimpleNamespace(async_get=AsyncMock()), unloaded=False, outages=0
     )
     await manager._GatewayReader(hass, coordinator).get("/devices")
     coordinator.client.async_get.assert_awaited_once_with(

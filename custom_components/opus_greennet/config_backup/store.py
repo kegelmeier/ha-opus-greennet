@@ -28,10 +28,17 @@ FOLDER = "opus_greennet_backups"
 SUFFIX = ".ogwp"
 # An uploaded file whose name does not tell when it was made ends in "-upload".
 UPLOADED = "-upload"
-ID_RE = re.compile(rf"gateway-\d{{8}}-\d{{6}}-[0-9a-f]{{4}}(?:{UPLOADED})?", re.ASCII)
-NAME_RE = re.compile(
-    rf"gateway-(\d{{8}}-\d{{6}})-[0-9a-f]{{4}}(?!{UPLOADED}|[0-9a-f])", re.ASCII
+# The list cannot look into the file, so its name tells that it is incomplete.
+PARTIAL = "-partial"
+ID_RE = re.compile(
+    rf"gateway-\d{{8}}-\d{{6}}-[0-9a-f]{{4}}(?:{PARTIAL})?(?:{UPLOADED})?", re.ASCII
 )
+NAME_RE = re.compile(
+    rf"gateway-(\d{{8}}-\d{{6}})-[0-9a-f]{{4}}(?:{PARTIAL})?"
+    rf"(?!{PARTIAL}|{UPLOADED}|[0-9a-f])",
+    re.ASCII,
+)
+PARTIAL_NAME_RE = re.compile(rf"gateway-[\d-]+-[0-9a-f]{{4}}{PARTIAL}", re.ASCII)
 STAMP = "%Y%m%d-%H%M%S"
 MAX_FILE_BYTES = 64 * 1024 * 1024
 # An unfinished file this old belongs to no running backup or upload any more.
@@ -173,6 +180,7 @@ class BackupStore:
         """
         if not _is_encrypted(data):
             raise BackupFileError(tr("This is not an encrypted gateway backup."))
+        partial = PARTIAL if PARTIAL_NAME_RE.search(name) else ""
         if (match := NAME_RE.search(name)) is not None:
             try:
                 made = datetime.strptime(match[1], STAMP)
@@ -180,8 +188,8 @@ class BackupStore:
                 pass
             else:
                 if made <= dt_util.now().replace(tzinfo=None):
-                    return self.write(data, match[1])
-        return self.write(data, mark=UPLOADED)
+                    return self.write(data, match[1], mark=partial)
+        return self.write(data, mark=partial + UPLOADED)
 
     def delete(self, backup_id: str) -> None:
         """Delete one backup."""
@@ -215,4 +223,5 @@ class BackupStore:
             "size": path.stat().st_size,
             "stored_at": created.isoformat(),
             "uploaded": path.stem.endswith(UPLOADED),
+            "partial": PARTIAL in path.stem,
         }

@@ -17,7 +17,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, callback
 
-from ..api import REQUEST_TIMEOUT, OpusApiError
+from ..api import REQUEST_TIMEOUT, OpusApiError, OpusConnectionError
 from ..const import CONF_EAG_ID, DOMAIN
 from ..coordinator import OpusGreenNetCoordinator, mask_gateway_identifiers
 from . import gateway_engine
@@ -32,6 +32,7 @@ from .saved_device import (
 from .store import (
     FOLDER,
     MIN_PASSWORD_LENGTH,
+    PARTIAL,
     BackupFileError,
     BackupStore,
     encrypt,
@@ -70,6 +71,7 @@ class _GatewayReader:
     ) -> None:
         self._hass = hass
         self._coordinator = coordinator
+        self._outages = coordinator.outages
 
     async def get(
         self, path: str, *, timeout: float = REQUEST_TIMEOUT, query: str = ""
@@ -86,7 +88,25 @@ class _GatewayReader:
         except Exception as err:
             self._raise_if_unloaded()
             text = await async_error_text(self._hass, self._coordinator, err)
+            if await self._offline(err):
+                raise gateway_engine.GatewayOfflineError(text) from err
             raise gateway_engine.GatewayError(text) from err
+
+    async def _offline(self, err: Exception) -> bool:
+        """Tell a gateway that is gone from a device that did not answer."""
+        coordinator = self._coordinator
+        if not coordinator.available or coordinator.outages != self._outages:
+            # Also if it is back already: it has restarted meanwhile.
+            return True
+        cause = err if isinstance(err, OpusApiError) else err.__cause__
+        if not isinstance(cause, OpusConnectionError):
+            return False
+        # No answer in time can also be the device: ask the gateway itself.
+        try:
+            await coordinator.client.async_get("/system/info")
+        except OpusApiError as answer:
+            return isinstance(answer, OpusConnectionError)
+        return False
 
     def _raise_if_unloaded(self) -> None:
         """End the job: every further read would fail and be left out."""
@@ -225,6 +245,7 @@ class BackupManager:
             JobError,
             BackupFileError,
             gateway_engine.GatewayError,
+            gateway_engine.GatewayOfflineError,
         ) as err:
             job["error"] = _sendable(str(err))
             job["state"] = "failed"
@@ -259,17 +280,24 @@ class BackupManager:
             )
             # Also known when the gateway did not deliver its own information.
             backup["eurid"] = coordinator.eag_id
+            partial = backup["interrupted"] is not None
 
             def save() -> str:
                 # Half of an emoji in a name must not cost the whole backup.
                 data = json.dumps(backup, ensure_ascii=False).encode(errors="replace")
-                return self.store.write(encrypt(data, password))
+                return self.store.write(
+                    encrypt(data, password), mark=PARTIAL if partial else ""
+                )
 
             backup_id = await self.async_executor(save)
             summary = gateway_engine.summary(backup)
             for line in summary:
                 say(line)
-            return {"backup_id": backup_id, "errors": len(backup["errors"])}
+            return {
+                "backup_id": backup_id,
+                "errors": len(backup["errors"]),
+                "partial": partial,
+            }
 
         return self._start("gateway_create", work)
 
@@ -366,6 +394,7 @@ class BackupManager:
                 "compared": [e for e, ids in present.items() if ids is not None],
                 "unreachable": [e for e, ids in present.items() if ids is None],
                 "source": source,
+                "partial": bool(backup.get("interrupted")),
             }
 
         try:
