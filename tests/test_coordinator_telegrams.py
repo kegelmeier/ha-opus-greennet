@@ -18,6 +18,7 @@ from homeassistant.core import HomeAssistant
 from custom_components.opus_greennet.coordinator import (
     OUTBOUND_STATE_RECONCILIATION_DELAYS,
     SIGNAL_DEVICE_STATE_UPDATE,
+    UNKNOWN_DEVICE_LIMIT,
     OpusGreenNetCoordinator,
 )
 from custom_components.opus_greennet.enocean_device import EnOceanDevice
@@ -345,6 +346,18 @@ async def test_unknown_device_lookup_applies_the_gateway_object(dispatch) -> Non
     coord.client.async_get = AsyncMock(return_value={"header": {"httpStatus": 200}})
     await coord._async_lookup_device("NEW2")
     assert "NEW2" not in coord.devices
+
+
+async def test_unknown_senders_are_bounded(coord, dispatch) -> None:
+    """Senders the gateway does not know cannot grow the table without end."""
+    for index in range(UNKNOWN_DEVICE_LIMIT + 5):
+        coord._handle_telegram(
+            _telegram([{"key": "switch", "value": "on"}], device_id=f"X{index}")
+        )
+    assert len(coord._unknown_devices) == UNKNOWN_DEVICE_LIMIT
+    # The oldest senders made room; the most recent ones are kept.
+    assert "X0" not in coord._unknown_devices
+    assert f"X{UNKNOWN_DEVICE_LIMIT + 4}" in coord._unknown_devices
 
 
 async def test_device_discovered_later_resets_lookup_backoff(coord, dispatch) -> None:

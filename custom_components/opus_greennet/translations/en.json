@@ -1202,6 +1202,10 @@
       "title": "Device deleted at the gateway: {device_name}",
       "description": "The gateway reports that device {device_name} ({device_id}) was deleted. Its entities stay unavailable; their names, entity IDs and settings are kept.\n\nIf the device is added to the gateway again with the same ID, it becomes available again and this notice disappears. If you no longer need it, open the device in Home Assistant and choose Delete. This only removes it from Home Assistant and sends nothing to the gateway."
     },
+    "device_missing_on_gateway": {
+      "title": "Device no longer on the gateway: {device_name}",
+      "description": "The gateway no longer lists device {device_name} ({device_id}). It was probably deleted there while Home Assistant was not running. Nothing was removed: its names, entity IDs and settings are kept.\n\nIf the gateway lists the device again with the same ID, this notice disappears. If you no longer need it, open the device in Home Assistant and choose Delete. This only removes it from Home Assistant and sends nothing to the gateway."
+    },
     "new_device": {
       "title": "New device {name} ({device_id}) found",
       "fix_flow": {
