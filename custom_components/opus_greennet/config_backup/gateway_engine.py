@@ -10,8 +10,9 @@ any of that. This module reads what the gateway's REST API offers:
 * with ``radio`` additionally per actuator, one request at a time:
   ``configuration``, ``linkTables`` and ``repeaterState`` (ReCom over the radio,
   several seconds each), and ``calendar`` of heating zones. What an actuator did
-  not answer is asked once more at the end. After several failed reads in a row
-  the gateway gets a rest. If it stops answering, the backup ends there and says so
+  not answer is asked again at the end, up to three times. After several failed
+  reads in a row the gateway gets a rest. If it stops answering, the backup ends
+  there and says so
 
 Nothing is ever written to the gateway. The result holds device keys;
 ``store.py`` encrypts it before it reaches the disk.
@@ -48,6 +49,10 @@ FAILED_REST = 10.0
 # it happens with a second device.
 NO_ANSWER_REST = 60.0
 NO_ANSWER_LIMIT = 2
+# What an actuator did not answer is asked again at the end, so many times at
+# most. Reception changes within minutes, hence the rest before a further round.
+AGAIN_ROUNDS = 3
+AGAIN_REST = 30.0
 
 
 class GatewayError(Exception):
@@ -255,23 +260,27 @@ class _Pace:
             self._no_answer += 1
             if self._no_answer >= NO_ANSWER_LIMIT:
                 raise GatewayOfflineError(str(err)) from err
-            await self._rest(NO_ANSWER_REST)
+            self._progress(
+                tr(
+                    "The gateway did not answer in time. Waiting {seconds} s.",
+                    seconds=round(NO_ANSWER_REST),
+                )
+            )
+            await self.rest(NO_ANSWER_REST)
         elif self._failed >= FAILED_IN_ROW:
-            await self._rest(FAILED_REST)
+            self._progress(
+                tr(
+                    "Several reads failed. Waiting {seconds} s.",
+                    seconds=round(FAILED_REST),
+                )
+            )
+            await self.rest(FAILED_REST)
         else:
             await self._pause(READ_PAUSE)
 
-    async def _rest(self, seconds: float) -> None:
+    async def rest(self, seconds: float) -> None:
         """Leave the gateway alone, then make sure that it still answers."""
         self._failed = 0
-        self._progress(
-            tr("Several reads failed. Waiting {seconds} s.", seconds=round(seconds))
-            if seconds == FAILED_REST
-            else tr(
-                "The gateway did not answer in time. Waiting {seconds} s.",
-                seconds=round(seconds),
-            )
-        )
         await self._pause(seconds)
         if self._check:
             try:
@@ -334,28 +343,51 @@ async def _read_actuators(
             )
         # Without a single answer it is not the reception of one device.
         again = failed if any(radio_data.values()) else {}
-        if again:
-            progress(tr("Asking once more for {count} parts.", count=len(again)))
         silent: list[dict[str, Any]] = []
-        for number, (path, (name, part, entry)) in enumerate(again.items(), start=1):
-            if any(entry is left_alone for left_alone in silent):
-                continue
-            try:
-                entry[part] = _with_content(
-                    await client.get(path, timeout=RECOM_TIMEOUT), part
-                )
-            except GatewayError as err:
-                unread[path] = str(err)
-                problem: GatewayError | None = err
-                if isinstance(err, GatewayNoAnswerError):
-                    silent.append(entry)
-                text = tr("no answer")
+        for attempt in range(1, AGAIN_ROUNDS + 1):
+            # A device the gateway did not answer for at all is left alone.
+            again = {
+                path: item
+                for path, item in again.items()
+                if path in unread and not any(item[2] is entry for entry in silent)
+            }
+            if not again:
+                break
+            if attempt == 1:
+                progress(tr("Asking once more for {count} parts.", count=len(again)))
             else:
-                del unread[path]
-                problem = None
-                text = tr("read")
-            progress(f"  [{number}/{len(again)}] {name}, {part}: {text}")
-            await pace.wait(problem)
+                progress(
+                    tr(
+                        "{count} parts are still missing. Waiting {seconds} s, "
+                        "then attempt {attempt} of {rounds}.",
+                        count=len(again),
+                        seconds=round(AGAIN_REST),
+                        attempt=attempt,
+                        rounds=AGAIN_ROUNDS,
+                    )
+                )
+                await pace.rest(AGAIN_REST)
+            for number, (path, (name, part, entry)) in enumerate(
+                again.items(), start=1
+            ):
+                if any(entry is left_alone for left_alone in silent):
+                    continue
+                try:
+                    entry[part] = _with_content(
+                        await client.get(path, timeout=RECOM_TIMEOUT), part
+                    )
+                except GatewayError as err:
+                    unread[path] = str(err)
+                    problem: GatewayError | None = err
+                    if isinstance(err, GatewayNoAnswerError):
+                        silent.append(entry)
+                    text = tr("no answer")
+                else:
+                    del unread[path]
+                    problem = None
+                    text = tr("read")
+                progress(f"  [{number}/{len(again)}] {name}, {part}: {text}")
+                await pace.wait(problem)
     finally:
         errors += [{"path": path, "error": err} for path, err in unread.items()]
 

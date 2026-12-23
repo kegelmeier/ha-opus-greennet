@@ -66,10 +66,11 @@ from tests.test_config_backup import (
     PASSWORD,
     _finish,
     _gateway_backup,
+    _no_rests,
     admin,
 )
 
-__all__ = ["admin"]
+__all__ = ["_no_rests", "admin"]
 
 type Say = Callable[[str], None]
 

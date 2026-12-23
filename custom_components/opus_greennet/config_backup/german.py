@@ -50,6 +50,13 @@ GERMAN: dict[str, str] = {
     ),
     "  [{number}/{count}] {name}: {count_2} parts read": "  [{number}/{count}] {name}: {count_2} Teile gelesen",
     "Asking once more for {count} parts.": "Noch einmal werden {count} Teile abgefragt.",
+    (
+        "{count} parts are still missing. Waiting {seconds} s, then attempt "
+        "{attempt} of {rounds}."
+    ): (
+        "{count} Teile fehlen noch. {seconds} s Pause, dann Versuch {attempt} von "
+        "{rounds}."
+    ),
     "no answer": "keine Antwort",
     "read": "gelesen",
     "Calendars of {count} heating zones read.": "Kalender von {count} Heizzonen gelesen.",

@@ -16,8 +16,8 @@ German users, English for everyone else.
 **Back up gateway** only reads. It saves names, rooms, profiles, settings, link
 tables and device keys. **Thorough backup** also asks every actuator by radio,
 one after the other, and reads repeater modes and heating calendars. What an
-actuator did not answer is asked once more at the end, and listed as an error if
-that fails as well.
+actuator did not answer is asked again at the end, up to three times with half a
+minute in between, and listed as an error if that fails as well.
 
 After four failed reads in a row the page waits 10 seconds and checks that the gateway
 still answers. If the gateway leaves a read without any answer for 45 seconds, the page
