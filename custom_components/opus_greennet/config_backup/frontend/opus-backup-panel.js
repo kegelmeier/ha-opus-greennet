@@ -240,6 +240,7 @@ const STYLE = `
   dialog ol { padding-left: 20px; display: grid; gap: 6px; }
   @media (max-width: 600px) {
     main { padding: 16px 12px 40px; gap: 14px; } .card { padding: 18px; border-radius: 18px; }
+    .item .open { flex-wrap: wrap; } .item .tight { flex: 1 1 150px; } .item .tag { margin-left: 56px; }
   }
 `;
 
@@ -721,7 +722,7 @@ class OpusBackupPanel extends HTMLElement {
   }
 
   _delete(backup) {
-    this._confirm(t("Delete the backup?"), [`${made(backup)}, ${firmware(backup)}`,
+    this._confirm(t("Delete the backup?"), [`${made(backup)}, ${firmware(backup, this._selected === backup.id && this._opened)}`,
       t("This cannot be undone.")], t("Delete"), () => this._run(async () => {
       await this._ws("delete", { backup_id: backup.id });
       if (this._selected === backup.id) this._go();

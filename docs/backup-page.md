@@ -44,8 +44,9 @@ The last line of the log is the result:
 For a backup without radio reads the result only says whether the gateway delivered
 everything.
 
-The log and the opened backup name devices and rooms as in Home Assistant, and as on
-the gateway where Home Assistant does not know them.
+The log names devices and rooms as in Home Assistant, and as on the gateway where Home
+Assistant does not know them. In an opened backup the saved name and room come first,
+because they are what you set again; other ones in Home Assistant are shown beside them.
 
 After four failed reads in a row the page waits 10 seconds and checks that the gateway
 still answers. If the gateway leaves a read without any answer for 45 seconds, the page

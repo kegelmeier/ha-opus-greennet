@@ -220,12 +220,18 @@ def saved_values(
 
 
 @callback
-def async_places(hass: HomeAssistant) -> dict[str, tuple[str | None, str | None]]:
-    """Return name and area of every device in Home Assistant, by upper-case ID."""
+def async_places(
+    hass: HomeAssistant, entry_id: str | None
+) -> dict[str, tuple[str | None, str | None]]:
+    """Return name and area of every device in Home Assistant, by upper-case ID.
+
+    A device can be known to several gateways; the one of ``entry_id`` counts first.
+    """
     areas, registry = ar.async_get(hass), dr.async_get(hass)
+    entries = hass.config_entries.async_entries(DOMAIN)
     devices = [
         device
-        for entry in hass.config_entries.async_entries(DOMAIN)
+        for entry in sorted(entries, key=lambda entry: entry.entry_id == entry_id)
         for device in dr.async_entries_for_config_entry(registry, entry.entry_id)
     ]
     places: dict[str, tuple[str | None, str | None]] = {}
@@ -236,7 +242,9 @@ def async_places(hass: HomeAssistant) -> dict[str, tuple[str | None, str | None]
             if identifier[0] == DOMAIN and "_" in identifier[1]:
                 key = identifier[1].rpartition("_")[2].upper()
                 name = device.name_by_user or device.name
-                places[key] = (name, area.name if area else None)
+                # Without a name on the gateway the ID stands in for it.
+                named = name if name and name.upper() != key else None
+                places[key] = (named, area.name if area else None)
     return places
 
 

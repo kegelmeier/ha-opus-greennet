@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import pytest
+from homeassistant.config_entries import SOURCE_IGNORE, ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
@@ -116,7 +118,7 @@ async def test_devices_carry_their_name_and_area_from_home_assistant(
         identifiers={(DOMAIN, f"{gateway.eurid}_FEF00001")},
         name="Taster Tür",
     )
-    places = async_places(hass)
+    places = async_places(hass, None)
     assert places == {
         DEVICE: ("Rollo oben", "Dachbad"),
         "FEF00001": ("Taster Tür", None),
@@ -125,3 +127,59 @@ async def test_devices_carry_their_name_and_area_from_home_assistant(
     assert (shown["name"], shown["location"]) == ("Rollo Süd", "Bad")
     assert (shown["ha_name"], shown["ha_area"]) == ("Rollo oben", "Dachbad")
     assert shown["values"]["inbound"][0].startswith("Taster Tür, FEF00001")
+
+
+async def test_the_gateway_of_the_backup_names_its_devices(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """Another gateway may know the same device by another name."""
+    gateway.devices = []
+    own = await setup_bridge(hass, gateway)
+    # Ignored, so it is only registered and not set up.
+    other = ConfigEntry(
+        version=1,
+        minor_version=1,
+        domain=DOMAIN,
+        title="Other",
+        data={},
+        options={},
+        source=SOURCE_IGNORE,
+        unique_id="AABB0011",
+        discovery_keys=MappingProxyType({}),
+        subentries_data=None,
+    )
+    await hass.config_entries.async_add(other)
+    registry = dr.async_get(hass)
+    for entry, eurid, name in (
+        (own, gateway.eurid, "Rollo Bad"),
+        (other, "AABB0011", "Rollo Keller"),
+    ):
+        registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, f"{eurid}_{DEVICE}")},
+            name=name,
+        )
+    assert async_places(hass, own.entry_id)[DEVICE][0] == "Rollo Bad"
+    assert async_places(hass, other.entry_id)[DEVICE][0] == "Rollo Keller"
+
+
+async def test_an_id_does_not_count_as_a_name(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """The integration uses it for a device without a name on the gateway."""
+    gateway.devices = []
+    entry = await setup_bridge(hass, gateway)
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, f"{gateway.eurid}_{DEVICE}")},
+        name=DEVICE,
+    )
+    places = async_places(hass, entry.entry_id)
+    assert places[DEVICE] == (None, None)
+    backup = {
+        "devices": [{"deviceId": DEVICE, "location": "Bad"}],
+        "errors": [{"path": f"/devices/{DEVICE}/linkTables", "error": "502"}],
+    }
+    lines = gateway_engine.summary(backup, places)
+    (line,) = (line for line in lines if line.endswith(": 502"))
+    assert line.count(DEVICE) == 1 and "(Bad)" in line

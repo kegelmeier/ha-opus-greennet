@@ -303,7 +303,7 @@ class BackupManager:
         reader: Any = _GatewayReader(self.hass, coordinator)
 
         async def work(say: Say) -> JobResult:
-            places = async_places(self.hass)
+            places = async_places(self.hass, entry_id)
             backup = await gateway_engine.read_gateway(
                 reader, radio=radio, progress=say, places=places
             )
@@ -391,7 +391,7 @@ class BackupManager:
             for entry in self.hass.config_entries.async_entries(DOMAIN)
         ]
 
-        places = async_places(self.hass)
+        places = async_places(self.hass, source)
 
         def shown(device: SavedDevice, labels: dict[str, str]) -> dict[str, list[str]]:
             return {

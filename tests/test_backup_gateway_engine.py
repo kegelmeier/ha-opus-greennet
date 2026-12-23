@@ -46,6 +46,13 @@ def _devices() -> list[dict[str, Any]]:
     ]
 
 
+ANSWERS: dict[str, Any] = {
+    "configuration": {"parameters": [{"key": "ledColor", "value": "red"}]},
+    "linkTables": {"inbound": [], "outbound": []},
+    "repeaterState": "off",
+}
+
+
 class FakeGateway:
     """Records every read; answers like a 1.21.30 gateway."""
 
@@ -69,7 +76,8 @@ class FakeGateway:
             return _doc(devices=_devices())
         if path == "/devices/states":
             return _doc(states=[{"deviceId": ACTUATOR}])
-        return _doc(**{path.rsplit("/", 1)[-1]: {"read": True}})
+        part = path.rsplit("/", 1)[-1]
+        return _doc(**{part: ANSWERS.get(part, {"read": True})})
 
 
 async def _no_pause(_: float) -> None:
@@ -441,6 +449,29 @@ async def test_the_other_calendars_are_not_asked_after_one_without_an_answer() -
         f"/devices/{HEATZONE}/calendar"
     ]
     assert backup["calendars"] == {} and backup["interrupted"] is None
+    # Both are missing, so the result names both.
+    assert gb.report(backup)[1].count("(Heizkalender)") == 1
+    assert gb.report(backup)[1].endswith("Fenster (Heizkalender)")
+
+
+@pytest.mark.parametrize(
+    ("part", "answer"),
+    [
+        ("configuration", {"parameters": []}),
+        ("linkTables", {}),
+        ("linkTables", {"inbound": None}),
+        ("repeaterState", " "),
+    ],
+)
+async def test_an_empty_answer_does_not_pass_for_a_read(
+    part: str, answer: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stored values would be shown as if they were current."""
+    monkeypatch.setitem(ANSWERS, part, answer)
+    backup = await _run(FakeGateway(), radio=True)
+    assert part not in backup["radio_reads"][ACTUATOR]
+    assert gb.report(backup)[0] == "note"
+    assert "0 von 1 Aktoren vollständig" in "\n".join(gb.summary(backup))
 
 
 @pytest.mark.parametrize("again", [False, True])
@@ -499,7 +530,7 @@ def test_summary_has_no_ids_or_keys() -> None:
         "radio": True,
         "devices": _devices()[:2],
         "states": {"states": []},
-        "radio_reads": {ACTUATOR: {"configuration": {}, "linkTables": {}}},
+        "radio_reads": {ACTUATOR: dict.fromkeys(gb.RADIO_PARTS, {})},
         "calendars": {},
         "errors": [],
     }
@@ -658,6 +689,7 @@ async def test_an_actuator_learned_in_just_now_is_asked_for_everything(
         ({"dbm": -70.5, "lastSeen": "gestern"}, "letztes Signal -70.5 dBm"),
         ({"dbm": "laut"}, None),
         ({"dbm": True}, None),
+        ({"dbm": 0, "lastSeen": "2026-01-31T22:41:00+0100"}, None),
         ({}, None),
     ],
 )
