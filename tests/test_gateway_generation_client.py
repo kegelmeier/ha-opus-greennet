@@ -61,6 +61,8 @@ class FakeResponse:
         self._body = body.encode()
         self.content_length = len(self._body)
         self.content = self
+        # aiohttp releases the connection of a response that was read completely.
+        self.connection = None
 
     async def iter_chunked(self, size: int):
         yield self._body

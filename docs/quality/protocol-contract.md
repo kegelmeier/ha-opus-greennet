@@ -184,6 +184,14 @@ pretty-printed JSON documents back to back without delimiters
    the deletion does not. **[Code][Test]**
 5. Silent streams are reopened after 15 minutes without data (aiohttp
    `sock_read`); the reopened stream resynchronises. **[Code][Test]**
+   TCP keepalive on the stream socket (60 s idle, then 3 probes 10 s apart)
+   ends a connection that is silently dropped on the way after about 90 s; it
+   is reopened like any lost stream. A proxy that accepts the connection
+   itself or a hanging gateway process still acknowledges TCP: there the
+   15 minutes apply. Where the platform lacks the options, too.
+   **[Code][Test]** In one 30 s observation on firmware 1.21.30 the gateway
+   sent nothing between documents (longest silence 14 s) **[HW]**; whether it
+   sends anything during longer silence is not known.
 
 ## 4. Availability (A1–A3 of the former contract, adapted)
 

@@ -64,6 +64,10 @@ to the gateway open (`GET /devices/stream`):
   stream that closes within 10 seconds counts as a failed attempt, so a
   gateway that closes every connection cannot cause a reconnect loop.
   Rejected credentials are not retried; they start a re-authentication.
+- **Lost connections.** If a firewall silently drops only the stream
+  connection, the health check still succeeds. TCP keepalive notices this after
+  about 90 seconds and the stream is reopened. A stream that stays open without
+  any data is reopened after 15 minutes.
 - **Health check.** The gateway uptime is read about every 60 seconds. Entities
   become unavailable when the gateway stops answering, and the stream is
   reopened after a gateway restart.
