@@ -52,11 +52,12 @@ const GERMAN = {
   "{gateway} not connected": "{gateway} nicht verbunden",
   "Last backup {when}": "Zuletzt {when}",
   "Show all {number}": "Alle {number} anzeigen",
-  "{problems}, see the log. The rest is saved.": "{problems}, siehe Protokoll. Der Rest ist gespeichert.",
-  "problem": "Problem",
-  "problems": "Probleme",
+  "Successful. Everything is there.": "Erfolgreich. Alles ist da.",
+  "Successful, with a note. See the end of the log.": "Erfolgreich mit Hinweis. Er steht am Ende des Protokolls.",
+  "Something is missing, see the end of the log. The rest is saved.": "Es fehlt etwas, siehe Ende des Protokolls. Der Rest ist gespeichert.",
   "{name} is missing on the gateway": "{name} fehlt am Gateway",
   "{number} devices are missing on the gateway": "{number} Geräte fehlen am Gateway",
+  "in Home Assistant: {name}": "in Home Assistant: {name}",
   "Saved values": "Gesicherte Werte",
   "Settings": "Einstellungen",
   "Wireless buttons and sensors": "Funktaster und Sensoren",
@@ -888,7 +889,7 @@ class OpusBackupPanel extends HTMLElement {
 
   _jobHead(job, tone, name, text, ...actions) {
     const [running, done, failed] = JOBS[job.kind] || [job.kind, job.kind, job.kind];
-    const title = job.result?.partial ? t("Backup incomplete") : t({ running, done, failed }[job.state]);
+    const title = job.result?.outcome === "incomplete" ? t("Backup incomplete") : t({ running, done, failed }[job.state]);
     return el("div", { className: "head" }, badge(name, tone, true),
       el("div", { className: "tight" }, el("h2", {}, title), text && el("p", { className: "muted" }, text)), ...actions);
   }
@@ -912,9 +913,12 @@ class OpusBackupPanel extends HTMLElement {
       parts = [this._jobHead(job, "warn", "mdi:alert",
         t("The gateway stopped answering. What was read until then is saved. Please back up again later."), close), this._log(job)];
     }
-    if (!parts && job.kind === "gateway_create" && job.result.errors) {
-      parts = [this._jobHead(job, "warn", "mdi:alert",
-        t("{problems}, see the log. The rest is saved.", { problems: count(job.result.errors, "problem", "problems") }), close), this._log(job)];
+    if (!parts && job.kind === "gateway_create") {
+      const { outcome } = job.result;
+      parts = [outcome === "incomplete"
+        ? this._jobHead(job, "warn", "mdi:alert", t("Something is missing, see the end of the log. The rest is saved."), close)
+        : this._jobHead(job, "good", "mdi:check", t(outcome === "note" ? "Successful, with a note. See the end of the log." : "Successful. Everything is there."), close),
+      this._log(job)];
     }
     parts = parts || [this._jobHead(job, "good", "mdi:check", null, close), this._log(job)];
     return el("section", { className: "card stack" }, ...parts);
@@ -983,7 +987,9 @@ class OpusBackupPanel extends HTMLElement {
   _device(device, missing) {
     // Links are wireless buttons and sensors. The rocker on the device itself is
     // part of its settings, so "0" would only confuse.
-    const facts = [device.location,
+    // Name and room as saved come first: they are what is set again by hand.
+    const here = [device.ha_name !== device.name && device.ha_name, device.ha_area !== device.location && device.ha_area].filter(Boolean);
+    const facts = [device.location, here.length > 0 && t("in Home Assistant: {name}", { name: here.join(", ") }),
       device.parameters > 0 && count(device.parameters, "setting", "settings"),
       device.links > 0 && count(device.links, "wireless button or sensor", "wireless buttons or sensors"), device.id];
     const row = el("div", { className: "device" },
@@ -991,7 +997,7 @@ class OpusBackupPanel extends HTMLElement {
         el("span", { className: "muted" }, facts.filter(Boolean).join(" · "))),
       missing && el("span", { className: "tag" }, t("missing")));
     const box = el("div", {}, row, ...device.notes.map((note) => el("p", { className: "muted" }, note)), this._values(device));
-    box.dataset.text = `${device.name || ""} ${device.location || ""} ${device.id}`.toLowerCase();
+    box.dataset.text = [device.name, device.location, ...here, device.id].filter(Boolean).join(" ").toLowerCase();
     return box;
   }
 

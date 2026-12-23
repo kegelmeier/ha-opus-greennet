@@ -14,6 +14,8 @@ from homeassistant.auth import auth_manager_from_config
 from homeassistant.auth.models import User
 from homeassistant.components.frontend import DATA_PANELS, async_panel_exists
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 
 from custom_components.opus_greennet.config_backup import (
@@ -27,11 +29,12 @@ from custom_components.opus_greennet.config_backup.manager import (
     BackupManager,
     JobError,
 )
+from custom_components.opus_greennet.config_backup.saved_device import async_places
 from custom_components.opus_greennet.config_backup.store import (
     BackupFileError,
     BackupStore,
 )
-from custom_components.opus_greennet.const import CONF_ALLOW_SETTING_WRITES
+from custom_components.opus_greennet.const import CONF_ALLOW_SETTING_WRITES, DOMAIN
 from tests.fake_gateway import FakeGateway, device_object
 from tests.ha_helpers import configure_bridge, setup_bridge
 
@@ -227,6 +230,8 @@ async def test_gateway_backup_is_encrypted_and_only_reads(
             "id": DEVICE,
             "name": "Licht",
             "location": "Bad",
+            "ha_name": "Licht",
+            "ha_area": None,
             "eep": "D2-01-0E",
             "parameters": 0,
             "links": 0,
@@ -290,6 +295,32 @@ async def _gateway_backup(
     gateway.devices.clear()
     gateway.requests.clear()
     return manager, entry.entry_id, job["result"]["backup_id"]
+
+
+async def test_devices_carry_their_name_and_area_from_home_assistant(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """In the opened backup; the gateway itself is not among them, its ID is secret."""
+    manager, entry_id, backup_id = await _gateway_backup(hass, gateway)
+    registry = dr.async_get(hass)
+    device = registry.async_get_device({(DOMAIN, f"{gateway.eurid}_{DEVICE}")})
+    assert device is not None
+    area = ar.async_get(hass).async_create("Dachbad")
+    registry.async_update_device(device.id, name_by_user="Rollo oben", area_id=area.id)
+    registry.async_get_or_create(
+        config_entry_id=entry_id,
+        identifiers={(DOMAIN, f"{gateway.eurid}_FEF00001")},
+        name="Taster Tür",
+    )
+    places = async_places(hass)
+    assert places == {
+        DEVICE: ("Rollo oben", "Dachbad"),
+        "FEF00001": ("Taster Tür", None),
+    }
+    shown = (await manager.async_gateway_show(backup_id, PASSWORD))["devices"][0]
+    assert (shown["name"], shown["location"]) == ("Rollo Süd", "Bad")
+    assert (shown["ha_name"], shown["ha_area"]) == ("Rollo oben", "Dachbad")
+    assert shown["values"]["inbound"][0].startswith("Taster Tür, FEF00001")
 
 
 async def test_gateway_backup_opens_while_the_gateway_is_off(

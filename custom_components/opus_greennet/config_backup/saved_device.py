@@ -6,7 +6,11 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..const import KEY_CHANNEL
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
+
+from ..const import DOMAIN, KEY_CHANNEL
 from ..coordinator import OpusGreenNetCoordinator
 from ..protocol import MASKED_GATEWAY_ID, metadata_text
 from .gateway_engine import (
@@ -180,8 +184,10 @@ def value_text(value: Any) -> str:
     return str(value).lower() if isinstance(value, bool) else str(value)
 
 
-def describe_link(link: Link) -> str:
-    """Name everything that a link consists of."""
+def describe_link(link: Link, labels: Mapping[str, str] | None = None) -> str:
+    """Name everything that a link consists of, the linked device first."""
+    label = (labels or {}).get(link["deviceId"].upper())
+    name = f"{label}, {link['deviceId']}" if label else link["deviceId"]
     parts = [str(link["eep"])] if "eep" in link else []
     if "channel" in link:
         parts.append(tr("channel {channel}", channel=link["channel"]))
@@ -191,10 +197,12 @@ def describe_link(link: Link) -> str:
         else f"{key} = {value_text(value)}"
         for key, value in link_parameters(link).items()
     )
-    return f"{link['deviceId']} ({', '.join(parts)})" if parts else link["deviceId"]
+    return f"{name} ({', '.join(parts)})" if parts else name
 
 
-def saved_values(device: SavedDevice) -> dict[str, list[str]]:
+def saved_values(
+    device: SavedDevice, labels: Mapping[str, str] | None = None
+) -> dict[str, list[str]]:
     """Return settings and links as text, for setting them by hand."""
     settings = [
         f"{parameter_name(key)}: {value_text(value)}"
@@ -206,9 +214,30 @@ def saved_values(device: SavedDevice) -> dict[str, list[str]]:
         settings.append(tr("Repeater: {state}", state=device.repeater))
     return {
         "settings": settings,
-        "inbound": [describe_link(link) for link in device.links["inbound"]],
-        "outbound": [describe_link(link) for link in device.links["outbound"]],
+        "inbound": [describe_link(link, labels) for link in device.links["inbound"]],
+        "outbound": [describe_link(link, labels) for link in device.links["outbound"]],
     }
+
+
+@callback
+def async_places(hass: HomeAssistant) -> dict[str, tuple[str | None, str | None]]:
+    """Return name and area of every device in Home Assistant, by upper-case ID."""
+    areas, registry = ar.async_get(hass), dr.async_get(hass)
+    devices = [
+        device
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        for device in dr.async_entries_for_config_entry(registry, entry.entry_id)
+    ]
+    places: dict[str, tuple[str | None, str | None]] = {}
+    for device in devices:
+        area = areas.async_get_area(device.area_id) if device.area_id else None
+        for identifier in device.identifiers:
+            # The gateway itself has no underscore; its ID must not be shown.
+            if identifier[0] == DOMAIN and "_" in identifier[1]:
+                key = identifier[1].rpartition("_")[2].upper()
+                name = device.name_by_user or device.name
+                places[key] = (name, area.name if area else None)
+    return places
 
 
 async def async_present_devices(

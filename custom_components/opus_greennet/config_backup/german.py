@@ -85,8 +85,33 @@ GERMAN: dict[str, str] = {
     "links": "Verknüpfungen",
     "links (time unknown)": "Verknüpfungen (Stand unbekannt)",
     "repeater mode": "Repeater",
+    "heating calendar": "Heizkalender",
     "repeater mode (time unknown)": "Repeater (Stand unbekannt)",
     "Not read by radio, the backup holds what the gateway had stored: {parts}": "Per Funk nicht gelesen, gesichert ist der Stand aus dem Speicher des Gateways: {parts}",
+    "Result: incomplete. The gateway stopped answering during the backup.": "Ergebnis: Unvollständig. Das Gateway hat während der Sicherung nicht mehr geantwortet.",
+    "Result: incomplete. Missing: {parts}": "Ergebnis: Unvollständig. Es fehlt: {parts}",
+    (
+        "Result: successful, with a note. Everything is there, but for these actuators "
+        "stored values are older than 24 hours or of unknown age: {names}"
+    ): (
+        "Ergebnis: Erfolgreich mit Hinweis. Alles ist da, aber bei diesen Aktoren sind "
+        "gespeicherte Werte älter als 24 Stunden oder ihr Alter ist unbekannt: {names}"
+    ),
+    (
+        "Result: successful, with a note. Entries of the gateway without a valid device "
+        "ID were left out."
+    ): (
+        "Ergebnis: Erfolgreich mit Hinweis. Einträge des Gateways ohne gültige "
+        "Geräte-ID wurden ausgelassen."
+    ),
+    (
+        "Result: successful. Everything is there, for {count} actuators partly from "
+        "what the gateway had stored within the last 24 hours."
+    ): (
+        "Ergebnis: Erfolgreich. Alles ist da, bei {count} Aktoren teilweise aus dem "
+        "Speicher des Gateways, höchstens 24 Stunden alt."
+    ),
+    "Result: successful. Everything is there.": "Ergebnis: Erfolgreich. Alles ist da.",
     "last signal {dbm} dBm": "letztes Signal {dbm} dBm",
     "last signal {dbm} dBm ({time})": "letztes Signal {dbm} dBm ({time})",
     "Reception: {signal}": "Empfang: {signal}",

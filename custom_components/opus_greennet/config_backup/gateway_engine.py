@@ -25,9 +25,9 @@ import asyncio
 import json
 import re
 from collections import Counter
-from collections.abc import Awaitable, Callable, Mapping
-from datetime import UTC, datetime
-from typing import Any, Protocol
+from collections.abc import Awaitable, Callable, Iterator, Mapping
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal, Protocol
 from urllib.parse import quote
 
 from ..api import RECOM_TIMEOUT, REQUEST_TIMEOUT
@@ -40,6 +40,11 @@ DEVICE_ID_RE = re.compile(r"^[0-9A-Fa-f]{8}$")
 RADIO_PARTS = ("configuration", "linkTables", "repeaterState")
 # The gateway's own time, for example 2026-01-31T21:12:07.267+0100.
 STORED_TIME_RE = re.compile(r"(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})", re.ASCII)
+
+# The gateway reads its actuators once every night. Stored settings up to this age
+# count as current; the hour is for clocks that differ.
+STORED_MAX_AGE = timedelta(hours=24)
+CLOCK_TOLERANCE = timedelta(hours=1)
 
 # Seconds between two radio reads.
 READ_PAUSE = 0.2
@@ -191,6 +196,9 @@ def _with_content(document: Any, key: str | None = None) -> Any:
 
 
 Progress = Callable[[str], None]
+# Name and room of a device in Home Assistant, by upper-case device ID.
+type Places = Mapping[str, tuple[str | None, str | None]]
+type Outcome = Literal["successful", "note", "incomplete"]
 
 
 async def read_gateway(
@@ -199,6 +207,7 @@ async def read_gateway(
     radio: bool,
     progress: Progress = print,
     pause: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    places: Places | None = None,
 ) -> dict[str, Any]:
     """Read everything the gateway offers; radio reads only with ``radio``."""
     errors: list[dict[str, str]] = []
@@ -230,7 +239,10 @@ async def read_gateway(
             errors.append({"path": "/devices/states", "error": str(err)})
         if radio:
             pace = _Pace(client, progress, pause, check=info is not None)
-            await _read_actuators(client, actuators, radio_data, errors, progress, pace)
+            labels = {did: device_label(d, places) for did, d in actuators.items()}
+            await _read_actuators(
+                client, actuators, labels, radio_data, errors, progress, pace
+            )
             await _read_calendars(client, calendars, errors, progress)
     except GatewayOfflineError as err:
         # Every further request would fail as well, and it may be restarting.
@@ -323,6 +335,7 @@ def _is_in(entry: dict[str, Any], entries: list[dict[str, Any]]) -> bool:
 async def _read_actuators(
     client: GatewayReader,
     actuators: Mapping[str, dict[str, Any]],
+    labels: Mapping[str, str],
     radio_data: dict[str, dict[str, Any]],
     errors: list[dict[str, str]],
     progress: Progress,
@@ -344,7 +357,7 @@ async def _read_actuators(
         for number, (did, device) in enumerate(actuators.items(), start=1):
             # Ask with the ID exactly as the gateway writes it.
             raw_id = quote(str(device["deviceId"]))
-            name = str(device.get("friendlyId") or did)
+            name = labels[did]
             entry = radio_data[did]
             for part in _radio_parts(device):
                 path = f"/devices/{raw_id}/{part}"
@@ -418,8 +431,8 @@ async def _read_actuators(
                 if _is_in(entry, silent):
                     continue
                 if _is_in(entry, missed):
-                    text = tr("skipped")
-                    progress(f"  [{number}/{len(queue)}] {name}, {part}: {text}")
+                    text = f"{_part_name(part)}: {tr('skipped')}"
+                    progress(f"  [{number}/{len(queue)}] {name}, {text}")
                     continue
                 try:
                     entry[part] = _with_content(
@@ -440,7 +453,9 @@ async def _read_actuators(
                     answered.append(entry)
                     problem = None
                     text = tr("read")
-                progress(f"  [{number}/{len(queue)}] {name}, {part}: {text}")
+                progress(
+                    f"  [{number}/{len(queue)}] {name}, {_part_name(part)}: {text}"
+                )
                 # After the last one a rest follows anyway, or nothing is left to ask.
                 more = any(
                     not _is_in(item[2], silent + missed) for _, item in queue[number:]
@@ -485,6 +500,28 @@ async def _read_calendars(
 # --------------------------------------------------------------------------
 
 
+def place_text(name: str | None, room: str | None) -> str | None:
+    """Return a name with its room, None without a name."""
+    return f"{name} ({room})" if name and room else name
+
+
+def device_label(device: Mapping[str, Any], places: Places | None = None) -> str:
+    """Name a device and its room for the log, first as in Home Assistant."""
+    did = device_id(device) or "?"
+    name, room = (places or {}).get(did, (None, None))
+    name = name or str(device.get("friendlyId") or did)
+    return place_text(name, room or as_text(device.get("location"))) or did
+
+
+def _error_text(error: Mapping[str, Any], labels: Mapping[str, str]) -> str:
+    """Return one line for an error; a device ID alone says little."""
+    path = str(error.get("path"))
+    parts = path.strip("/").split("/")
+    if len(parts) == 3 and (label := labels.get(parts[1].upper())):
+        path = f"{label}, {parts[1]}, {_part_name(parts[2])}"
+    return f"{path}: {error.get('error')}"
+
+
 def _time_text(value: Any) -> str | None:
     """Return date and time as the gateway wrote them, without the seconds."""
     time = STORED_TIME_RE.match(as_text(value) or "")
@@ -523,58 +560,153 @@ def _stored_text(device: Mapping[str, Any], part: str) -> str | None:
     return tr("settings (time unknown)")
 
 
+def _gaps(
+    backup: Mapping[str, Any],
+) -> Iterator[tuple[str, dict[str, Any], list[str], list[str]]]:
+    """Yield ID, device, stored and missing parts of what the radio did not read."""
+    reads = as_object(backup.get("radio_reads"))
+    seen: set[str] = set()
+    for device in as_objects(backup.get("devices")):
+        did = device_id(device)
+        if did is None or did not in reads or did in seen:
+            continue
+        seen.add(did)
+        gaps = [p for p in _radio_parts(device) if p not in as_object(reads[did])]
+        stored = [part for part in gaps if _stored_text(device, part)]
+        missing = [part for part in gaps if part not in stored]
+        if gaps:
+            yield did, device, stored, missing
+
+
+def _part_name(part: str) -> str:
+    """Name a part for the log."""
+    names = {
+        "configuration": tr("settings"),
+        "linkTables": tr("links"),
+        "repeaterState": tr("repeater mode"),
+        "calendar": tr("heating calendar"),
+    }
+    return names.get(part, part)
+
+
 def stored_notes(backup: Mapping[str, Any]) -> dict[str, list[str]]:
     """Say for each actuator that was not read completely what fills the gap.
 
     By upper-case device ID. Those read completely, and all devices of a backup
     without radio reads, are left out.
     """
-    names = {
-        "configuration": tr("settings"),
-        "linkTables": tr("links"),
-        "repeaterState": tr("repeater mode"),
-    }
-    reads = as_object(backup.get("radio_reads"))
     notes: dict[str, list[str]] = {}
-    for device in as_objects(backup.get("devices")):
-        did = device_id(device)
-        if did is None or did not in reads or did in notes:
-            continue
-        read = as_object(reads[did])
-        stored: list[str] = []
-        missing: list[str] = []
-        for part in _radio_parts(device):
-            if part in read:
-                continue
-            if text := _stored_text(device, part):
-                stored.append(text)
-            else:
-                missing.append(names[part])
+    for did, device, stored, missing in _gaps(backup):
         lines = []
         if stored:
+            texts = [_stored_text(device, part) or "" for part in stored]
             lines.append(
                 tr(
                     "Not read by radio, the backup holds what the gateway had "
                     "stored: {parts}",
-                    parts=", ".join(stored),
+                    parts=", ".join(texts),
                 )
             )
         if missing:
             lines.append(
                 tr(
                     "Missing, the gateway had not stored it either: {parts}",
-                    parts=", ".join(missing),
+                    parts=", ".join(map(_part_name, missing)),
                 )
             )
-        if lines:
-            if signal := _signal_text(device):
-                lines.append(tr("Reception: {signal}", signal=signal))
-            notes[did] = lines
+        if signal := _signal_text(device):
+            lines.append(tr("Reception: {signal}", signal=signal))
+        notes[did] = lines
     return notes
 
 
-def summary(backup: dict[str, Any]) -> list[str]:
-    """Describe a backup in a few lines, without IDs or keys."""
+def _is_current(device: Mapping[str, Any], part: str, created: Any) -> bool:
+    """Tell whether a stored part is known to be recent; only settings have a time."""
+    block = as_object(device.get(part)) if part == "configuration" else {}
+    try:
+        age = datetime.fromisoformat(created) - datetime.fromisoformat(
+            block["lastUpdateTime"]
+        )
+    except LookupError, TypeError, ValueError, OverflowError:
+        return False
+    return -CLOCK_TOLERANCE <= age <= STORED_MAX_AGE
+
+
+def _labels(backup: Mapping[str, Any], places: Places | None) -> dict[str, str]:
+    """Return the label of every device of a backup by its ID."""
+    return {
+        did: device_label(device, places)
+        for device in as_objects(backup.get("devices"))
+        if (did := device_id(device))
+    }
+
+
+def report(
+    backup: Mapping[str, Any], places: Places | None = None
+) -> tuple[Outcome, str]:
+    """Say in one line whether the backup holds everything.
+
+    A plain backup only holds what the gateway had stored, so its age says nothing
+    about whether it worked.
+    """
+    if backup.get("interrupted"):
+        return "incomplete", tr(
+            "Result: incomplete. The gateway stopped answering during the backup."
+        )
+    lost: list[str] = []
+    old: list[str] = []
+    recent = 0
+    for _, device, stored, missing in _gaps(backup):
+        name = device_label(device, places)
+        if missing:
+            lost.append(f"{name} ({', '.join(map(_part_name, missing))})")
+        elif all(_is_current(device, part, backup.get("created")) for part in stored):
+            recent += 1
+        else:
+            old.append(name)
+    labels = _labels(backup, places)
+    left_out = False
+    for error in as_objects(backup.get("errors")):
+        path = str(error.get("path"))
+        part = path.rpartition("/")[2]
+        did = path.strip("/").partition("/")[2].partition("/")[0].upper()
+        if path == "/devices":
+            # Entries without a valid ID; the list itself was read.
+            left_out = True
+        elif part not in RADIO_PARTS:
+            lost.append(
+                path
+                if (label := labels.get(did)) is None
+                else f"{label} ({_part_name(part)})"
+            )
+    if lost:
+        return "incomplete", tr(
+            "Result: incomplete. Missing: {parts}", parts=", ".join(lost)
+        )
+    if old:
+        return "note", tr(
+            "Result: successful, with a note. Everything is there, but for these "
+            "actuators stored values are older than 24 hours or of unknown age: "
+            "{names}",
+            names=", ".join(old),
+        )
+    if left_out:
+        return "note", tr(
+            "Result: successful, with a note. Entries of the gateway without a valid "
+            "device ID were left out."
+        )
+    if recent:
+        return "successful", tr(
+            "Result: successful. Everything is there, for {count} actuators partly "
+            "from what the gateway had stored within the last 24 hours.",
+            count=recent,
+        )
+    return "successful", tr("Result: successful. Everything is there.")
+
+
+def summary(backup: dict[str, Any], places: Places | None = None) -> list[str]:
+    """Describe a backup in a few lines, without keys."""
+    labels = _labels(backup, places)
     devices = backup.get("devices") or []
     eeps: Counter[str] = Counter()
     for device in devices:
@@ -613,9 +745,8 @@ def summary(backup: dict[str, Any]) -> list[str]:
                 count=len(reads),
             )
         )
-        device_names = {device_id(d): d.get("friendlyId") or "?" for d in devices}
         lines.extend(
-            f"  {device_names[did]}: {note}"
+            f"  {labels[did]}: {note}"
             for did, notes in stored_notes(backup).items()
             for note in notes
         )
@@ -632,5 +763,6 @@ def summary(backup: dict[str, Any]) -> list[str]:
         )
     errors = backup.get("errors") or []
     lines.append(tr("Errors: {count}", count=len(errors)))
-    lines.extend(f"  {e.get('path')}: {e.get('error')}" for e in errors)
+    lines.extend(f"  {_error_text(error, labels)}" for error in errors)
+    lines.append(report(backup, places)[1])
     return lines

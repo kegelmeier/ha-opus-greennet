@@ -31,6 +31,7 @@ from . import gateway_engine
 from .errors import async_error_text
 from .saved_device import (
     SavedDevice,
+    async_places,
     async_present_devices,
     saved_devices,
     saved_values,
@@ -301,8 +302,9 @@ class BackupManager:
         reader: Any = _GatewayReader(self.hass, coordinator)
 
         async def work(say: Say) -> JobResult:
+            places = async_places(self.hass)
             backup = await gateway_engine.read_gateway(
-                reader, radio=radio, progress=say
+                reader, radio=radio, progress=say, places=places
             )
             # Also known when the gateway did not deliver its own information.
             backup["eurid"] = coordinator.eag_id
@@ -316,13 +318,14 @@ class BackupManager:
                 )
 
             backup_id = await self.async_executor(save)
-            summary = gateway_engine.summary(backup)
+            summary = gateway_engine.summary(backup, places)
             for line in summary:
                 say(line)
             return {
                 "backup_id": backup_id,
                 "errors": len(backup["errors"]),
                 "partial": partial,
+                "outcome": gateway_engine.report(backup)[0],
             }
 
         return self._start("gateway_create", work)
@@ -386,23 +389,36 @@ class BackupManager:
             for entry in self.hass.config_entries.async_entries(DOMAIN)
         ]
 
-        def shown(device: SavedDevice) -> dict[str, list[str]]:
+        places = async_places(self.hass)
+
+        def shown(device: SavedDevice, labels: dict[str, str]) -> dict[str, list[str]]:
             return {
                 kind: [mask_gateway_identifiers(line, *gateways) for line in lines]
-                for kind, lines in saved_values(device).items()
+                for kind, lines in saved_values(device, labels).items()
             }
 
         def show() -> dict[str, Any]:
-            saved = {
-                key: (device, shown(device))
-                for key, device in saved_devices(backup).items()
+            found = saved_devices(backup)
+            # A button may only be known here, a deleted device only in the backup.
+            labels = {
+                key: label
+                for key, place in places.items()
+                if (label := gateway_engine.place_text(*place))
             }
+            labels = {
+                key: label
+                for key, device in found.items()
+                if (label := gateway_engine.place_text(device.name, device.location))
+            } | labels
+            saved = {key: (d, shown(d, labels)) for key, d in found.items()}
             notes = gateway_engine.stored_notes(backup)
             devices = [
                 {
                     "id": device.device_id,
                     "name": device.name,
                     "location": device.location,
+                    "ha_name": places.get(key, (None, None))[0],
+                    "ha_area": places.get(key, (None, None))[1],
                     "eep": device.eep,
                     "parameters": len(values["settings"]),
                     "links": len(device.links["inbound"]),
@@ -417,7 +433,7 @@ class BackupManager:
                 for key, (device, values) in saved.items()
             ]
             return {
-                "summary": gateway_engine.summary(backup),
+                "summary": gateway_engine.summary(backup, places),
                 "devices": devices,
                 "compared": [e for e, ids in present.items() if ids is not None],
                 "unreachable": [e for e, ids in present.items() if ids is None],

@@ -535,6 +535,7 @@ async def test_a_backup_ends_when_the_gateway_goes_offline(
     jobs.async_gateway_create(entry.entry_id, PASSWORD, radio=True)
     job = await _finish(jobs)
     assert job["state"] == "done" and job["result"]["partial"] is True
+    assert job["result"]["outcome"] == "incomplete"
     assert not any("0000AA02" in path or path == lost for path in after)
     text = "\n".join(job["lines"])
     assert "The gateway stopped answering" in text and "Asking once more" not in text
@@ -562,6 +563,8 @@ async def test_one_device_without_an_answer_does_not_end_the_backup(
     jobs.async_gateway_create(entry.entry_id, PASSWORD, radio=True)
     job = await _finish(jobs)
     assert job["result"]["partial"] is False and job["result"]["errors"] == 1
+    # Its links are what the gateway had stored, and that has no time.
+    assert job["result"]["outcome"] == "note"
     assert len(gateway.requests_to("GET", lost)) == 1
     assert "Radio readout: 1 of 2 actuators complete" in job["lines"]
     assert (await jobs.async_info())["backups"][0]["partial"] is False
@@ -865,7 +868,7 @@ def test_the_summary_lists_every_error() -> None:
     """The page counts them all, so the log has to show them all."""
     errors = [{"path": f"/devices/{number}", "error": "x"} for number in range(30)]
     lines = gateway_engine.summary({"devices": [], "errors": errors})
-    assert lines[-31:] == ["Errors: 30", *(f"  /devices/{n}: x" for n in range(30))]
+    assert lines[-32:-1] == ["Errors: 30", *(f"  /devices/{n}: x" for n in range(30))]
 
 
 def test_the_summary_tells_a_plain_backup_from_a_full_one() -> None:
@@ -874,7 +877,8 @@ def test_the_summary_tells_a_plain_backup_from_a_full_one() -> None:
     lines = gateway_engine.summary({"devices": [], "radio": False, "errors": errors})
     assert "Radio readout: not done (gateway cache only)" in lines
     assert "States: no" in lines
-    assert lines[-2:] == ["Errors: 1", "  /devices/states: down"]
+    assert lines[-3:-1] == ["Errors: 1", "  /devices/states: down"]
+    assert lines[-1] == "Result: incomplete. Missing: /devices/states"
 
 
 def test_the_summary_survives_odd_devices() -> None:
