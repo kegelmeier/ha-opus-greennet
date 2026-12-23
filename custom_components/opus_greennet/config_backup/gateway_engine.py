@@ -336,7 +336,10 @@ async def _read_actuators(
         again = failed if any(radio_data.values()) else {}
         if again:
             progress(tr("Asking once more for {count} parts.", count=len(again)))
+        silent: list[dict[str, Any]] = []
         for number, (path, (name, part, entry)) in enumerate(again.items(), start=1):
+            if any(entry is left_alone for left_alone in silent):
+                continue
             try:
                 entry[part] = _with_content(
                     await client.get(path, timeout=RECOM_TIMEOUT), part
@@ -344,6 +347,8 @@ async def _read_actuators(
             except GatewayError as err:
                 unread[path] = str(err)
                 problem: GatewayError | None = err
+                if isinstance(err, GatewayNoAnswerError):
+                    silent.append(entry)
                 text = tr("no answer")
             else:
                 del unread[path]

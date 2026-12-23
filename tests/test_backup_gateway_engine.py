@@ -324,6 +324,25 @@ async def test_the_backup_ends_at_the_second_read_without_an_answer(
     assert [error["path"] for error in backup["errors"]] == [first, second]
 
 
+async def test_in_the_second_attempt_a_silent_device_is_left_alone_too() -> None:
+    """Two of its parts without an answer are one device, not two."""
+    paths = [f"/devices/{MANY[1]}/{part}" for part in gb.RADIO_PARTS]
+
+    class Silent(ManyActuators):
+        async def get(
+            self, path: str, *, timeout: float = 15.0, query: str = ""
+        ) -> Any:
+            if path in paths and path in self.requests:
+                self.silent.add(path)
+            return await super().get(path, timeout=timeout, query=query)
+
+    gw = Silent(once=set(paths))
+    backup, waits, _ = await _paced(gw)
+    assert [gw.requests.count(path) for path in paths] == [2, 1, 1]
+    assert waits.count(gb.NO_ANSWER_REST) == 1 and backup["interrupted"] is None
+    assert [error["path"] for error in backup["errors"]] == paths
+
+
 async def test_failed_device_list_aborts() -> None:
     with pytest.raises(gb.GatewayError, match="/devices"):
         await _run(FakeGateway(fail={"/devices"}), radio=False)
