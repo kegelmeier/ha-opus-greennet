@@ -112,7 +112,9 @@ async def test_the_page_saves_shows_and_deletes(
         shown = await call("gateway_show", backup_id=backup_id, password=PASSWORD)
         assert [d["name"] for d in shown["result"]["devices"]] == ["Before"]
         info = (await call("info"))["result"]
-        assert [g["loaded"] for g in info["gateways"]] == [True]
+        assert [(g["loaded"], g["available"]) for g in info["gateways"]] == [
+            (True, True)
+        ]
         assert [b["id"] for b in info["backups"]] == [backup_id]
         wrong = await call("gateway_show", backup_id=backup_id, password="x" * 12)
         assert "Wrong password" in wrong["error"]["message"]
@@ -141,8 +143,9 @@ async def test_the_page_follows_a_job_without_repeating_lines(
 
     browser = await login(admin)
     async with browser.connect() as call:
-        # Nothing has run yet: only the confirmation arrives, and the job later.
+        # Nothing has run yet: the page is told so, and the job comes later.
         assert (await call("subscribe"))["type"] == "result"
+        assert (await call())["event"] is None
         job_id = manager._start("create", work)
         event = (await call())["event"]
         assert (event["id"], event["state"]) == (job_id, "running")
@@ -187,6 +190,12 @@ async def test_a_backup_file_can_be_taken_out_and_put_back(
         assert response.headers["Cache-Control"] == "no-store"
         assert response.headers["X-Content-Type-Options"] == "nosniff"
 
+    # The name tells when an uploaded backup was made.
+    named = f"{url}?name=opus-gateway-20250102-030405-abcd.ogwp"
+    async with browser.session.post(named, data=data, headers=headers) as response:
+        old_id = (await response.json())["backup_id"]
+    assert old_id.startswith("gateway-20250102-030405-")
+
     for language, message in (("en", "no longer exists"), ("de", "nicht mehr")):
         async with browser.session.get(
             f"{url}/{UNKNOWN_ID}?language={language}", headers=headers
@@ -200,7 +209,7 @@ async def test_a_backup_file_can_be_taken_out_and_put_back(
     async with browser.session.post(url, data=data, headers=headers) as response:
         assert response.status == 413
         assert "too large" in (await response.json())["message"]
-    assert [b["id"] for b in manager.store.describe_all()] == [backup_id]
+    assert [b["id"] for b in manager.store.describe_all()] == [backup_id, old_id]
 
 
 async def test_only_administrators_reach_the_backups(

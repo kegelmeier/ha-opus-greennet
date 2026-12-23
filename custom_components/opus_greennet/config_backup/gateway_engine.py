@@ -21,18 +21,16 @@ import asyncio
 import json
 import re
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any, Protocol
 from urllib.parse import quote
 
+from ..api import RECOM_TIMEOUT, REQUEST_TIMEOUT
 from .texts import tr
 
 FORMAT_NAME = "opus-gateway-backup"
 FORMAT_VERSION = 1
-
-REQUEST_TIMEOUT = 15.0
-RADIO_TIMEOUT = 45.0
 
 DEVICE_ID_RE = re.compile(r"^[0-9A-Fa-f]{8}$")
 RADIO_PARTS = ("configuration", "linkTables", "repeaterState")
@@ -68,6 +66,27 @@ def decode_backup(data: bytes) -> dict[str, Any]:
 # --------------------------------------------------------------------------
 
 
+def as_object(value: Any) -> dict[str, Any]:
+    """Return an object of the gateway, or an empty one."""
+    return value if isinstance(value, dict) else {}
+
+
+def as_objects(value: Any) -> list[dict[str, Any]]:
+    """Return the objects in a list; anything else is left out."""
+    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
+
+
+def as_text(value: Any) -> str | None:
+    """Return a text without outer spaces, or None if there is none."""
+    return value.strip() or None if isinstance(value, str) else None
+
+
+def first_eep(device: Mapping[str, Any]) -> str | None:
+    """Return the profile a device is learned in with."""
+    eeps = as_objects(device.get("eeps"))
+    return as_text(eeps[0].get("eep")) if eeps else None
+
+
 def device_id(device: Any) -> str | None:
     """Return a valid 8-digit hex device ID, or None."""
     value = device.get("deviceId") if isinstance(device, dict) else None
@@ -78,12 +97,20 @@ def device_id(device: Any) -> str | None:
     )
 
 
-def device_list(document: Any) -> list[dict[str, Any]]:
-    """Return the device objects of a /devices answer with a valid ID."""
+def device_list(document: Any) -> tuple[list[dict[str, Any]], int]:
+    """Return the devices of a /devices answer and how many had no valid ID.
+
+    An entry may wrap its object in ``device``, like the coordinator accepts it.
+    """
     devices = document.get("devices") if isinstance(document, dict) else None
     if not isinstance(devices, list):
         raise GatewayError(tr("/devices: no device list in the answer."))
-    return [d for d in devices if device_id(d)]
+    objects = [
+        entry.get("device", entry) if isinstance(entry, dict) else entry
+        for entry in devices
+    ]
+    valid = [device for device in objects if device_id(device)]
+    return valid, len(objects) - len(valid)
 
 
 def is_actuator(device: dict[str, Any]) -> bool:
@@ -111,11 +138,19 @@ async def read_gateway(
 ) -> dict[str, Any]:
     """Read everything the gateway offers; radio reads only with ``radio``."""
     errors: list[dict[str, str]] = []
-    info = await client.get("/system/info")
-    progress(tr("System information read."))
+    try:
+        info: Any = strip_envelope(await client.get("/system/info"))
+    except GatewayError as err:
+        info = None
+        errors.append({"path": "/system/info", "error": str(err)})
+    else:
+        progress(tr("System information read."))
     devices_doc = await client.get("/devices")
-    devices = device_list(devices_doc)
+    devices, skipped = device_list(devices_doc)
     progress(tr("Device list read: {count} devices.", count=len(devices)))
+    if skipped:
+        text = tr("{count} entries without a valid device ID left out", count=skipped)
+        errors.append({"path": "/devices", "error": text})
     try:
         states: Any = strip_envelope(await client.get("/devices/states"))
     except GatewayError as err:
@@ -146,7 +181,7 @@ async def read_gateway(
                 path = f"/devices/{raw_id}/{part}"
                 try:
                     entry[part] = strip_envelope(
-                        await client.get(path, timeout=RADIO_TIMEOUT)
+                        await client.get(path, timeout=RECOM_TIMEOUT)
                     )
                 except GatewayError as err:
                     errors.append({"path": path, "error": str(err)})
@@ -162,7 +197,7 @@ async def read_gateway(
                 )
             )
         try:
-            heating = device_list(
+            heating, _ = device_list(
                 await client.get("/devices", query="category=Heating")
             )
         except GatewayError as err:
@@ -174,7 +209,7 @@ async def read_gateway(
             path = f"/devices/{quote(str(device['deviceId']))}/calendar"
             try:
                 calendars[did] = strip_envelope(
-                    await client.get(path, timeout=RADIO_TIMEOUT)
+                    await client.get(path, timeout=RECOM_TIMEOUT)
                 )
             except GatewayError as err:
                 errors.append({"path": path, "error": str(err)})
@@ -188,7 +223,7 @@ async def read_gateway(
         "version": FORMAT_VERSION,
         "created": datetime.now(UTC).isoformat(timespec="seconds"),
         "radio": radio,
-        "system_info": strip_envelope(info),
+        "system_info": info,
         "gateway_header": (devices_doc.get("header") or {}).get("gateway"),
         "devices": devices,
         "states": states,
@@ -208,12 +243,11 @@ def summary(backup: dict[str, Any]) -> list[str]:
     devices = backup.get("devices") or []
     eeps: Counter[str] = Counter()
     for device in devices:
-        first = (device.get("eeps") or [{}])[0]
-        eeps[str(first.get("eep") or "?")] += 1
+        eeps[first_eep(device) or "?"] += 1
     named = sum(1 for d in devices if d.get("friendlyId"))
     located = sum(1 for d in devices if d.get("location"))
     with_cfg = sum(
-        1 for d in devices if (d.get("configuration") or {}).get("parameters")
+        1 for d in devices if as_object(d.get("configuration")).get("parameters")
     )
     lines = [
         tr(

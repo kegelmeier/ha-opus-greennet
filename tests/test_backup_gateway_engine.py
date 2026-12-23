@@ -87,7 +87,9 @@ async def test_cache_only_backup_reads_three_documents() -> None:
         "/devices/states",
     ]
     assert [d["deviceId"] for d in backup["devices"]] == [ACTUATOR, SENSOR]
-    assert backup["radio_reads"] == {} and backup["errors"] == []
+    assert backup["radio_reads"] == {}
+    # The entry without a valid ID is not saved, and the backup says so.
+    assert [error["path"] for error in backup["errors"]] == ["/devices"]
     assert backup["devices"][0]["remanCode"] == "SECRET-REMAN"
 
 
@@ -110,7 +112,7 @@ async def test_failed_radio_read_is_recorded_not_retried() -> None:
     gw = FakeGateway(fail={f"/devices/{ACTUATOR}/linkTables"})
     backup = await _run(gw, radio=True)
     assert gw.requests.count(f"/devices/{ACTUATOR}/linkTables") == 1
-    assert backup["errors"][0]["path"] == f"/devices/{ACTUATOR}/linkTables"
+    assert backup["errors"][-1]["path"] == f"/devices/{ACTUATOR}/linkTables"
     assert "linkTables" not in backup["radio_reads"][ACTUATOR]
 
 
@@ -158,7 +160,7 @@ def test_saved_values_are_shown_for_setting_them_by_hand() -> None:
         "configuration": {
             "parameters": [
                 {"key": "ledColor", "value": "green"},
-                {"key": "unknownKey", "value": 3},
+                {"key": "unknownKey", "value": 3, "unit": "s"},
                 {"key": "lastVerticalMovementTime", "value": 19.1},
             ]
         },
@@ -179,7 +181,7 @@ def test_saved_values_are_shown_for_setting_them_by_hand() -> None:
         "devices": [device],
     }
     assert saved_values(saved_devices(backup)[ACTUATOR]) == {
-        "settings": ["LED-Farbe: green", "unknownKey: 3", "Repeater: off"],
+        "settings": ["LED-Farbe: green", "unknownKey: 3 s", "Repeater: off"],
         "inbound": ["FEF00001 (F6-02-01, Kanal 1, Wippe A0AI)"],
         "outbound": ["0000DD04"],
     }

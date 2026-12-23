@@ -17,14 +17,15 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, callback
 
-from ..api import OpusApiError
-from ..const import DOMAIN
+from ..api import REQUEST_TIMEOUT, OpusApiError
+from ..const import CONF_EAG_ID, DOMAIN
 from ..coordinator import OpusGreenNetCoordinator
 from . import gateway_engine
 from .saved_device import (
     async_present_devices,
     saved_devices,
     saved_values,
+    source_eurid,
 )
 from .store import (
     FOLDER,
@@ -64,7 +65,9 @@ class _GatewayReader:
     def __init__(self, coordinator: OpusGreenNetCoordinator) -> None:
         self._coordinator = coordinator
 
-    async def get(self, path: str, *, timeout: float = 15.0, query: str = "") -> Any:
+    async def get(
+        self, path: str, *, timeout: float = REQUEST_TIMEOUT, query: str = ""
+    ) -> Any:
         """Read one document; never writes and never repeats."""
         parts = path.strip("/").split("/")
         try:
@@ -76,7 +79,9 @@ class _GatewayReader:
         except Exception as err:
             if not isinstance(err, OpusApiError):
                 _LOGGER.debug("Gateway backup read failed", exc_info=True)
-            raise gateway_engine.GatewayError(f"{path}: {err}") from err
+            # The gateway's text may name the gateway, and its ID is a password.
+            text = self._coordinator.mask_gateway_identifiers(str(err))
+            raise gateway_engine.GatewayError(f"{path}: {text}") from err
 
 
 class BackupManager:
@@ -132,9 +137,12 @@ class BackupManager:
                 "entry_id": entry.entry_id,
                 "title": entry.title,
                 "host": entry.data.get(CONF_HOST),
-                "loaded": entry.state is ConfigEntryState.LOADED,
+                "loaded": (loaded := entry.state is ConfigEntryState.LOADED),
+                "available": loaded and entry.runtime_data.coordinator.available,
             }
-            for entry in self.hass.config_entries.async_entries(DOMAIN)
+            for entry in self.hass.config_entries.async_entries(
+                DOMAIN, include_ignore=False, include_disabled=False
+            )
         ]
 
     async def async_info(self) -> dict[str, Any]:
@@ -217,12 +225,15 @@ class BackupManager:
                     min_password_length=MIN_PASSWORD_LENGTH,
                 )
             )
-        reader: Any = _GatewayReader(self._coordinator(entry_id))
+        coordinator = self._coordinator(entry_id)
+        reader: Any = _GatewayReader(coordinator)
 
         async def work(say: Say) -> JobResult:
             backup = await gateway_engine.read_gateway(
                 reader, radio=radio, progress=say
             )
+            # Also known when the gateway did not deliver its own information.
+            backup["eurid"] = coordinator.eag_id
 
             def save() -> str:
                 data = json.dumps(backup, ensure_ascii=False).encode()
@@ -247,6 +258,15 @@ class BackupManager:
         coordinator: OpusGreenNetCoordinator = entry.runtime_data.coordinator
         return coordinator
 
+    def _entry_of(self, eurid: str | None) -> str | None:
+        """Return the entry of the gateway a backup came from; never its ID."""
+        for entry in self.hass.config_entries.async_entries(
+            DOMAIN, include_ignore=False, include_disabled=False
+        ):
+            if eurid and str(entry.data.get(CONF_EAG_ID)).upper() == eurid:
+                return entry.entry_id
+        return None
+
     # -- direct answers --------------------------------------------------------
 
     async def async_gateway_show(self, backup_id: str, password: str) -> dict[str, Any]:
@@ -260,14 +280,13 @@ class BackupManager:
         # One gateway that is off must not keep the backup of another one shut.
         unreachable: list[str] = []
         for gateway in self.gateways():
-            if gateway["loaded"]:
-                coordinator = self._coordinator(gateway["entry_id"])
-                try:
-                    present[gateway["entry_id"]] = set(
-                        await async_present_devices(coordinator)
-                    )
-                except OpusApiError:
-                    unreachable.append(gateway["entry_id"])
+            entry_id = gateway["entry_id"]
+            try:
+                present[entry_id] = set(
+                    await async_present_devices(self._coordinator(entry_id))
+                )
+            except JobError, OpusApiError, gateway_engine.GatewayError:
+                unreachable.append(entry_id)
 
         def show() -> dict[str, Any]:
             backup = parse_gateway_backup(self.store.read(backup_id), password)
@@ -289,6 +308,7 @@ class BackupManager:
                 "summary": gateway_engine.summary(backup),
                 "devices": devices,
                 "unreachable": unreachable,
+                "source": self._entry_of(source_eurid(backup)),
             }
 
         return await self.async_executor(show)
@@ -299,6 +319,6 @@ class BackupManager:
             raise JobError(tr("Nothing can be deleted while a job is running."))
         await self.async_executor(self.store.delete, backup_id)
 
-    async def async_import(self, data: bytes) -> str:
-        """Store an uploaded backup file."""
-        return await self.async_executor(self.store.import_file, data)
+    async def async_import(self, data: bytes, name: str = "") -> str:
+        """Store an uploaded backup file; its name may tell when it was made."""
+        return await self.async_executor(self.store.import_file, data, name)

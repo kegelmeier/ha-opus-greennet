@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -24,7 +25,13 @@ from .texts import tr
 
 FOLDER = "opus_greennet_backups"
 SUFFIX = ".ogwp"
-ID_RE = re.compile(r"gateway-\d{8}-\d{6}-[0-9a-f]{4}", re.ASCII)
+# An uploaded file whose name does not tell when it was made ends in "-upload".
+UPLOADED = "-upload"
+ID_RE = re.compile(rf"gateway-\d{{8}}-\d{{6}}-[0-9a-f]{{4}}(?:{UPLOADED})?", re.ASCII)
+NAME_RE = re.compile(
+    rf"gateway-(\d{{8}}-\d{{6}})-[0-9a-f]{{4}}(?!{UPLOADED}|[0-9a-f])", re.ASCII
+)
+STAMP = "%Y%m%d-%H%M%S"
 MAX_FILE_BYTES = 64 * 1024 * 1024
 
 # Encrypted file: magic, salt, nonce, AES-256-GCM ciphertext with its tag. The
@@ -114,11 +121,11 @@ class BackupStore:
         except FileNotFoundError as err:
             raise BackupFileError(tr("The backup no longer exists.")) from err
 
-    def write(self, data: bytes) -> str:
+    def write(self, data: bytes, stamp: str | None = None, mark: str = "") -> str:
         """Store a new backup completely or not at all; owner access only."""
         self.folder.mkdir(mode=0o700, exist_ok=True)
-        stamp = dt_util.now().strftime("%Y%m%d-%H%M%S")
-        backup_id = f"gateway-{stamp}-{secrets.token_hex(2)}"
+        stamp = stamp or dt_util.now().strftime(STAMP)
+        backup_id = f"gateway-{stamp}-{secrets.token_hex(2)}{mark}"
         target = self.path(backup_id)
         part = target.with_suffix(".part")
         fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -133,11 +140,23 @@ class BackupStore:
             raise
         return backup_id
 
-    def import_file(self, data: bytes) -> str:
-        """Store an uploaded backup after checking what it is."""
+    def import_file(self, data: bytes, name: str = "") -> str:
+        """Store an uploaded backup after checking what it is.
+
+        It keeps the time in its file name. Without one it is marked as uploaded,
+        so that an old backup does not pass for a new one.
+        """
         if not data.startswith(MAGIC):
             raise BackupFileError(tr("This is not an encrypted gateway backup."))
-        return self.write(data)
+        if (match := NAME_RE.search(name)) is not None:
+            try:
+                made = datetime.strptime(match[1], STAMP)
+            except ValueError:
+                pass
+            else:
+                if made <= dt_util.now().replace(tzinfo=None):
+                    return self.write(data, match[1])
+        return self.write(data, mark=UPLOADED)
 
     def delete(self, backup_id: str) -> None:
         """Delete one backup."""
@@ -150,23 +169,25 @@ class BackupStore:
         """Describe all backups, newest first."""
         if not self.folder.is_dir():
             return []
-        found = [
-            self._describe(path)
-            for path in self.folder.iterdir()
-            if ID_RE.fullmatch(path.stem)
-            and path.suffix == SUFFIX
-            and not path.is_symlink()
-        ]
+        found = []
+        for path in self.folder.iterdir():
+            if (
+                ID_RE.fullmatch(path.stem)
+                and path.suffix == SUFFIX
+                and not path.is_symlink()
+            ):
+                # An impossible date, or deleted just now: the others still count.
+                with suppress(ValueError, OSError):
+                    found.append(self._describe(path))
         return sorted(found, key=lambda backup: backup["id"], reverse=True)
 
     @staticmethod
     def _describe(path: Path) -> dict[str, Any]:
-        created = datetime.strptime(
-            "-".join(path.stem.split("-")[1:3]), "%Y%m%d-%H%M%S"
-        )
+        created = datetime.strptime("-".join(path.stem.split("-")[1:3]), STAMP)
         return {
             "id": path.stem,
             "kind": "gateway",
             "size": path.stat().st_size,
             "stored_at": created.isoformat(),
+            "uploaded": path.stem.endswith(UPLOADED),
         }

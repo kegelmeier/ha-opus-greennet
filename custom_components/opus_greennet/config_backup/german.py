@@ -21,6 +21,7 @@ GERMAN: dict[str, str] = {
     "Not a gateway backup.": "Keine Gateway-Sicherung.",
     "Unknown version {version}.": "Unbekannte Version {version}.",
     "/devices: no device list in the answer.": "/devices: keine Geräteliste in der Antwort.",
+    "{count} entries without a valid device ID left out": "{count} Einträge ohne gültige Geräte-ID ausgelassen",
     "System information read.": "Systeminformationen gelesen.",
     "Device list read: {count} devices.": "Geräteliste gelesen: {count} Geräte.",
     (

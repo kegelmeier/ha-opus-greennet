@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from ..coordinator import OpusGreenNetCoordinator
-from ..protocol import MASKED_GATEWAY_ID
-from .gateway_engine import device_id, is_actuator
+from ..protocol import MASKED_GATEWAY_ID, metadata_text
+from .gateway_engine import (
+    as_object,
+    as_objects,
+    as_text,
+    device_id,
+    device_list,
+    first_eep,
+    is_actuator,
+)
 from .texts import tr
 
 type Link = dict[str, Any]
@@ -54,27 +62,12 @@ class SavedDevice:
     parameters: dict[str, Any]
     links: dict[str, list[Link]]
     repeater: str | None = None
+    units: dict[str, str] = field(default_factory=dict)
 
 
-def as_object(value: Any) -> dict[str, Any]:
-    """Return an object of the gateway, or an empty one."""
-    return value if isinstance(value, dict) else {}
-
-
-def as_objects(value: Any) -> list[dict[str, Any]]:
-    """Return the objects in a list; anything else is left out."""
-    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
-
-
-def as_text(value: Any) -> str | None:
-    """Return a text without outer spaces, or None if there is none."""
-    return value.strip() or None if isinstance(value, str) else None
-
-
-def first_eep(device: Mapping[str, Any]) -> str | None:
-    """Return the profile a device is learned in with."""
-    eeps = as_objects(device.get("eeps"))
-    return as_text(eeps[0].get("eep")) if eeps else None
+def name_text(value: Any) -> str | None:
+    """Return a name or room; a number counts as well, like in the integration."""
+    return metadata_text(value).strip() or None
 
 
 def parameter_values(document: Any) -> dict[str, Any]:
@@ -88,6 +81,22 @@ def parameter_values(document: Any) -> dict[str, Any]:
     }
 
 
+def parameter_units(document: Any) -> dict[str, str]:
+    """Return the units a ``configuration`` block names, by key."""
+    block = as_object(as_object(document).get("configuration"))
+    return {
+        entry["key"]: unit
+        for entry in as_objects(block.get("parameters"))
+        if isinstance(entry.get("key"), str) and (unit := as_text(entry.get("unit")))
+    }
+
+
+def _has_links(document: Any) -> bool:
+    """Tell a table that was read, even an empty one, from one that was not."""
+    block = as_object(as_object(document).get("linkTables"))
+    return any(isinstance(block.get(side), list) for side in SIDES)
+
+
 def _links(document: Any) -> dict[str, list[Link]]:
     """Return both sides of a ``linkTables`` block."""
     block = as_object(as_object(document).get("linkTables"))
@@ -97,22 +106,30 @@ def _links(document: Any) -> dict[str, list[Link]]:
     }
 
 
+def source_eurid(backup: Mapping[str, Any]) -> str | None:
+    """Return the ID of the gateway a backup came from; it is for matching only."""
+    info = as_object(as_object(backup.get("system_info")).get("systemInfo"))
+    eurid = as_text(backup.get("eurid")) or as_text(info.get("eurid"))
+    return eurid.upper() if eurid else None
+
+
 def saved_devices(backup: Mapping[str, Any]) -> dict[str, SavedDevice]:
     """Read the devices of a backup; radio reads win over the gateway's cache."""
-    info = as_object(backup.get("system_info"))
-    own = as_text(as_object(info.get("systemInfo")).get("eurid"))
-    gateway_ids = {MASKED_GATEWAY_ID, (own or MASKED_GATEWAY_ID).casefold()}
+    own = source_eurid(backup) or MASKED_GATEWAY_ID
+    gateway_ids = {MASKED_GATEWAY_ID, own.casefold()}
     radio = as_object(backup.get("radio_reads"))
     found: dict[str, SavedDevice] = {}
     for device in as_objects(backup.get("devices")):
         if (key := device_id(device)) is None:
             continue
         read = as_object(radio.get(key))
-        links = _links(read.get("linkTables") if "linkTables" in read else device)
+        tables = read.get("linkTables")
+        links = _links(tables if _has_links(tables) else device)
+        repeater = as_object(read.get("repeaterState")).get("repeaterState")
         found[key] = SavedDevice(
             device_id=key,
-            name=as_text(device.get("friendlyId")),
-            location=as_text(device.get("location")),
+            name=name_text(device.get("friendlyId")),
+            location=name_text(device.get("location")),
             eep=first_eep(device),
             actuator=is_actuator(device),
             parameters=parameter_values(read.get("configuration"))
@@ -125,7 +142,8 @@ def saved_devices(backup: Mapping[str, Any]) -> dict[str, SavedDevice]:
                 ]
                 for side, entries in links.items()
             },
-            repeater=as_text(device.get("repeaterState")),
+            repeater=as_text(repeater) or as_text(device.get("repeaterState")),
+            units=parameter_units(device) | parameter_units(read.get("configuration")),
         )
     return found
 
@@ -153,6 +171,7 @@ def saved_values(device: SavedDevice) -> dict[str, list[str]]:
     """Return settings and links as text, for setting them by hand."""
     settings = [
         f"{tr(PARAMETER_NAMES.get(key, key))}: {value}"
+        + (f" {device.units[key]}" if key in device.units else "")
         for key, value in device.parameters.items()
         if key not in READ_ONLY_PARAMETERS
     ]
@@ -168,10 +187,9 @@ def saved_values(device: SavedDevice) -> dict[str, list[str]]:
 async def async_present_devices(
     coordinator: OpusGreenNetCoordinator,
 ) -> dict[str, dict[str, Any]]:
-    """Return the devices the gateway knows now (no radio), by upper-case ID."""
-    document: dict[str, Any] = dict(await coordinator.client.async_get("/devices"))
-    return {
-        key: device
-        for device in as_objects(document.get("devices"))
-        if (key := device_id(device)) is not None
-    }
+    """Return the devices the gateway knows now (no radio), by upper-case ID.
+
+    An answer without a device list raises; it does not mean "no devices".
+    """
+    devices, _ = device_list(await coordinator.client.async_get("/devices"))
+    return {key: device for device in devices if (key := device_id(device))}
