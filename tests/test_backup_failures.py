@@ -556,18 +556,27 @@ async def test_an_error_text_does_not_show_the_id_of_the_gateway(
     assert all(r.exc_info is None for r in caplog.records if r.name == errors.__name__)
 
 
+@pytest.mark.parametrize("radio", [False, True])
 async def test_half_an_emoji_does_not_cost_the_backup(
-    hass: HomeAssistant, gateway: FakeGateway
+    hass: HomeAssistant, gateway: FakeGateway, radio: bool
 ) -> None:
     """A name that was cut off in the middle of a character."""
     gateway.devices.append(
-        device_object("FEF00001", "A5-04-05", friendly_id="Lamp \ud83d")
+        device_object(
+            "FEF00001",
+            "D2-01-0E",
+            friendly_id="Lamp \ud83d",
+            linkTables={"inbound": []},
+        )
     )
     entry = await setup_bridge(hass, gateway)
     jobs = BackupManager(hass)
-    jobs.async_gateway_create(entry.entry_id, PASSWORD, radio=False)
+    jobs.async_gateway_create(entry.entry_id, PASSWORD, radio=radio)
     job = await _finish(jobs)
     assert job["state"] == "done", job
+    # Home Assistant could not send it otherwise, and the page would wait forever.
+    assert json.dumps(job, ensure_ascii=False).encode()
+    assert ("Lamp ?" in "\n".join(job["lines"])) is radio
     shown = await jobs.async_gateway_show(job["result"]["backup_id"], PASSWORD)
     assert "Lamp ?" in [device["name"] for device in shown["devices"]]
 

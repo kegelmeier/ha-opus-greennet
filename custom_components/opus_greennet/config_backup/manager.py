@@ -98,6 +98,16 @@ class _GatewayReader:
             )
 
 
+def _sendable[T](value: T) -> T:
+    """Replace half of an emoji, which a cut-off name can end with.
+
+    Home Assistant cannot send it, and the page would not hear of the job again.
+    """
+    text = json.dumps(value, ensure_ascii=False).encode(errors="replace")
+    sendable: T = json.loads(text)
+    return sendable
+
+
 class BackupManager:
     """Everything the page can do."""
 
@@ -204,18 +214,18 @@ class BackupManager:
         def say(text: str) -> None:
             lines: list[str] = job["lines"]
             if len(lines) < MAX_LINES:
-                lines.extend(text.split("\n"))
+                lines.extend(_sendable(text).split("\n"))
             self._notify_soon()
 
         try:
-            job["result"] = await work(say)
+            job["result"] = _sendable(await work(say))
             job["state"] = "done"
         except (
             JobError,
             BackupFileError,
             gateway_engine.GatewayError,
         ) as err:
-            job["error"] = str(err)
+            job["error"] = _sendable(str(err))
             job["state"] = "failed"
         except Exception:
             _LOGGER.exception("Backup job %s failed", job["kind"])
