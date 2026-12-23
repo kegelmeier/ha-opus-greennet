@@ -137,7 +137,8 @@ pretty-printed JSON documents back to back without delimiters
    `channel` on multi-channel actuators) and `telegramInfo` (`dbm`, `rorg`,
    `data`, `status`). **[HW]**
    **Framing (phase 3).** The client requests
-   `?delimited=newLine&output=singleLine`. `delimited=newLine` alone was
+   `?delimited=newLine&output=singleLine&duplicates=true` (`duplicates`: see
+   section 13.2). `delimited=newLine` alone was
    verified on OPUS-IQ-DOT 1.21.30 (one document per line, CRLF terminator,
    device list about 90 KB instead of 150 KB, same telegram fields; hardware
    evidence of phase 2) **[HW]**. The gateway REST API documentation (section
@@ -158,8 +159,9 @@ pretty-printed JSON documents back to back without delimiters
    one unfinished document (8 MB) plus the documents of one network chunk.
    **[Code][Test]**; behaviour on firmware other than 1.21.30 is not verified.
 3. Observed behaviour **[HW]**:
-   - status replies that do not change state are not streamed (the gateway's
-     own HomeKit status sweeps appear only as `to` "query status" telegrams);
+   - without `duplicates=true`, status replies that do not change state are not
+     streamed (the gateway's own HomeKit status sweeps then appear only as `to`
+     "query status" telegrams);
    - dimmers report an interim `dimValue: "invalid"` before the final value;
    - rocker telegrams of actuators with integrated rockers (`buttonA0`
      `pressed`/`released`) are streamed;
@@ -281,8 +283,9 @@ functions are dropped and no channel is created. **[Code][Test]**
   end cover travel estimates on position feedback and clear
   `last_command_error` on operational feedback. **[Code][Test]**
 - `to` telegrams of other controllers are applied optimistically (state keys,
-  `channel`, `stop` only; `query` is ignored), start cover travel estimates and
-  schedule status checks after 5 and 20 s (covers: 10 and 20 s after the
+  `channel`, `stop` only; `query` is ignored), start cover travel estimates
+  (`repositioning` selects the way of a reference run; it is not stored and not
+  compared for the echo below) and schedule status checks after 5 and 20 s (covers: 10 and 20 s after the
   estimate). While this integration's own command to a device awaits its
   acknowledgement, `to` telegrams for that device are ignored; within 2 s after
   the acknowledgement, a `to` telegram with the same target state (channel,
@@ -450,18 +453,26 @@ No credentials, device addresses or serial numbers belong in this document.
   default. The code reads it with the default `false`
   (`getParameterBooleanValue("duplicates", false, ...)` in `DevicesHandler`).
   **[GW]**
-- The integration does not set `duplicates`, `direction` or `levelOfDetail`
-  (only `delimited=newLine` and `output=singleLine`, section 3). Reason for
-  `duplicates`: identical button telegrams may be separate events. With the
-  gateway default `false`, repeated identical presses (`buttonB0` `pressed` and
-  `released` several times in a row) still arrive one by one in the Home
-  Assistant history of the button event entities over several days, so the
-  default does not swallow them. **[HW]** Setting `duplicates=true` is not
-  needed for this and would change what the stream delivers without a proven
-  benefit.
-- **[Assumption]** Which telegrams `duplicates=false` does suppress is not
-  known. The behaviour for repeated identical telegrams other than button
-  presses (for example sensor values) was not examined.
+- With the default `false`, firmware 1.21.31 leaves out a report that repeats
+  the known value: the answer of a resting D2-05-02 blind to a status query
+  arrived only on a parallel stream with `duplicates=true` (issues #187 and
+  #202). A report after an interim `unknown` counts as a change and arrives on
+  both. **[HW]**
+- The integration sets `duplicates=true`, so that a status query can correct
+  the state after a missed command. It does not set `direction` or
+  `levelOfDetail`. **[Code][Test]**
+- Repeated identical button presses arrive one by one with the default `false`
+  (firmware 1.21.30, button event entities over several days). **[HW]**
+  Identical button telegrams may be separate events, so the integration does
+  not filter them.
+- `duplicates=true` does not repeat button telegrams: on firmware 1.21.31 both
+  streams, read in parallel, delivered the same 130 events in the same order,
+  among them 38 `pressed` and 38 `released` of four F6-02-01 rockers (short,
+  rapid and held presses, one release received through a repeater). **[HW]**
+  Other firmware was not tested.
+- **[Assumption]** A blind that is moving answers a status query with
+  `unknown`, not with its old position. An old position reported during the
+  travel would end the movement estimate until the end report arrives.
 
 ### 13.3 `transmitModes` per function
 

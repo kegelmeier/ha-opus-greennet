@@ -532,7 +532,7 @@ async def test_the_event_stream_uses_the_token_and_the_pin():
     assert login.method == "POST"
     assert (
         stream.url == "https://192.168.1.5:443/api/core/devices/stream"
-        "?delimited=newLine&output=singleLine"
+        "?delimited=newLine&output=singleLine&duplicates=true"
     )
     assert stream.headers == {"Authorization": f"Bearer {TOKEN}"}
     assert isinstance(stream.ssl, aiohttp.Fingerprint)

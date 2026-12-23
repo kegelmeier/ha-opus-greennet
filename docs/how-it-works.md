@@ -112,26 +112,30 @@ shows up as a short outage at the same time every night.
 
 ### Stream format and fallback
 
-The stream is requested with `delimited=newLine&output=singleLine` (one JSON
-document per line). The gateway REST API documentation (section 5.7, firmware
-2.1.002 and later) pairs these two parameters; without `output` the gateway
+The stream is requested with
+`delimited=newLine&output=singleLine&duplicates=true` (one JSON document per
+line). The gateway REST API documentation (section 5.7, firmware 2.1.002 and
+later) pairs `delimited` and `output`; without `output` the gateway
 default is `output=formatted`. Line framing was verified on a gateway with
 firmware 1.21.30; `direction` and `levelOfDetail` are deliberately not
 requested. Firmware that ignores the parameters answers in the older multi-line
 or pretty-printed format, which the same reader handles. If the gateway answers the request
 with any other status than 200 (except 401, 403, 429 and the stream limit 409 with code 8700), the
-integration asks once more without the parameter. Once that plain stream
+integration asks once more without the parameters. Once that plain stream
 delivers, the choice is remembered until the gateway restarts, when line
 delimiting is offered again. Timeouts and connection errors never switch the
 format. Telegrams in the `to` direction (commands of other controllers, such as
 Apple Home) were observed on a gateway with firmware 1.21.30, each followed by
 the actuator's own report about 0.1 s later.
 
-The gateway also offers `duplicates=true|false` for the stream. The
-integration does not set it. The gateway's built-in default is `false`, and
-identical button telegrams still arrive as separate events on firmware
-1.21.30: repeated presses of the same rocker are delivered one by one (button
-event entities over several days). Details are in the
+The integration sets `duplicates=true`. With the gateway's default (`false`),
+firmware 1.21.31 leaves out a report that repeats the known value. A blind that
+missed a command answered the status check with its old position, but Home
+Assistant never received that answer and kept showing the target. If the
+gateway refuses the parameters, the plain stream is used and unchanged reports
+stay missing; the time limits under
+[Commands and acknowledgements](#commands-and-acknowledgements) still apply.
+Details are in the
 [protocol contract](quality/protocol-contract.md#13-findings-from-a-gateway-firmware-12130).
 
 ### Connections and state writes
@@ -276,7 +280,8 @@ variants of older firmware, is in
 [`docs/quality/protocol-contract.md`](quality/protocol-contract.md).
 
 Query parameter names of the gateway (from the software of firmware 1.21.30;
-the integration sends only `delimited=newLine` and `output=singleLine`, see
+the integration sends `delimited=newLine`, `output=singleLine` and
+`duplicates=true`, see
 [Stream format and fallback](#stream-format-and-fallback)):
 
 | Parameter | Seen on | Values or use |
