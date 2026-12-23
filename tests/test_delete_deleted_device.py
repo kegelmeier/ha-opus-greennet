@@ -117,3 +117,39 @@ async def test_recreated_rocker_event_becomes_available_again(
 
     await gateway.push(_document(rocker))
     await wait_until(lambda: hass.states.get(entity_id).state == "unknown")
+
+
+@pytest.mark.parametrize("from_refresh", [False, True])
+@pytest.mark.parametrize("expected", ["off", "unknown"])
+async def test_recreated_switch_never_replays_previous_state(
+    hass: HomeAssistant, gateway: FakeGateway, from_refresh: bool, expected: str
+) -> None:
+    """A re-added switch may already be off when it becomes available."""
+    switch = device_object(
+        DEVICE, "D2-01-01", states=[{"key": "switch", "value": "on"}]
+    )
+    gateway.devices = [switch]
+    entry = await setup_bridge(hass, gateway)
+    entity_id = await wait_for_entity(hass, "switch", f"AABB0011_{DEVICE}")
+    assert hass.states.get(entity_id).state == "on"
+    await gateway.push(_document({**switch, "deleted": True}))
+    await wait_until(lambda: hass.states.get(entity_id).state == "unavailable")
+    written: list[str] = []
+
+    @callback
+    def record(event: Event[EventStateChangedData]) -> None:
+        if event.data["entity_id"] == entity_id and (state := event.data["new_state"]):
+            written.append(state.state)
+
+    hass.bus.async_listen(EVENT_STATE_CHANGED, record)
+    states = [] if expected == "unknown" else [{"key": "switch", "value": "off"}]
+    restored = {**switch, "states": states}
+    if from_refresh:
+        entry.runtime_data.coordinator._apply_device_list(
+            {"devices": [restored]}, authoritative=False
+        )
+    else:
+        await gateway.push(_document(restored))
+    await wait_until(lambda: hass.states.get(entity_id).state != "unavailable")
+    await hass.async_block_till_done()
+    assert written == [expected]

@@ -1367,14 +1367,14 @@ class OpusGreenNetCoordinator:
         device_id = data.get("deviceId")
         if not isinstance(device_id, str) or not device_id:
             return
-        if (deleted_at := self._deleted_devices.get(device_id)) is not None:
-            if requested_at is not None and requested_at < deleted_at:
-                # A list requested before the deletion is older than it.
-                return
-            self._clear_device_deleted(device_id)
-            _LOGGER.info(
-                "Device %s is listed by the gateway again", log_text(device_id)
-            )
+        deleted_at = self._deleted_devices.get(device_id)
+        if (
+            deleted_at is not None
+            and requested_at is not None
+            and requested_at < deleted_at
+        ):
+            # A list requested before the deletion is older than it.
+            return
         existing = self.devices.get(device_id)
         if (
             existing is None
@@ -1422,6 +1422,11 @@ class OpusGreenNetCoordinator:
                 and telegram_at is not None
                 and telegram_at >= requested_at
             )
+            if deleted_at is not None and not newer_telegram:
+                # This is the first snapshot of a re-added device, even during
+                # a metadata refresh. Missing readings must start unknown.
+                device.channels.clear()
+                authoritative = True
             device.apply_listed_metadata(listed, keep_signal=newer_telegram)
             if device.profile is None:
                 device.profile = self.profiles.get(device.eep_names)
@@ -1447,6 +1452,13 @@ class OpusGreenNetCoordinator:
                 )
                 self._note_position_origin(device, functions, position_origin)
         self.devices[device_id] = device
+        if deleted_at is not None:
+            # Availability writes state immediately, including to automations.
+            # Publish it only after the new readings have replaced the old ones.
+            self._clear_device_deleted(device_id)
+            _LOGGER.info(
+                "Device %s is listed by the gateway again", log_text(device_id)
+            )
         if not was_known:
             _LOGGER.info(
                 "Device discovered: %s (%s) - EEPs: %s - Type: %s",
@@ -1490,6 +1502,7 @@ class OpusGreenNetCoordinator:
                 log_text(device.friendly_id),
                 log_text(device_id),
             )
+        self._cancel_device_commands(device_id)
         self._deleted_devices[device_id] = monotonic()
         ir.async_create_issue(
             self.hass,
@@ -1682,13 +1695,11 @@ class OpusGreenNetCoordinator:
         # last state again and could trigger automations.
         if self._deleted_devices.pop(device_id, None) is not None:
             ir.async_delete_issue(self.hass, DOMAIN, self._deleted_issue_id(device_id))
-        for did, channel_id in list(self._cover_movements):
-            if did == device_id:
-                self._clear_cover_movement(did, channel_id, notify=False)
+        self._cancel_device_commands(device_id)
         self.devices.pop(device_id, None)
-        for runs in (self._cover_runs, self.last_cover_runs):
-            for run_key in [k for k in runs if k[0] == device_id]:
-                del runs[run_key]
+        for key in list(self.last_cover_runs):
+            if key[0] == device_id:
+                del self.last_cover_runs[key]
         self._telegram_metadata_at.pop(device_id, None)
         self.last_vertical_movement_times.pop(device_id, None)
         if self._setting_guards.pop(device_id, None):
@@ -1697,6 +1708,18 @@ class OpusGreenNetCoordinator:
         self._settings_reading.discard(device_id)
         for origin_key in [k for k in self._position_origins if k[0] == device_id]:
             del self._position_origins[origin_key]
+        async_dispatcher_send(
+            self.hass, f"{SIGNAL_DEVICE_REMOVED}_{self.eag_id}", device_id
+        )
+
+    def _cancel_device_commands(self, device_id: str) -> None:
+        """Prevent queued commands and estimates from outliving a deletion."""
+        for key in list(self._cover_runs):
+            if key[0] == device_id:
+                del self._cover_runs[key]
+        for did, channel_id in list(self._cover_movements):
+            if did == device_id:
+                self._clear_cover_movement(did, channel_id, notify=False)
         self._cancel_reconciliation_queries(device_id)
         for switch_key in list(self._switch_estimate_timeouts):
             if switch_key[0] == device_id:
@@ -1711,9 +1734,6 @@ class OpusGreenNetCoordinator:
         # Requests already queued for this device are dropped before sending.
         self._device_generations[device_id] = (
             self._device_generations.get(device_id, 0) + 1
-        )
-        async_dispatcher_send(
-            self.hass, f"{SIGNAL_DEVICE_REMOVED}_{self.eag_id}", device_id
         )
 
     @callback

@@ -182,8 +182,10 @@ pretty-printed JSON documents back to back without delimiters
    and a repair notice explains the deletion. Registry entries, unique IDs and
    entity IDs stay; only **Delete** in Home Assistant removes them. A missing
    or false `deleted` changes nothing. A later device object or device list
-   for the same ID makes it available again; a 30 min list requested before
-   the deletion does not. **[Code][Test]**
+   for the same ID restores availability after applying the new readings.
+   The integration cancels queued commands on deletion and does not replay
+   pre-deletion values when the device returns. A periodic list requested
+   before the deletion cannot bring it back. **[Code][Test]**
 5. Silent streams are reopened after 15 minutes without data (aiohttp
    `sock_read`); the reopened stream resynchronises. **[Code][Test]**
    TCP keepalive on the stream socket (60 s idle, then 3 probes 10 s apart)

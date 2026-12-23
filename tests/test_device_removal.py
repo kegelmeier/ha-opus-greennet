@@ -160,8 +160,9 @@ def test_forget_cancels_only_child_work(coordinator, make_device):
     assert coordinator._device_generations == {"OLD": 1}
 
 
+@pytest.mark.parametrize("gateway_deletion", [False, True])
 async def test_removal_cancels_active_and_queued_requests_only_for_child(
-    hass: HomeAssistant, gateway: FakeGateway
+    hass: HomeAssistant, gateway: FakeGateway, gateway_deletion: bool
 ) -> None:
     gateway.devices = [
         device_object("OLD", "D2-01-00"),
@@ -182,7 +183,10 @@ async def test_removal_cancels_active_and_queued_requests_only_for_child(
     other = asyncio.create_task(coordinator.async_turn_on("NEW"))
     for _ in range(10):
         await asyncio.sleep(0)
-    coordinator.async_forget_device("OLD")
+    if gateway_deletion:
+        coordinator._mark_device_deleted({"deviceId": "OLD"})
+    else:
+        coordinator.async_forget_device("OLD")
     release.set()
     for task in (first, queued):
         with pytest.raises(HomeAssistantError) as err:

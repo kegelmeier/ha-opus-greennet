@@ -648,7 +648,7 @@ async def test_expired_position_keeps_a_pending_tilt_check(motion, timers):
     assert coord._pending_reconciliation_fields["DEV1", 0] == {"angle"}
 
 
-@pytest.mark.parametrize("operation", ["disconnect", "remove", "unload"])
+@pytest.mark.parametrize("operation", ["disconnect", "remove", "deleted", "unload"])
 async def test_cleanup_ends_the_position_estimate(motion, timers, operation):
     coord, channel, _ = motion
     channel.vertical_movement_time = None
@@ -658,6 +658,9 @@ async def test_cleanup_ends_the_position_estimate(motion, timers, operation):
         assert channel.position == 100
     elif operation == "remove":
         coord.async_forget_device("DEV1")
+    elif operation == "deleted":
+        coord._mark_device_deleted({"deviceId": "DEV1"})
+        assert not coord._cover_runs
     else:
         await coord.async_unload()
     assert all(cancel.called for _, _, cancel in timers)
