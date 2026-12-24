@@ -152,3 +152,13 @@ def coordinator():
     c = OpusGreenNetCoordinator(hass, MagicMock(), "AABB0011")
     c.async_send_command = AsyncMock()
     return c
+
+
+@pytest.fixture
+def german_backup_texts() -> Iterator[None]:
+    """Let the backup page answer in German."""
+    from custom_components.opus_greennet.config_backup.texts import LANGUAGE
+
+    token = LANGUAGE.set("de")
+    yield
+    LANGUAGE.reset(token)
