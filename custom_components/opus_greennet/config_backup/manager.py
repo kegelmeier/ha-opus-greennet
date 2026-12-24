@@ -30,7 +30,6 @@ from ..coordinator import OpusGreenNetCoordinator, mask_gateway_identifiers
 from . import gateway_engine
 from .errors import async_error_text
 from .saved_device import (
-    SavedDevice,
     async_places,
     async_present_devices,
     saved_devices,
@@ -157,6 +156,22 @@ def _sendable[T](value: T) -> T:
     return sendable
 
 
+def _masked[T](value: T, mask: Callable[[str], str]) -> T:
+    """Hide the gateways' IDs in every text of what the page shows."""
+
+    def masked(part: Any) -> Any:
+        if isinstance(part, str):
+            return mask(part)
+        if isinstance(part, dict):
+            return {masked(key): masked(item) for key, item in part.items()}
+        if isinstance(part, (list, tuple)):
+            return [masked(item) for item in part]
+        return part
+
+    shown: T = masked(value)
+    return shown
+
+
 class BackupManager:
     """Everything the page can do."""
 
@@ -260,10 +275,14 @@ class BackupManager:
     async def _async_run(
         self, job: dict[str, Any], work: Callable[[Say], Awaitable[JobResult]]
     ) -> None:
+        # Named by a device, by the gateway or by an error: on the page it is
+        # copied and shared.
+        mask = self._gateway_mask()
+
         def say(text: str) -> None:
             lines: list[str] = job["lines"]
             if len(lines) < MAX_LINES:
-                lines.extend(_sendable(text).split("\n"))
+                lines.extend(mask(_sendable(text)).split("\n"))
             self._notify_soon()
 
         try:
@@ -275,7 +294,7 @@ class BackupManager:
             gateway_engine.GatewayError,
             gateway_engine.GatewayOfflineError,
         ) as err:
-            job["error"] = _sendable(str(err))
+            job["error"] = mask(_sendable(str(err)))
             job["state"] = "failed"
         except Exception:
             _LOGGER.exception("Backup job %s failed", job["kind"])
@@ -344,6 +363,15 @@ class BackupManager:
         return coordinator
 
     @callback
+    def _gateway_mask(self, source: str | None = None) -> Callable[[str], str]:
+        """Return what hides the gateways' IDs, which are their passwords.
+
+        That is ``source``, where a backup came from, and all that are set up here.
+        """
+        entries = self.hass.config_entries.async_entries(DOMAIN)
+        hidden = [source, *(entry.data.get(CONF_EAG_ID) for entry in entries)]
+        return lambda text: mask_gateway_identifiers(text, *hidden)
+
     def _entry_of(self, eurid: str | None) -> str | None:
         """Return the entry of the gateway a backup came from; never its ID."""
         for entry in self.hass.config_entries.async_entries(
@@ -385,34 +413,23 @@ class BackupManager:
         source = self._entry_of(eurid)
         asked = entry_id or source
         present = {asked: await self._async_present(asked)} if asked else {}
-        # A device can also be linked to another gateway, whose ID is a password.
-        gateways = [
-            entry.data.get(CONF_EAG_ID)
-            for entry in self.hass.config_entries.async_entries(DOMAIN)
-        ]
-
+        mask = self._gateway_mask(eurid)
         places = async_places(self.hass, source)
-
-        def shown(device: SavedDevice, labels: dict[str, str]) -> dict[str, list[str]]:
-            return {
-                kind: [mask_gateway_identifiers(line, *gateways) for line in lines]
-                for kind, lines in saved_values(device, labels).items()
-            }
 
         def show() -> dict[str, Any]:
             found = saved_devices(backup)
             # A button may only be known here, a deleted device only in the backup.
-            labels = {
+            labels = dict.fromkeys(places, "")
+            labels |= {
+                key: gateway_engine.place_text(device.name, device.location) or ""
+                for key, device in found.items()
+            }
+            labels |= {
                 key: label
                 for key, place in places.items()
                 if (label := gateway_engine.place_text(*place))
             }
-            labels = {
-                key: label
-                for key, device in found.items()
-                if (label := gateway_engine.place_text(device.name, device.location))
-            } | labels
-            saved = {key: (d, shown(d, labels)) for key, d in found.items()}
+            saved = {key: (d, saved_values(d, labels)) for key, d in found.items()}
             notes = gateway_engine.stored_notes(backup)
             devices = [
                 {
@@ -434,7 +451,7 @@ class BackupManager:
                 }
                 for key, (device, values) in saved.items()
             ]
-            return {
+            result = {
                 "summary": gateway_engine.summary(backup, places),
                 "devices": devices,
                 "compared": [e for e, ids in present.items() if ids is not None],
@@ -443,6 +460,7 @@ class BackupManager:
                 "firmware": gateway_engine.firmware(backup),
                 "partial": bool(backup.get("interrupted")),
             }
+            return _masked(result, mask)
 
         try:
             return await self.async_executor(show)

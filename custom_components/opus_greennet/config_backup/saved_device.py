@@ -14,6 +14,7 @@ from ..const import DOMAIN, KEY_CHANNEL
 from ..coordinator import OpusGreenNetCoordinator
 from ..protocol import MASKED_GATEWAY_ID, metadata_text
 from .gateway_engine import (
+    DEVICE_ID_RE,
     as_object,
     as_objects,
     as_text,
@@ -27,6 +28,8 @@ from .texts import tr
 type Link = dict[str, Any]
 
 SIDES = ("inbound", "outbound")
+# Profiles of buttons and sensors: a link with one of them leads to no gateway.
+SENDER_EEPS = ("A5-04-", "A5-07-", "A5-08-", "A5-20-", "A5-30-", "D5-", "F6-")
 # Names for the page; any other setting is shown with its own key.
 PARAMETER_NAMES = {
     "dimmerMode": "Dimming mode",
@@ -184,10 +187,30 @@ def value_text(value: Any) -> str:
     return str(value).lower() if isinstance(value, bool) else str(value)
 
 
-def describe_link(link: Link, labels: Mapping[str, str] | None = None) -> str:
+def link_name(
+    link: Link, labels: Mapping[str, str] | None = None, side: str = "inbound"
+) -> str:
+    """Name the linked device, with its ID.
+
+    A device that nobody knows can be another gateway, also one that is no longer
+    in use. Its ID is its password, so only the end of it is shown. ``labels`` has
+    an empty text for a known device without a name.
+    """
+    linked = str(link["deviceId"])
+    if label := (labels or {}).get(linked.upper()):
+        return f"{label}, {linked}"
+    if side == "inbound" and str(link.get("eep")).upper().startswith(SENDER_EEPS):
+        return linked
+    # Also inside a longer text: whatever it is, it is not a device ID then.
+    known = linked.upper() in (labels or {}) or not DEVICE_ID_RE.fullmatch(linked)
+    return linked if known else f"…{linked[-4:]}"
+
+
+def describe_link(
+    link: Link, labels: Mapping[str, str] | None = None, side: str = "inbound"
+) -> str:
     """Name everything that a link consists of, the linked device first."""
-    label = (labels or {}).get(link["deviceId"].upper())
-    name = f"{label}, {link['deviceId']}" if label else link["deviceId"]
+    name = link_name(link, labels, side)
     parts = [str(link["eep"])] if "eep" in link else []
     if "channel" in link:
         parts.append(tr("channel {channel}", channel=link["channel"]))
@@ -212,10 +235,9 @@ def saved_values(
     ]
     if device.repeater:
         settings.append(tr("Repeater: {state}", state=device.repeater))
-    return {
-        "settings": settings,
-        "inbound": [describe_link(link, labels) for link in device.links["inbound"]],
-        "outbound": [describe_link(link, labels) for link in device.links["outbound"]],
+    return {"settings": settings} | {
+        side: [describe_link(link, labels, side) for link in device.links[side]]
+        for side in SIDES
     }
 
 

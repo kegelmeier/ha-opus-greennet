@@ -8,6 +8,7 @@ import pytest
 
 from custom_components.opus_greennet.config_backup import gateway_engine as gb
 from custom_components.opus_greennet.config_backup.saved_device import (
+    link_name,
     saved_devices,
     saved_values,
 )
@@ -587,8 +588,20 @@ def test_saved_values_are_shown_for_setting_them_by_hand() -> None:
     assert saved_values(saved_devices(backup)[ACTUATOR]) == {
         "settings": ["LED-Farbe: green", "unknownKey: 3 s", "Repeater: off"],
         "inbound": ["FEF00001 (F6-02-01, Kanal 1, Wippe A0AI, centralOn = false)"],
-        "outbound": ["0000DD04"],
+        "outbound": ["…DD04"],
     }
+
+
+def test_a_linked_device_nobody_knows_is_not_named_in_full() -> None:
+    """It can be a gateway that is no longer in use; its ID is its password."""
+    button = {"deviceId": "0000EE05", "eep": "F6-02-01"}
+    odd = {"deviceId": "Group 7"}
+    labels = {"0000DD04": "Lamp", "0000DD06": ""}
+    named = [link_name({"deviceId": key}, labels) for key in ("0000DD04", "0000dd06")]
+    assert named == ["Lamp, 0000DD04", "0000dd06"]
+    assert link_name(button) == "0000EE05" and link_name(odd) == "Group 7"
+    # The device reports to it, so it is no button.
+    assert link_name(button, side="outbound") == "…EE05"
 
 
 STORED = {

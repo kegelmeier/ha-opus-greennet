@@ -454,7 +454,49 @@ async def test_the_id_of_another_gateway_is_not_shown(
     }
     data = store.encrypt(json.dumps(content).encode(), PASSWORD)
     shown = await jobs.async_gateway_show(jobs.store.write(data), PASSWORD)
-    assert shown["devices"][0]["values"]["outbound"] == ["<gateway-id> (D2-05-02)"]
+    assert shown["devices"][0]["values"]["outbound"] == ["…0011 (D2-05-02)"]
+
+
+async def test_no_text_of_a_backup_shows_the_id_of_a_gateway(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """Somebody can have put it into a name, for one gateway or for the other."""
+    entry = await setup_bridge(hass, gateway)
+    here, there = entry.data["eag_id"], "A1B2C3D4"
+    device = {"deviceId": DEVICE, "friendlyId": f"To {here}", "location": there}
+    content = {
+        "format": gateway_engine.FORMAT_NAME,
+        "version": gateway_engine.FORMAT_VERSION,
+        "eurid": there,
+        "devices": [device],
+        "errors": [{"path": f"/devices/{DEVICE}/linkTables", "error": f"{here} busy"}],
+    }
+    data = store.encrypt(json.dumps(content).encode(), PASSWORD)
+    jobs = BackupManager(hass)
+    shown = await jobs.async_gateway_show(jobs.store.write(data), PASSWORD)
+    (listed,) = shown["devices"]
+    assert (listed["id"], listed["name"]) == (DEVICE, "To <gateway-id>")
+    assert listed["location"] == "<gateway-id>"
+    text = json.dumps(shown).upper()
+    assert here.upper() not in text and there not in text
+
+
+async def test_a_job_does_not_show_the_id_of_another_gateway(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """Neither in its log nor in the error it ends with."""
+    entry = await setup_bridge(hass, gateway)
+    eurid = entry.data["eag_id"]
+    jobs = BackupManager(hass)
+
+    async def work(say: Callable[[str], None]) -> dict[str, Any]:
+        say(f"Lamp {eurid.lower()}")
+        raise JobError(f"{eurid} is busy")
+
+    jobs._start("gateway_create", work)
+    job = await _finish(jobs)
+    assert job["lines"] == ["Lamp <gateway-id>"]
+    assert job["error"] == "<gateway-id> is busy"
 
 
 @pytest.mark.parametrize(
@@ -547,7 +589,7 @@ async def test_a_backup_ends_when_the_gateway_goes_offline(
     shown = await jobs.async_gateway_show(listed["id"], PASSWORD)
     assert shown["partial"] is True and len(shown["devices"]) == 2
     assert "Timer: 1" in shown["devices"][0]["values"]["settings"]
-    assert shown["devices"][1]["values"]["inbound"] == ["FEF00001"]
+    assert shown["devices"][1]["values"]["inbound"] == ["…0001"]
 
 
 async def test_one_device_without_an_answer_does_not_end_the_backup(
