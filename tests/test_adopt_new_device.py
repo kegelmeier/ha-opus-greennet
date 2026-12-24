@@ -23,6 +23,7 @@ from custom_components.opus_greennet.const import (
     CONF_ALLOW_SETTING_WRITES,
     DOMAIN,
     ISSUE_NEW_DEVICE,
+    markdown_placeholders,
 )
 from tests.fake_gateway import FakeGateway, device_object
 from tests.ha_helpers import setup_bridge, wait_for_entity
@@ -78,10 +79,9 @@ async def test_found_device_is_offered_under_repairs(
     assert issue is not None
     assert issue.is_fixable
     assert issue.translation_key == ISSUE_NEW_DEVICE
-    assert issue.translation_placeholders == {
-        "device_id": "NEW",
-        "name": "found_sensor",
-    }
+    assert issue.translation_placeholders == markdown_placeholders(
+        device_id="NEW", name="found_sensor"
+    )
     # A device without the field or with ``operable: true`` gets no notice.
     assert registry.async_get_issue(DOMAIN, _issue_id(entry.entry_id, "PLAIN")) is None
     assert gateway.requests_to("POST", "/devices/NEW") == []
@@ -99,10 +99,9 @@ async def test_confirmed_adoption_sends_operable_and_name_once(
     manager, result = await _start_flow(hass, entry.entry_id)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "adopt"
-    assert result["description_placeholders"] == {
-        "device_id": "NEW",
-        "name": "found_sensor",
-    }
+    assert result["description_placeholders"] == markdown_placeholders(
+        device_id="NEW", name="found_sensor"
+    )
 
     result = await manager.async_configure(
         result["flow_id"], {"friendly_id": "Flur_Feuchte"}
@@ -223,7 +222,11 @@ async def test_refusal_in_gateway_document_is_a_failure(
     entry = await _setup(hass, gateway)
     # HTTP 200, but the document reports a refusal (name already used).
     gateway.responses["/devices/NEW"] = {
-        "header": {"httpStatus": 400, "code": 3102, "message": "duplicate"}
+        "header": {
+            "httpStatus": 400,
+            "code": 3102,
+            "message": "[duplicate](https://example.org)",
+        }
     }
     manager, result = await _start_flow(hass, entry.entry_id)
     result = await manager.async_configure(
@@ -231,6 +234,10 @@ async def test_refusal_in_gateway_document_is_a_failure(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "adoption_failed"
+    # The dialog shows it as Markdown: no link of the gateway's choosing.
+    assert result["description_placeholders"] is not None
+    error = result["description_placeholders"]["error"]
+    assert "\\[duplicate\\]\\(https" in error
 
 
 async def test_rejected_login_is_a_failure(
@@ -258,7 +265,9 @@ async def test_form_keeps_working_when_the_notice_is_cleared(
     await wait_for_entity(hass, "sensor", "AABB0011_NEW_humidity")
     result = await manager.async_configure(result["flow_id"], {"friendly_id": ""})
     assert result["type"] is FlowResultType.FORM
-    assert result["description_placeholders"] == {"device_id": "NEW", "name": "NEW"}
+    assert result["description_placeholders"] == markdown_placeholders(
+        device_id="NEW", name="NEW"
+    )
     result = await manager.async_configure(result["flow_id"], {"friendly_id": "Office"})
     assert result["reason"] == "no_longer_pending"
     assert gateway.requests_to("POST", "/devices/NEW") == []

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from types import MappingProxyType
 from typing import Final
 
@@ -32,6 +33,25 @@ def log_text(value: object) -> str:
     characters become a space, so a value cannot start a forged log line.
     """
     return "".join(char if char.isprintable() else " " for char in str(value))
+
+
+_MARKDOWN: Final = re.compile(r"([!-/:-@\[-`{-~])")
+
+
+def markdown_text(value: object) -> str:
+    """Return gateway text for a dialog description, which is Markdown.
+
+    A name cannot add a link, a picture or formatting there. Titles and field
+    labels are plain text and take the name as it is.
+    """
+    return _MARKDOWN.sub(r"\\\1", log_text(value))
+
+
+def markdown_placeholders(**texts: str) -> dict[str, str]:
+    """Return each text as it is for the title, and escaped for the description."""
+    return texts | {
+        f"{key}_markdown": markdown_text(value) for key, value in texts.items()
+    }
 
 
 DEFAULT_PORT: Final = 8080

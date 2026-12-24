@@ -12,9 +12,22 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant import config_entries
-from homeassistant.core import HomeAssistant
+from homeassistant.auth import auth_manager_from_config
+from homeassistant.auth.const import (
+    GROUP_ID_ADMIN,
+    GROUP_ID_READ_ONLY,
+    GROUP_ID_USER,
+)
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import Context, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+    UnknownUser,
+)
+from homeassistant.helpers import entity_registry as er
 
 from custom_components.opus_greennet import _register_services
 from custom_components.opus_greennet.api import OpusTimeoutError
@@ -414,3 +427,72 @@ def test_device_configuration_actions_are_for_administrators_only() -> None:
     } <= admin_only
     # Moving a blind is an everyday action, not an administrator one.
     assert "set_cover_position" not in admin_only
+
+
+# -- who may use the actions that switch or move -------------------------------
+
+
+@pytest.fixture
+async def cover_entry(hass: HomeAssistant, gateway: FakeGateway) -> ConfigEntry:
+    """Set up a blind, with an owner who already exists."""
+    hass.auth = await auth_manager_from_config(hass, [], [])
+    await hass.auth.async_create_user("Owner", group_ids=[GROUP_ID_ADMIN])
+    gateway.devices = [
+        device_object(
+            DEVICE_ID,
+            "D2-05-02",
+            friendly_id="Blind",
+            states=[{"key": "position", "value": "0"}],
+        )
+    ]
+    return await setup_bridge(hass, gateway)
+
+
+async def _act(hass: HomeAssistant, action: str, context: Context) -> None:
+    data: dict[str, object] = {"device_id": DEVICE_ID}
+    if action == "set_cover_position":
+        data["position"] = 40
+    await hass.services.async_call(DOMAIN, action, data, blocking=True, context=context)
+
+
+@pytest.mark.parametrize("action", ["set_cover_position", "query_device_status"])
+async def test_a_user_who_may_only_look_moves_nothing(
+    hass: HomeAssistant, gateway: FakeGateway, cover_entry: ConfigEntry, action: str
+) -> None:
+    """The same rights count as for the entity of the blind."""
+    path = f"/devices/{DEVICE_ID}/state"
+    gateway.requests.clear()
+    for groups in ([GROUP_ID_READ_ONLY], []):
+        user = await hass.auth.async_create_user("Guest", group_ids=groups)
+        with pytest.raises(Unauthorized):
+            await _act(hass, action, Context(user_id=user.id))
+    with pytest.raises(UnknownUser):
+        await _act(hass, action, Context(user_id="gone"))
+    assert gateway.requests_to("PUT", path) == []
+
+    user = await hass.auth.async_create_user("Family", group_ids=[GROUP_ID_USER])
+    admin = await hass.auth.async_create_user("Admin", group_ids=[GROUP_ID_ADMIN])
+    # An automation acts without a user.
+    for user_id in (user.id, admin.id, None):
+        await _act(hass, action, Context(user_id=user_id))
+    assert len(gateway.requests_to("PUT", path)) == 3
+
+
+async def test_a_blind_without_a_cover_entity_counts_its_other_entities(
+    hass: HomeAssistant, gateway: FakeGateway, cover_entry: ConfigEntry
+) -> None:
+    """Not every blind profile gets a cover; its users may still move it."""
+    device = cover_entry.runtime_data.coordinator.devices[DEVICE_ID]
+    path = f"/devices/{DEVICE_ID}/state"
+    gateway.requests.clear()
+    guest = await hass.auth.async_create_user("Guest", group_ids=[GROUP_ID_READ_ONLY])
+    user = await hass.auth.async_create_user("Family", group_ids=[GROUP_ID_USER])
+    er.async_get(hass).async_remove("cover.blind")
+    with (
+        patch.object(type(device), "entity_type", "sensor"),
+        patch.object(type(device), "is_cover", True),
+    ):
+        with pytest.raises(Unauthorized):
+            await _act(hass, "set_cover_position", Context(user_id=guest.id))
+        await _act(hass, "set_cover_position", Context(user_id=user.id))
+    assert len(gateway.requests_to("PUT", path)) == 1

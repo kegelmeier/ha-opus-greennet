@@ -1206,11 +1206,11 @@
     },
     "device_deleted_on_gateway": {
       "title": "Gerät am Gateway gelöscht: {device_name}",
-      "description": "Das Gateway meldet, dass das Gerät {device_name} ({device_id}) gelöscht wurde. Seine Entitäten bleiben nicht verfügbar; Namen, Entitäts-IDs und Einstellungen bleiben erhalten.\n\nWird das Gerät mit derselben ID wieder am Gateway angelegt, ist es wieder verfügbar und dieser Hinweis verschwindet. Brauchst du es nicht mehr, öffne das Gerät in Home Assistant und wähle Löschen. Das entfernt es nur aus Home Assistant und sendet nichts an das Gateway."
+      "description": "Das Gateway meldet, dass das Gerät {device_name_markdown} ({device_id_markdown}) gelöscht wurde. Seine Entitäten bleiben nicht verfügbar; Namen, Entitäts-IDs und Einstellungen bleiben erhalten.\n\nWird das Gerät mit derselben ID wieder am Gateway angelegt, ist es wieder verfügbar und dieser Hinweis verschwindet. Brauchst du es nicht mehr, öffne das Gerät in Home Assistant und wähle Löschen. Das entfernt es nur aus Home Assistant und sendet nichts an das Gateway."
     },
     "device_missing_on_gateway": {
       "title": "Gerät nicht mehr am Gateway: {device_name}",
-      "description": "Das Gateway führt das Gerät {device_name} ({device_id}) nicht mehr in seiner Liste. Vermutlich wurde es dort gelöscht, während Home Assistant nicht lief. Es wurde nichts entfernt: Namen, Entitäts-IDs und Einstellungen bleiben erhalten.\n\nFührt das Gateway das Gerät mit derselben ID wieder auf, verschwindet dieser Hinweis. Brauchst du es nicht mehr, öffne das Gerät in Home Assistant und wähle Löschen. Das entfernt es nur aus Home Assistant und sendet nichts an das Gateway."
+      "description": "Das Gateway führt das Gerät {device_name_markdown} ({device_id_markdown}) nicht mehr in seiner Liste. Vermutlich wurde es dort gelöscht, während Home Assistant nicht lief. Es wurde nichts entfernt: Namen, Entitäts-IDs und Einstellungen bleiben erhalten.\n\nFührt das Gateway das Gerät mit derselben ID wieder auf, verschwindet dieser Hinweis. Brauchst du es nicht mehr, öffne das Gerät in Home Assistant und wähle Löschen. Das entfernt es nur aus Home Assistant und sendet nichts an das Gateway."
     },
     "new_device": {
       "title": "Neues Gerät {name} ({device_id}) gefunden",
@@ -1218,7 +1218,7 @@
         "step": {
           "adopt": {
             "title": "{name} ({device_id}) übernehmen",
-            "description": "Das Gateway hat das Gerät {device_id} gefunden, aber noch nicht übernommen. Deshalb zeigt Home Assistant es nicht an. Beim Übernehmen wird es am Gateway betriebsbereit, wie in der Weboberfläche des Gateways, und erscheint in Home Assistant.\n\nGib den Namen ein, unter dem das Gateway das Gerät speichert, und wähle Absenden. Die Anfrage wird einmal gesendet und nicht wiederholt. Wenn das Gerät nicht dazugehören soll, ignoriere diesen Hinweis.",
+            "description": "Das Gateway hat das Gerät {device_id_markdown} gefunden, aber noch nicht übernommen. Deshalb zeigt Home Assistant es nicht an. Beim Übernehmen wird es am Gateway betriebsbereit, wie in der Weboberfläche des Gateways, und erscheint in Home Assistant.\n\nGib den Namen ein, unter dem das Gateway das Gerät speichert, und wähle Absenden. Die Anfrage wird einmal gesendet und nicht wiederholt. Wenn das Gerät nicht dazugehören soll, ignoriere diesen Hinweis.",
             "data": {
               "friendly_id": "Name am Gateway"
             },
@@ -1245,14 +1245,14 @@
         "step": {
           "confirm": {
             "title": "{name} am Gateway löschen",
-            "description": "{name} ({device_id}) wurde aus Home Assistant entfernt. Wenn du das Gerät auf dem Gateway behältst, erscheint es beim nächsten Laden wieder.\n\nBeim Löschen eines Host-Geräts löscht das Gateway auch alle zugehörigen Geräte ohne weitere Rückfrage. Zustände, Konfiguration und Kalender gehen dauerhaft verloren.\n\nSchließe den Dialog, um die Geräte auf dem Gateway zu behalten.",
+            "description": "{name_markdown} ({device_id_markdown}) wurde aus Home Assistant entfernt. Wenn du das Gerät auf dem Gateway behältst, erscheint es beim nächsten Laden wieder.\n\nBeim Löschen eines Host-Geräts löscht das Gateway auch alle zugehörigen Geräte ohne weitere Rückfrage. Zustände, Konfiguration und Kalender gehen dauerhaft verloren.\n\nSchließe den Dialog, um die Geräte auf dem Gateway zu behalten.",
             "data": {
               "confirm_delete": "Dieses Gerät und gegebenenfalls alle zugehörigen Geräte dauerhaft vom Gateway löschen"
             }
           },
           "force": {
             "title": "{name} gehört zu einem Host-Gerät",
-            "description": "Das Gateway hat {name} ({device_id}) nicht gelöscht: Es gehört zu einem Host-Gerät, das aus mehreren Geräten besteht.\n\nWenn du fortfährst, löscht das Gateway auch das Host-Gerät und alle seine übrigen Geräte. Das lässt sich nicht rückgängig machen.\n\nWähle Absenden nur, wenn das gewollt ist. Sonst schließe diesen Dialog; es wird nichts weiter gesendet.",
+            "description": "Das Gateway hat {name_markdown} ({device_id_markdown}) nicht gelöscht: Es gehört zu einem Host-Gerät, das aus mehreren Geräten besteht.\n\nWenn du fortfährst, löscht das Gateway auch das Host-Gerät und alle seine übrigen Geräte. Das lässt sich nicht rückgängig machen.\n\nWähle Absenden nur, wenn das gewollt ist. Sonst schließe diesen Dialog; es wird nichts weiter gesendet.",
             "data": {
               "confirm_delete": "Das Host-Gerät und alle zugehörigen Geräte dauerhaft löschen"
             }
