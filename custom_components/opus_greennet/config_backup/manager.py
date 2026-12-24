@@ -35,6 +35,7 @@ from .saved_device import (
     saved_devices,
     saved_values,
     source_eurid,
+    unknown_receivers,
 )
 from .store import (
     FOLDER,
@@ -363,13 +364,14 @@ class BackupManager:
         return coordinator
 
     @callback
-    def _gateway_mask(self, source: str | None = None) -> Callable[[str], str]:
+    def _gateway_mask(self, *others: str | None) -> Callable[[str], str]:
         """Return what hides the gateways' IDs, which are their passwords.
 
-        That is ``source``, where a backup came from, and all that are set up here.
+        That is all that are set up here, and ``others``: where a backup came from,
+        and what could be a gateway.
         """
         entries = self.hass.config_entries.async_entries(DOMAIN)
-        hidden = [source, *(entry.data.get(CONF_EAG_ID) for entry in entries)]
+        hidden = [*others, *(entry.data.get(CONF_EAG_ID) for entry in entries)]
         return lambda text: mask_gateway_identifiers(text, *hidden)
 
     def _entry_of(self, eurid: str | None) -> str | None:
@@ -413,7 +415,6 @@ class BackupManager:
         source = self._entry_of(eurid)
         asked = entry_id or source
         present = {asked: await self._async_present(asked)} if asked else {}
-        mask = self._gateway_mask(eurid)
         places = async_places(self.hass, source)
 
         def show() -> dict[str, Any]:
@@ -429,6 +430,8 @@ class BackupManager:
                 for key, place in places.items()
                 if (label := gateway_engine.place_text(*place))
             }
+            strangers = unknown_receivers((d.links for d in found.values()), labels)
+            mask = self._gateway_mask(eurid, *strangers)
             saved = {key: (d, saved_values(d, labels)) for key, d in found.items()}
             notes = gateway_engine.stored_notes(backup)
             devices = [

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -204,6 +204,22 @@ def link_name(
     # Also inside a longer text: whatever it is, it is not a device ID then.
     known = linked.upper() in (labels or {}) or not DEVICE_ID_RE.fullmatch(linked)
     return linked if known else f"…{linked[-4:]}"
+
+
+def unknown_receivers(
+    tables: Iterable[Mapping[str, Iterable[Link]]], labels: Mapping[str, str]
+) -> set[str]:
+    """Return the IDs of devices nobody knows that others report to.
+
+    One of them can be a gateway that is no longer in use. It can also be linked
+    like a button, and ``link_name`` shows a button in full.
+    """
+    linked = {str(link["deviceId"]) for t in tables for link in t["outbound"]}
+    return {
+        key
+        for key in linked
+        if DEVICE_ID_RE.fullmatch(key) and key.upper() not in labels
+    }
 
 
 def describe_link(

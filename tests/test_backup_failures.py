@@ -481,6 +481,29 @@ async def test_no_text_of_a_backup_shows_the_id_of_a_gateway(
     assert here.upper() not in text and there not in text
 
 
+async def test_an_old_gateway_that_is_linked_like_a_button_is_not_shown(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """Nobody knows it any more, but the devices still report to it."""
+    await setup_bridge(hass, gateway)
+    old, button = "A1B2C3E5", {"deviceId": "FEF00001", "eep": "F6-02-01"}
+    links = {
+        "inbound": [{"deviceId": old, "eep": "F6-02-01"}, button],
+        "outbound": [{"deviceId": old, "eep": "D2-05-02"}],
+    }
+    content = {
+        "format": gateway_engine.FORMAT_NAME,
+        "version": gateway_engine.FORMAT_VERSION,
+        "devices": [{"deviceId": DEVICE, "linkTables": links}],
+    }
+    data = store.encrypt(json.dumps(content).encode(), PASSWORD)
+    jobs = BackupManager(hass)
+    shown = await jobs.async_gateway_show(jobs.store.write(data), PASSWORD)
+    values = shown["devices"][0]["values"]
+    assert values["inbound"] == ["<gateway-id> (F6-02-01)", "FEF00001 (F6-02-01)"]
+    assert values["outbound"] == ["…C3E5 (D2-05-02)"]
+
+
 async def test_a_job_does_not_show_the_id_of_another_gateway(
     hass: HomeAssistant, gateway: FakeGateway
 ) -> None:

@@ -66,7 +66,7 @@ Open a backup with its password to see the devices. **Saved values** shows the
 settings, buttons and sensors of a device. Device keys are never shown. A linked
 device that neither the backup nor Home Assistant knows can be another gateway, whose
 ID is its password. The page then shows only the last four characters, unless it is a
-button or a sensor.
+button or a sensor that no device reports to.
 
 An uploaded backup keeps the date in its file name (`opus-gateway-<date>-…`). If you
 renamed the file, the page shows it as uploaded and does not count it as the last
