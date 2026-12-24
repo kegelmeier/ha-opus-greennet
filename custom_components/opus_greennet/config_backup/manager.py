@@ -418,7 +418,10 @@ class BackupManager:
         places = async_places(self.hass, source)
 
         def show() -> dict[str, Any]:
-            found = saved_devices(backup)
+            # A gateway that lists itself: its ID is not shown, so it could not be
+            # chosen either.
+            own = self._gateway_mask(eurid)
+            found = {k: d for k, d in saved_devices(backup).items() if own(k) == k}
             # A button may only be known here, a deleted device only in the backup.
             labels = dict.fromkeys(places, "")
             labels |= {

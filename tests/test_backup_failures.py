@@ -481,6 +481,25 @@ async def test_no_text_of_a_backup_shows_the_id_of_a_gateway(
     assert here.upper() not in text and there not in text
 
 
+async def test_a_gateway_that_lists_itself_is_no_device(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """Its ID is hidden, and nothing could be done with it on the page."""
+    entry = await setup_bridge(hass, gateway)
+    there = "A1B2C3D4"
+    ids = (there, entry.data["eag_id"], DEVICE)
+    content = {
+        "format": gateway_engine.FORMAT_NAME,
+        "version": gateway_engine.FORMAT_VERSION,
+        "eurid": there,
+        "devices": [{"deviceId": did} for did in ids],
+    }
+    data = store.encrypt(json.dumps(content).encode(), PASSWORD)
+    jobs = BackupManager(hass)
+    shown = await jobs.async_gateway_show(jobs.store.write(data), PASSWORD)
+    assert [device["id"] for device in shown["devices"]] == [DEVICE]
+
+
 async def test_an_old_gateway_that_is_linked_like_a_button_is_not_shown(
     hass: HomeAssistant, gateway: FakeGateway
 ) -> None:
