@@ -1206,11 +1206,11 @@
     },
     "device_deleted_on_gateway": {
       "title": "Device deleted at the gateway: {device_name}",
-      "description": "The gateway reports that device {device_name} ({device_id}) was deleted. Its entities stay unavailable; their names, entity IDs and settings are kept.\n\nIf the device is added to the gateway again with the same ID, it becomes available again and this notice disappears. If you no longer need it, open the device in Home Assistant and choose Delete. This only removes it from Home Assistant and sends nothing to the gateway."
+      "description": "The gateway reports that device {device_name_markdown} ({device_id_markdown}) was deleted. Its entities stay unavailable; their names, entity IDs and settings are kept.\n\nIf the device is added to the gateway again with the same ID, it becomes available again and this notice disappears. If you no longer need it, open the device in Home Assistant and choose Delete. This only removes it from Home Assistant and sends nothing to the gateway."
     },
     "device_missing_on_gateway": {
       "title": "Device no longer on the gateway: {device_name}",
-      "description": "The gateway no longer lists device {device_name} ({device_id}). It was probably deleted there while Home Assistant was not running. Nothing was removed: its names, entity IDs and settings are kept.\n\nIf the gateway lists the device again with the same ID, this notice disappears. If you no longer need it, open the device in Home Assistant and choose Delete. This only removes it from Home Assistant and sends nothing to the gateway."
+      "description": "The gateway no longer lists device {device_name_markdown} ({device_id_markdown}). It was probably deleted there while Home Assistant was not running. Nothing was removed: its names, entity IDs and settings are kept.\n\nIf the gateway lists the device again with the same ID, this notice disappears. If you no longer need it, open the device in Home Assistant and choose Delete. This only removes it from Home Assistant and sends nothing to the gateway."
     },
     "new_device": {
       "title": "New device {name} ({device_id}) found",
@@ -1218,7 +1218,7 @@
         "step": {
           "adopt": {
             "title": "Take over {name} ({device_id})",
-            "description": "The gateway has found the device {device_id} but has not taken it over yet, so Home Assistant does not show it. Taking it over makes it operable on the gateway, like in the gateway's web interface, and adds it to Home Assistant.\n\nEnter the name the gateway stores for the device and select Submit. The request is sent once and not repeated. To leave the device out, ignore this notice.",
+            "description": "The gateway has found the device {device_id_markdown} but has not taken it over yet, so Home Assistant does not show it. Taking it over makes it operable on the gateway, like in the gateway's web interface, and adds it to Home Assistant.\n\nEnter the name the gateway stores for the device and select Submit. The request is sent once and not repeated. To leave the device out, ignore this notice.",
             "data": {
               "friendly_id": "Name on the gateway"
             },
@@ -1245,14 +1245,14 @@
         "step": {
           "confirm": {
             "title": "Delete {name} on the gateway",
-            "description": "{name} ({device_id}) was removed from Home Assistant. If you keep it on the gateway, it will return on reload.\n\nDeleting a host device also deletes all its associated devices without another prompt. Their states, configuration and calendars are permanently lost.\n\nClose this dialog to keep the devices on the gateway.",
+            "description": "{name_markdown} ({device_id_markdown}) was removed from Home Assistant. If you keep it on the gateway, it will return on reload.\n\nDeleting a host device also deletes all its associated devices without another prompt. Their states, configuration and calendars are permanently lost.\n\nClose this dialog to keep the devices on the gateway.",
             "data": {
               "confirm_delete": "Permanently delete this device and any associated devices from the gateway"
             }
           },
           "force": {
             "title": "{name} belongs to a host device",
-            "description": "The gateway did not delete {name} ({device_id}): it is part of a host device that consists of several devices.\n\nIf you continue, the gateway also deletes the host device and all of its other devices. This cannot be undone.\n\nSelect Submit only if this is intended. Otherwise close this dialog; nothing more is sent.",
+            "description": "The gateway did not delete {name_markdown} ({device_id_markdown}): it is part of a host device that consists of several devices.\n\nIf you continue, the gateway also deletes the host device and all of its other devices. This cannot be undone.\n\nSelect Submit only if this is intended. Otherwise close this dialog; nothing more is sent.",
             "data": {
               "confirm_delete": "Permanently delete the host and all its associated devices"
             }

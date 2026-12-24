@@ -162,12 +162,20 @@ async def test_other_refusal_is_reported(
     entry = await _remove_in_home_assistant(hass, gateway)
     gateway.http_status[PATH] = 404
     gateway.responses[PATH] = {
-        "header": {"httpStatus": 404, "code": 3100, "message": "unknown device"}
+        "header": {
+            "httpStatus": 404,
+            "code": 3100,
+            "message": "[unknown](https://example.org)",
+        }
     }
     manager, result = await _start_flow(hass, entry.entry_id)
     result = await manager.async_configure(result["flow_id"], {"confirm_delete": True})
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "removal_failed"
+    # The dialog shows it as Markdown: no link of the gateway's choosing.
+    assert result["description_placeholders"] is not None
+    error = result["description_placeholders"]["error"]
+    assert "\\[unknown\\]\\(https" in error
     assert _deletes(gateway) == [""]
 
 

@@ -8,6 +8,7 @@ notice in Repairs points out an enabled writing entity while write access is off
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -20,6 +21,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 
+from custom_components.opus_greennet.api import PRIORITY_COMMAND
 from custom_components.opus_greennet.const import (
     CONF_ALLOW_SETTING_WRITES,
     DOMAIN,
@@ -30,7 +32,7 @@ from custom_components.opus_greennet.write_access import (
     async_update_write_access_issue,
     setting_writes_allowed,
 )
-from tests.fake_gateway import FakeGateway
+from tests.fake_gateway import FakeGateway, device_object
 from tests.ha_helpers import configure_bridge, setup_bridge
 from tests.test_coordinator_commands import (
     connected_coordinator as connected_coordinator,
@@ -355,3 +357,28 @@ def test_the_warning_texts_exist_in_every_language(name: str) -> None:
     assert issue["title"]
     assert "{name}" in issue["description"]
     assert "{device_id}" in texts["exceptions"]["write_access_disabled"]["message"]
+
+
+@pytest.mark.parametrize("write", ["configuration", "repeater"])
+async def test_access_switched_off_while_a_write_waits(
+    hass: HomeAssistant, gateway: FakeGateway, write: str
+) -> None:
+    """The option is looked at once more right before sending."""
+    gateway.devices = [device_object("AABB1122", "D2-01-00", friendly_id="Desk")]
+    entry = await setup_bridge(hass, gateway)
+    coordinator = entry.runtime_data.coordinator
+    device = coordinator.devices["AABB1122"]
+    await coordinator._radio_queue.acquire(PRIORITY_COMMAND)
+    task = asyncio.create_task(
+        coordinator._async_set_repeater_state(device, "level1")
+        if write == "repeater"
+        else coordinator.async_set_device_configuration("AABB1122", DIRECT_CONFIG)
+    )
+    await asyncio.sleep(0)
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_ALLOW_SETTING_WRITES: False}
+    )
+    coordinator._radio_queue.release()
+    with pytest.raises(ServiceValidationError):
+        await task
+    assert [r for r in gateway.requests if r[0] == "PUT"] == []
