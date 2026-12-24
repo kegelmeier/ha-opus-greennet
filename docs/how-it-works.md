@@ -182,7 +182,8 @@ report updates the state as usual.
 The same applies to a blind position: without a position report Home Assistant
 restores the last reported position 30 seconds after the estimated end of the
 movement, or 120 seconds after the command when the blind has neither a
-configured nor an entered travel time. The command is not sent again. If the blind did move and only its
+configured nor an entered travel time. After an acknowledged Stop it is always
+120 seconds. The command is not sent again. If the blind did move and only its
 report was lost, the restored position is wrong until the next report.
 
 If an action is not acknowledged within 10 seconds it fails, but the gateway

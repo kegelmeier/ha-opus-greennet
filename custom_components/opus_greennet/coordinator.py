@@ -525,6 +525,27 @@ class CoverMovement:
     cancel: Callable[[], None] | None = None
     accepted: bool = True
     elapsed: bool = False
+    # End position a reference run drives to first.
+    via: int | None = None
+
+    def position_at(self, now: float) -> float | None:
+        """Return the estimated position, None without a known start."""
+        if self.start_position is None:
+            return None
+        via = self.target if self.via is None else self.via
+        first_leg = abs(via - self.start_position)
+        distance = first_leg + abs(self.target - via)
+        progress = min(1.0, max(0.0, (now - self.started_at) / self.travel))
+        covered = progress * distance
+        if covered < first_leg:
+            return self.start_position + (via - self.start_position) * (
+                covered / first_leg
+            )
+        if self.target == via:
+            return self.target
+        return via + (self.target - via) * (
+            (covered - first_leg) / abs(self.target - via)
+        )
 
     @property
     def grace(self) -> float:
@@ -717,6 +738,8 @@ class OpusGreenNetCoordinator:
         # set it (diagnostics only). A position that differs from the recorded
         # value was written by an entity estimate.
         self._position_origins: dict[tuple[str, int], tuple[str, int]] = {}
+        # Blinds that have not reported their position since the last stop.
+        self._unreported_stops: set[tuple[str, int]] = set()
         self._pending_reconciliation_queries: dict[
             tuple[str, int], list[Callable[[], None]]
         ] = {}
@@ -1715,6 +1738,9 @@ class OpusGreenNetCoordinator:
         self._settings_reading.discard(device_id)
         for origin_key in [k for k in self._position_origins if k[0] == device_id]:
             del self._position_origins[origin_key]
+        self._unreported_stops = {
+            key for key in self._unreported_stops if key[0] != device_id
+        }
         async_dispatcher_send(
             self.hass, f"{SIGNAL_DEVICE_REMOVED}_{self.eag_id}", device_id
         )
@@ -1989,6 +2015,28 @@ class OpusGreenNetCoordinator:
             if notify:
                 self._dispatch_state(device)
 
+    def _stop_cover_movement(self, device_id: str, channel_id: int) -> None:
+        """End a movement at its estimated position until the blind reports.
+
+        The last reported position is where the run started. Showing it again
+        would, for example, report a blind stopped on its way up as closed.
+        """
+        self._unreported_stops.add((device_id, channel_id))
+        movement = self._cover_movements.get((device_id, channel_id))
+        device = self.get_device(device_id)
+        if movement is None or device is None:
+            return
+        position = movement.position_at(monotonic())
+        self._clear_cover_movement(device_id, channel_id, notify=False)
+        if position is not None:
+            channel = device.get_or_create_channel(channel_id)
+            device.set_cover_estimate(channel, round(position))
+            channel.state_revision += 1
+            # Without an acknowledged command nothing else ends the estimate.
+            if (device_id, channel_id) not in self._cover_estimate_timeouts:
+                self._schedule_cover_estimate_timeout((device_id, channel_id))
+        self._dispatch_state(device)
+
     def _start_cover_movement(
         self,
         device: EnOceanDevice,
@@ -2010,12 +2058,7 @@ class OpusGreenNetCoordinator:
         current: float | None = known.position if known is not None else None
         now = monotonic()
         if previous is not None:
-            current = previous.start_position
-            if current is not None:
-                progress = min(
-                    1.0, max(0.0, (now - previous.started_at) / previous.travel)
-                )
-                current += (previous.target - current) * progress
+            current = previous.position_at(now)
         self._clear_cover_movement(device.device_id, channel_id, notify=False)
         full_time = device.travel_time(channel_id)
         if full_time is None:
@@ -2052,7 +2095,7 @@ class OpusGreenNetCoordinator:
         # Prevent an entity awaiting its acknowledgement from replacing the
         # last reported position with the target while the cover travels.
         channel.state_revision += 1
-        movement = CoverMovement(current, target, now, travel)
+        movement = CoverMovement(current, target, now, travel, via=via)
         self._cover_movements[key] = movement
 
         @callback
@@ -2109,7 +2152,7 @@ class OpusGreenNetCoordinator:
             if channel_id is None:
                 continue
             if function.get("key") == KEY_STOP and function.get("value") == "true":
-                self._clear_cover_movement(device.device_id, channel_id)
+                self._stop_cover_movement(device.device_id, channel_id)
                 self._cancel_reconciliation_queries(device.device_id, channel_id)
             elif function.get("key") == KEY_POSITION:
                 target = EnOceanDevice._parse_integer(
@@ -2135,6 +2178,7 @@ class OpusGreenNetCoordinator:
         confirmed = protocol.confirmed_fields_by_channel(functions)
         for channel_id, fields in confirmed.items():
             if KEY_POSITION in fields:
+                self._unreported_stops.discard((device_id, channel_id))
                 self._clear_cover_movement(device_id, channel_id, notify=False)
                 self._cancel_cover_estimate_timeout((device_id, channel_id))
             for field in fields:
@@ -2182,8 +2226,8 @@ class OpusGreenNetCoordinator:
         command to the position already shown is no run: the next report, even
         an unchanged one, would finish it at once with a wrong time. That also
         drops the timing of a blind sent back to its last position on the way:
-        its start is not known. A reference run is timed if it leaves the
-        position on its way.
+        its start is not known, and neither is it between a stop and the next
+        report. A reference run is timed if it leaves the position on its way.
         """
         if device is None or device.entity_type != "cover":
             return
@@ -2216,10 +2260,13 @@ class OpusGreenNetCoordinator:
                 channel = device.channels.get(channel_id)
                 start = channel.position if channel is not None else None
                 via = REFERENCE_RUN_ENDS.get(repositioning or "", target)
-                if start is not None and all(
-                    abs(end - target) <= COVER_RUN_TARGET_TOLERANCE
-                    for end in (start, via)
-                ):
+                if (
+                    start is not None
+                    and all(
+                        abs(end - target) <= COVER_RUN_TARGET_TOLERANCE
+                        for end in (start, via)
+                    )
+                ) or key in self._unreported_stops:
                     self._cover_runs.pop(key, None)
                     continue
                 self._cover_runs[key] = CoverRun(
@@ -3006,7 +3053,7 @@ class OpusGreenNetCoordinator:
         self, device_id: str, channel: int = 0
     ) -> CommandDelivery:
         """Stop cover movement."""
-        self._clear_cover_movement(device_id, channel)
+        self._stop_cover_movement(device_id, channel)
         self._cancel_reconciliation_queries(device_id, channel)
         functions: list[WireFunction] = [{"key": KEY_STOP, "value": "true"}]
         return await self.async_send_command(

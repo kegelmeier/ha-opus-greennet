@@ -310,10 +310,12 @@ functions are dropped and no channel is created. **[Code][Test]**
   **[HW][Upstream note][Code][Test]**
 - Diagnostics show per cover channel `position_origin`: `device list`,
   `reported` (device report or `device` document), `estimated` (foreign
-  command or entity estimate after an acknowledgement), `assumed` (travel
+  command, entity estimate after an acknowledgement, or the interpolated
+  position after Stop), `assumed` (travel
   estimate ended after movement time + 5 s without a report) or `restored`
   (last reported position after a command without a report: 30 s after the
-  travel estimate, 120 s after the command without a movement time). `unknown`
+  travel estimate, 120 s after the command without a movement time or after
+  an acknowledged Stop). `unknown`
   changes neither the position nor its origin. **[Code][Test]**
 
 ## 8. Entity inventory and identities (A5, unchanged)

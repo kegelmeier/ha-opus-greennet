@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import async_track_state_change_event
 
 from custom_components.opus_greennet import protocol
 from custom_components.opus_greennet.coordinator import CoverMovement
@@ -182,14 +183,17 @@ async def test_feedback_before_ack_prevents_new_delayed_queries(motion, radio, t
 async def test_stop_clears_motion_before_ack_and_preserves_stop_protocol(
     motion, radio, timers
 ):
-    coord, channel, _ = motion
+    coord, channel, clock = motion
     await coord.async_set_cover_position("DEV1", 0)
     old = timers[:]
+    clock[0] += 10
     radio.auto_respond = False
     task = asyncio.create_task(coord.async_stop_cover("DEV1"))
     await radio.wait_sent(2)
     assert channel.movement is None
-    assert channel.position == 100  # Stop does not invent a final position.
+    # 10 of 25 seconds from closed: estimated, not reported.
+    assert channel.position == 60
+    assert coord.position_origin("DEV1", 0) == "estimated"
     # The expiry of the first command stays until the stop is acknowledged.
     assert [cancel.called for _, _, cancel in old] == [True, True, True, False]
     assert radio.functions()[-1] == [{"key": "stop", "value": "true"}]
@@ -197,6 +201,145 @@ async def test_stop_clears_motion_before_ack_and_preserves_stop_protocol(
     await task
     assert old[-1][2].called
     assert [delay for delay, _, _ in timers[-3:]] == [5, 20, 120]
+
+
+async def test_a_stop_without_any_report_restores_the_reported_position(motion, timers):
+    coord, channel, clock = motion
+    await coord.async_set_cover_position("DEV1", 0)
+    clock[0] += 10
+    await coord.async_stop_cover("DEV1")
+    assert channel.position == 60
+    await fire_timer(coord, timers[-1])
+    assert channel.position == 100
+    assert coord.position_origin("DEV1", 0) == "restored"
+
+
+async def test_the_estimate_ends_even_if_no_command_was_acknowledged(
+    motion, radio, timers
+):
+    coord, channel, clock = motion
+    rejected = {"header": {"httpStatus": 400}}
+    radio.auto_respond = False
+    move = asyncio.create_task(coord.async_set_cover_position("DEV1", 0))
+    await radio.wait_sent(1)
+    clock[0] += 5
+    stop = asyncio.create_task(coord.async_stop_cover("DEV1"))
+    await asyncio.sleep(0)
+    assert channel.position == 80
+    radio.respond(rejected)
+    await radio.wait_sent(2)
+    radio.respond(rejected)
+    results = await asyncio.gather(move, stop, return_exceptions=True)
+    assert all(isinstance(result, HomeAssistantError) for result in results)
+    assert channel.position == 80
+
+    [cancel] = coord._cover_estimate_timeouts.values()
+    [timer] = [timer for timer in timers if timer[2] is cancel]
+    assert timer[0] == 120
+    await fire_timer(coord, timer)
+    assert channel.position == 100
+    assert not coord._cover_estimate_timeouts
+
+
+@pytest.mark.parametrize(
+    ("travel_time", "stop_after"),
+    [
+        (10, 12),  # too short, still shown as moving
+        (10, 18),  # too short, the estimate has already ended
+        (None, 4),  # no travel time: the target is shown at once
+    ],
+)
+async def test_no_run_time_between_a_stop_and_the_next_report(
+    motion, timers, travel_time, stop_after
+):
+    """The shown start is not reported: half a run must not become a full one."""
+    coord, channel, clock = motion
+    channel.vertical_movement_time = travel_time
+    entity = entity_for(coord)
+    await entity.async_open_cover()
+    clock[0] += stop_after
+    if stop_after == 18:
+        await fire_timer(coord, timers[0])
+    await entity.async_stop_cover()
+    assert channel.position == 0
+    await coord.async_set_cover_position("DEV1", 100)
+    clock[0] += 12
+    receive_feedback(coord, [{"key": "position", "value": 100}])
+    assert coord.last_cover_runs == {}
+
+    await coord.async_set_cover_position("DEV1", 0)
+    clock[0] += 12
+    receive_feedback(coord, [{"key": "position", "value": 0}])
+    assert coord.last_cover_runs["DEV1", 0].full_travel is True
+
+    await coord.async_set_cover_position("DEV1", 100)
+    await coord.async_stop_cover("DEV1")
+    assert coord._unreported_stops == {("DEV1", 0)}
+    coord.async_forget_device("DEV1")
+    assert coord._unreported_stops == set()
+
+
+async def test_a_stop_command_of_another_controller_shows_the_estimate(motion):
+    coord, channel, clock = motion
+    command_echo(coord, [{"key": "position", "value": 0}])
+    clock[0] += 5
+    command_echo(coord, [{"key": "stop", "value": "true"}])
+    assert channel.movement is None
+    assert channel.position == 80
+
+
+async def test_stop_keeps_an_unknown_start_unknown(motion):
+    coord, channel, clock = motion
+    channel.position = None
+    await coord.async_set_cover_position("DEV1", 0)
+    clock[0] += 5
+    await coord.async_stop_cover("DEV1")
+    assert channel.movement is None
+    assert channel.position is None
+
+
+@pytest.mark.parametrize(
+    ("movement", "positions"),
+    [
+        # seconds after the start: estimated position (0 = open)
+        (CoverMovement(100, 0, 0.0, 20.0), {-1: 100, 5: 75, 20: 0, 30: 0}),
+        (CoverMovement(None, 0, 0.0, 20.0), {5: None}),
+        # Reference run closed -> open -> closed, then 80 -> open -> 40.
+        (CoverMovement(100, 100, 0.0, 40.0, via=0), {10: 50, 20: 0, 30: 50, 40: 100}),
+        (CoverMovement(80, 40, 0.0, 24.0, via=0), {8: 40, 16: 0, 20: 20, 24: 40}),
+        # Already at the end it drives to first.
+        (CoverMovement(0, 50, 0.0, 10.0, via=0), {5: 25}),
+    ],
+)
+def test_estimated_position_during_a_run(movement, positions):
+    for seconds, expected in positions.items():
+        position = movement.position_at(seconds)
+        assert position == (None if expected is None else pytest.approx(expected))
+
+
+async def test_stopping_an_opening_blind_never_shows_it_closed(hass, gateway):
+    gateway.devices = [device_object("BLIND1", "D2-05-02")]
+    entry = await setup_bridge(hass, gateway)
+    entity_id = await wait_for_entity(hass, "cover", "AABB0011_BLIND1")
+    device = entry.runtime_data.coordinator.devices["BLIND1"]
+    device.local_travel_times = {0: 1.0}
+    await gateway.push(telegram("BLIND1", [{"key": "position", "value": 100}]))
+    await wait_until(lambda: hass.states.get(entity_id).state == "closed")
+    seen = []
+    async_track_state_change_event(
+        hass, [entity_id], lambda event: seen.append(event.data["new_state"].state)
+    )
+    target = {"entity_id": entity_id}
+    await hass.services.async_call("cover", "open_cover", target, blocking=True)
+    await asyncio.sleep(0.3)
+    await hass.services.async_call("cover", "stop_cover", target, blocking=True)
+    await gateway.push(telegram("BLIND1", [{"key": "position", "value": 51}]))
+    await wait_until(
+        lambda: hass.states.get(entity_id).attributes["current_position"] == 49
+    )
+    await hass.async_block_till_done()
+    assert seen[0] == "opening"
+    assert set(seen[1:]) == {"open"}
 
 
 async def test_rejected_command_does_not_clear_another_channels_motion(
