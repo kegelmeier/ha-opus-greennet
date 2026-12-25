@@ -1932,6 +1932,22 @@ class OpusGreenNetCoordinator:
         )
         self._dispatch_state(device)
 
+    def _record_sent_command(
+        self,
+        device_id: str,
+        functions: Sequence[WireFunction],
+        now: float,
+    ) -> None:
+        """Remember an outbound target command briefly to ignore its echo."""
+        signature = protocol.command_signature(functions)
+        if not signature:
+            return
+        sent = [
+            entry for entry in self._sent_commands.get(device_id, []) if entry[0] > now
+        ]
+        sent.append((now + OWN_COMMAND_ECHO_SECONDS, signature))
+        self._sent_commands[device_id] = sent
+
     def _is_own_echo(
         self, device_id: str, functions: Sequence[WireFunction], now: float
     ) -> bool:
@@ -2734,6 +2750,7 @@ class OpusGreenNetCoordinator:
         revisions: dict[tuple[int, str], int] = {}
         started_movements: dict[int, CoverMovement] = {}
         sent_at: list[float] = []
+        in_flight = False
         body = {"state": {"functions": list(functions)}}
         _LOGGER.debug("Sending command to OPUS device %s: %s", device_id, body)
 
@@ -2743,8 +2760,11 @@ class OpusGreenNetCoordinator:
         def snapshot_feedback() -> None:
             # Runs while owning the request slot, immediately before sending.
             # Feedback for an earlier queued command cannot confirm this one.
+            nonlocal in_flight
             if background and still_needed is not None and not still_needed():
                 raise request_error("request_cancelled", device_id, SUPERSEDED)
+            in_flight = True
+            self._command_waiters[device_id] = 1
             sent_at.append(monotonic())
             if is_query:
                 default = protocol.channel_from_functions(functions)
@@ -2770,7 +2790,6 @@ class OpusGreenNetCoordinator:
         else:
             priority = PRIORITY_COMMAND
 
-        self._command_waiters[device_id] = self._command_waiters.get(device_id, 0) + 1
         try:
             try:
                 response = await self._async_radio_request(
@@ -2847,16 +2866,9 @@ class OpusGreenNetCoordinator:
         else:
             return delivery
         finally:
-            self._sent_commands.setdefault(device_id, []).append(
-                (
-                    monotonic() + OWN_COMMAND_ECHO_SECONDS,
-                    protocol.command_signature(functions),
-                )
-            )
-            remaining = self._command_waiters[device_id] - 1
-            if remaining:
-                self._command_waiters[device_id] = remaining
-            else:
+            if sent_at:
+                self._record_sent_command(device_id, functions, monotonic())
+            if in_flight:
                 self._command_waiters.pop(device_id, None)
 
     def _with_channel_if_needed(
