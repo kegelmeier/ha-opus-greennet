@@ -205,8 +205,9 @@ ISSUE_DEVICE_DELETED = "device_deleted_on_gateway"
 ISSUE_DEVICE_MISSING = "device_missing_on_gateway"
 OUTBOUND_STATE_RECONCILIATION_DELAYS = (5.0, 20.0)
 # Give the second radio status check time to return before withdrawing an
-# unconfirmed on/off estimate.
+# unconfirmed on/off or dimmer estimate.
 SWITCH_ESTIMATE_TIMEOUT = 30.0
+DIM_ESTIMATE_TIMEOUT = 30.0
 # The same for a cover position, counted from the end of the travel estimate.
 COVER_ESTIMATE_TIMEOUT = 30.0
 # Without a configured travel time the end of the run is unknown: a full run
@@ -724,6 +725,7 @@ class OpusGreenNetCoordinator:
         # A failed status request can stop further checks while the estimate
         # still needs to expire.
         self._switch_estimate_timeouts: dict[tuple[str, int], Callable[[], None]] = {}
+        self._dim_estimate_timeouts: dict[tuple[str, int], Callable[[], None]] = {}
         self._cover_estimate_timeouts: dict[tuple[str, int], Callable[[], None]] = {}
         self._feedback_revisions: dict[tuple[str, int, str], int] = {}
         self._reconciling: set[tuple[str, int]] = set()
@@ -919,6 +921,8 @@ class OpusGreenNetCoordinator:
             self._cancel_reconciliation_queries(device_id, channel_id)
         for key in list(self._switch_estimate_timeouts):
             self._clear_switch_estimate(key, notify=False)
+        for key in list(self._dim_estimate_timeouts):
+            self._clear_dim_estimate(key, notify=False)
         for key in list(self._cover_estimate_timeouts):
             self._clear_cover_estimate(key, notify=False)
         self._reconcile_needed.clear()
@@ -1731,6 +1735,9 @@ class OpusGreenNetCoordinator:
         for switch_key in list(self._switch_estimate_timeouts):
             if switch_key[0] == device_id:
                 self._cancel_switch_estimate_timeout(switch_key)
+        for dim_key in list(self._dim_estimate_timeouts):
+            if dim_key[0] == device_id:
+                self._cancel_dim_estimate_timeout(dim_key)
         for cover_key in list(self._cover_estimate_timeouts):
             if cover_key[0] == device_id:
                 self._cancel_cover_estimate_timeout(cover_key)
@@ -2143,6 +2150,8 @@ class OpusGreenNetCoordinator:
             pending_key = (device_id, channel_id)
             if KEY_SWITCH in fields:
                 self._cancel_switch_estimate_timeout(pending_key)
+            if KEY_DIMMER in fields:
+                self._cancel_dim_estimate_timeout(pending_key)
             expected = self._pending_reconciliation_fields.get(pending_key)
             if expected is not None:
                 if awaited := sorted(expected & fields):
@@ -2345,6 +2354,34 @@ class OpusGreenNetCoordinator:
         cancel = async_call_later(self.hass, SWITCH_ESTIMATE_TIMEOUT, expire)
         self._switch_estimate_timeouts[key] = cancel
 
+    def _cancel_dim_estimate_timeout(self, key: tuple[str, int]) -> None:
+        if (cancel := self._dim_estimate_timeouts.pop(key, None)) is not None:
+            cancel()
+
+    def _clear_dim_estimate(self, key: tuple[str, int], *, notify: bool) -> None:
+        self._cancel_dim_estimate_timeout(key)
+        self._expire_reconciliation_field(key, KEY_DIMMER)
+        device_id, channel_id = key
+        device = self.get_device(device_id)
+        if device is not None and device.expire_dim_estimate(channel_id) and notify:
+            _LOGGER.warning(
+                "OPUS device %s channel %s did not confirm its dimmer state",
+                log_text(device_id),
+                channel_id,
+            )
+            self._dispatch_state(device)
+
+    def _schedule_dim_estimate_timeout(self, key: tuple[str, int]) -> None:
+        self._cancel_dim_estimate_timeout(key)
+
+        @callback
+        def expire(_now: datetime) -> None:
+            if self._dim_estimate_timeouts.get(key) is cancel:
+                self._clear_dim_estimate(key, notify=True)
+
+        cancel = async_call_later(self.hass, DIM_ESTIMATE_TIMEOUT, expire)
+        self._dim_estimate_timeouts[key] = cancel
+
     def _cancel_cover_estimate_timeout(self, key: tuple[str, int]) -> None:
         if (cancel := self._cover_estimate_timeouts.pop(key, None)) is not None:
             cancel()
@@ -2432,6 +2469,8 @@ class OpusGreenNetCoordinator:
             )
         if fields is not None and KEY_SWITCH in fields:
             self._schedule_switch_estimate_timeout(key)
+        if fields is not None and KEY_DIMMER in fields:
+            self._schedule_dim_estimate_timeout(key)
         if fields is not None and KEY_POSITION in fields:
             self._schedule_cover_estimate_timeout(key)
 
@@ -2482,6 +2521,8 @@ class OpusGreenNetCoordinator:
         """
         if key not in self._switch_estimate_timeouts:
             self._expire_reconciliation_field(key, KEY_SWITCH)
+        if key not in self._dim_estimate_timeouts:
+            self._expire_reconciliation_field(key, KEY_DIMMER)
         if key not in self._cover_estimate_timeouts:
             self._expire_reconciliation_field(key, KEY_POSITION)
 
