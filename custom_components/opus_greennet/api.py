@@ -661,10 +661,10 @@ class OpusGatewayClient:
         """Return whether ``async_logout`` ran (read anew after every await)."""
         return self._logged_out
 
-    async def _async_auth_headers(self) -> dict[str, str]:
-        """Return the headers that authenticate a request, logging in if needed."""
+    async def _async_auth_headers(self) -> tuple[dict[str, str], str | None]:
+        """Return auth headers and the WebUI token they use, logging in if needed."""
         if self._credentials is None:
-            return self._headers
+            return self._headers, None
         if self._has_logged_out():
             # A new login would open a session that nothing ends any more.
             raise _logged_out_error()
@@ -682,7 +682,8 @@ class OpusGatewayClient:
                         await self._async_send_logout(token)
                         raise _logged_out_error()
                     self._token = token
-        return {"Authorization": f"Bearer {self._token}"}
+        token = self._token
+        return {"Authorization": f"Bearer {token}"}, token
 
     def _raise_if_login_blocked(self) -> None:
         """Refuse to log in while the gateway's waiting time runs (HTTP 429)."""
@@ -798,14 +799,19 @@ class OpusGatewayClient:
         if not 200 <= status < 300:
             _LOGGER.debug("OPUS gateway logout answered with HTTP %s", status)
 
-    def _check_auth(self, response: aiohttp.ClientResponse) -> None:
+    def _check_auth(
+        self, response: aiohttp.ClientResponse, token: str | None = None
+    ) -> None:
         """Map 401/403. A token the gateway rejects is dropped, not retried.
 
-        On WebUI 2026, 403 means the user's role is not allowed (REST API 2.4):
-        the token stays valid and no new login is asked for.
+        Only the rejected token itself is dropped: a stale 401 from an older
+        request must not clear a newer token that another request already
+        obtained. On WebUI 2026, 403 means the user's role is not allowed
+        (REST API 2.4): the token stays valid and no new login is asked for.
         """
         if self._credentials is not None and response.status == 401:
-            self._token = None
+            if self._token == token:
+                self._token = None
             raise OpusTokenExpiredError("The access token was rejected (status 401)")
         if self._credentials is not None and response.status == 403:
             raise OpusPermissionError(
@@ -861,7 +867,7 @@ class OpusGatewayClient:
         body: Mapping[str, object] | None,
         timeout: float,
     ) -> JsonObject:
-        headers = await self._async_auth_headers()
+        headers, token = await self._async_auth_headers()
         # A command or a radio read is never sent again by aiohttp if the
         # connection breaks after the gateway may have taken it.
         radio = method != "GET" or timeout > REQUEST_TIMEOUT
@@ -879,7 +885,7 @@ class OpusGatewayClient:
                 timeout=aiohttp.ClientTimeout(total=timeout, connect=CONNECT_TIMEOUT),
                 ssl=tls,
             ) as response:
-                self._check_auth(response)
+                self._check_auth(response, token)
                 text = await _read_bounded_text(response)
         except TimeoutError as err:
             raise OpusTimeoutError(f"{method} {path} timed out") from err
@@ -970,7 +976,7 @@ class OpusGatewayClient:
             "OPUS event stream requested with %s framing",
             "line" if line_framing else "plain",
         )
-        headers = await self._async_auth_headers()
+        headers, token = await self._async_auth_headers()
         tls = self._tls
         try:
             async with self._session.get(
@@ -985,7 +991,7 @@ class OpusGatewayClient:
                 ),
                 ssl=tls,
             ) as response:
-                self._check_auth(response)
+                self._check_auth(response, token)
                 if await _is_stream_limit(response):
                     # Checked before the fallback: a plain request would be
                     # one more stream the gateway has no room for.
