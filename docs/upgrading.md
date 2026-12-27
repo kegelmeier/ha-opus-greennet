@@ -15,7 +15,7 @@ gateway while its API is available.
 2. In Home Assistant, open **Settings → Devices & services → Opus GreenNet
    Bridge** and choose **Reconfigure** on your existing gateway. If Home
    Assistant already asks you to sign in again, use that prompt.
-3. Enter port **443** and the web interface username and password. From beta 3,
+3. Enter port **443** and the web interface username and password. From version 1.3.0,
    the password field starts empty for existing HTTP connections, even when
    you only change the address. The old API password was often the gateway EURID.
 4. Compare the certificate fingerprint with the one in the gateway interface
