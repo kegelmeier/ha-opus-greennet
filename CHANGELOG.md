@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.3.1] - Unreleased
+## [1.3.1] - 2026-12-27
 
 This update fixes missed sensor readings, blind movement tracking and unwanted automation triggers after a gateway reconnect. Thanks to @shuette42 for all five fixes and their regression tests.
 
