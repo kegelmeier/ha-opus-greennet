@@ -20,7 +20,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.selector import (
     TextSelector,
@@ -770,6 +770,8 @@ class AddDeviceSubentryFlow(ConfigSubentryFlow):
                     )
                 except ServiceValidationError:
                     return self.async_abort(reason="write_access_disabled")
+                except HomeAssistantError:
+                    return self.async_abort(reason="entry_not_loaded")
                 except DeviceInventoryError:
                     errors["base"] = "inventory_unavailable"
                 except OpusPermissionError:

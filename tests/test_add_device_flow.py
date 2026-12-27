@@ -16,7 +16,7 @@ import pytest
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from custom_components.opus_greennet.api import (
     GENERATION_WEBUI_2026,
@@ -425,4 +425,32 @@ async def test_consent_revoked_during_inventory_read(hass, gateway):
     gateway.on_request = revoke
     result = await _submit(hass, entry, LABEL, "Office")
     assert result["reason"] == "write_access_disabled"
+    assert not _posts(gateway)
+
+
+async def test_entry_unloaded_during_inventory_read_stops_creation(hass, gateway):
+    """Unloading the entry while GET /devices is in flight must never POST /devices."""
+    entry = await _webui_entry(hass, gateway)
+
+    async def unload_during_inventory(method, path, body):
+        if method == "GET" and path == "/devices":
+            await hass.config_entries.async_unload(entry.entry_id)
+
+    gateway.on_request = unload_during_inventory
+    result = await _submit(hass, entry, LABEL, "Office")
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "entry_not_loaded"
+    assert not _posts(gateway)
+
+
+async def test_direct_add_device_after_unload_refuses(hass, gateway):
+    """Direct coordinator.async_add_device calls refuse once unloaded."""
+    entry = await _webui_entry(hass, gateway)
+    coordinator = entry.runtime_data.coordinator
+    await hass.config_entries.async_unload(entry.entry_id)
+
+    with pytest.raises(HomeAssistantError) as raised:
+        await coordinator.async_add_device(LABEL, "Office", KNOWN_ID)
+
+    assert raised.value.translation_key == "request_cancelled"
     assert not _posts(gateway)
