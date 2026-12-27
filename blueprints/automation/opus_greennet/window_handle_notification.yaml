@@ -66,6 +66,9 @@ triggers:
   - trigger: state
     entity_id: !input handle_sensor
     to: !input handle_states
+    not_from:
+      - "unavailable"
+      - "unknown"
     for: !input stays_for
 
 actions:

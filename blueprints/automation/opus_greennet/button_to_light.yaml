@@ -76,6 +76,10 @@ variables:
 triggers:
   - trigger: state
     entity_id: !input button_event
+    not_from: "unavailable"
+    not_to:
+      - "unavailable"
+      - "unknown"
 
 conditions:
   - alias: Only the chosen button, only on press

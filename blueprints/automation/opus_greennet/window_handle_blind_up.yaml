@@ -55,6 +55,9 @@ triggers:
   - trigger: state
     entity_id: !input handle_sensor
     to: !input handle_states
+    not_from:
+      - "unavailable"
+      - "unknown"
 
 actions:
   - alias: Open every blind that is not completely open
@@ -65,8 +68,9 @@ actions:
             - alias: Not completely open
               condition: template
               value_template: >-
-                {{ not (is_state(repeat.item, 'open')
-                        and state_attr(repeat.item, 'current_position') in [none, 100]) }}
+                {{ states(repeat.item) not in ['unavailable', 'opening']
+                   and not (is_state(repeat.item, 'open')
+                            and state_attr(repeat.item, 'current_position') in [none, 100]) }}
           then:
             - action: cover.open_cover
               target:
