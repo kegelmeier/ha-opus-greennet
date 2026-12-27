@@ -98,6 +98,10 @@ with redacted diagnostics, in the pinned beta issue or a new issue.
 
 ## Contributing
 
+See the [project instructions for coding agents](../AGENTS.md) and
+[lessons from hardware and CI](quality/lessons-learned.md) for guidance on
+reviewing changes and choosing regression tests.
+
 - Open pull requests against `main`, one topic per pull request.
 - Pull requests contain no version bump and no CHANGELOG entry; both are part
   of the release.
