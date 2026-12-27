@@ -8,6 +8,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_state_change_event
 
 from custom_components.opus_greennet import protocol
+from custom_components.opus_greennet.api import OpusTimeoutError
 from custom_components.opus_greennet.coordinator import CoverMovement
 from custom_components.opus_greennet.cover import OpusGreenNetCover
 from tests.fake_gateway import device_object, telegram
@@ -612,6 +613,101 @@ async def test_older_request_leaves_the_newer_estimate_alone(
         await task
 
     assert coord._cover_movements["DEV1", 0] is newer
+
+
+@pytest.mark.parametrize("status", [201, 400, 500])
+async def test_failed_or_deferred_repeated_command_keeps_active_movement(
+    motion, radio, timers, status
+):
+    """Repeating an already-accepted target must not wipe out the running move."""
+    coord, channel, clock = motion
+    await coord.async_set_cover_position("DEV1", 0)
+    running = coord._cover_movements["DEV1", 0]  # noqa: SLF001
+    assert running.accepted is True
+    assert channel.movement == "opening"
+
+    clock[0] += 5
+    radio.auto_respond = False
+    repeat = asyncio.create_task(coord.async_set_cover_position("DEV1", 0))
+    await radio.wait_sent(2)
+    assert running.accepted is True
+
+    radio.respond({"header": {"httpStatus": status}})
+    if status == 201:
+        await repeat
+    else:
+        with pytest.raises(HomeAssistantError):
+            await repeat
+
+    assert coord._cover_movements["DEV1", 0] is running  # noqa: SLF001
+    assert running.accepted is True
+    assert channel.movement == "opening"
+    if status == 201:
+        assert ("DEV1", 0) in coord._pending_reconciliation_queries
+
+
+async def test_timed_out_repeated_command_keeps_active_movement(motion, radio, timers):
+    """A timeout on a duplicate request keeps the accepted movement and checks."""
+    coord, channel, clock = motion
+    await coord.async_set_cover_position("DEV1", 0)
+    running = coord._cover_movements["DEV1", 0]  # noqa: SLF001
+
+    clock[0] += 5
+    radio.auto_respond = False
+    repeat = asyncio.create_task(coord.async_set_cover_position("DEV1", 0))
+    await radio.wait_sent(2)
+    radio.respond(OpusTimeoutError("timed out"))
+    with pytest.raises(HomeAssistantError):
+        await repeat
+
+    assert coord._cover_movements["DEV1", 0] is running  # noqa: SLF001
+    assert running.accepted is True
+    assert channel.movement == "opening"
+    assert ("DEV1", 0) in coord._pending_reconciliation_queries
+
+
+async def test_cancelled_repeated_command_keeps_active_movement(motion, radio, timers):
+    """Cancelling a duplicate request keeps the accepted movement and checks."""
+    coord, channel, clock = motion
+    await coord.async_set_cover_position("DEV1", 0)
+    running = coord._cover_movements["DEV1", 0]  # noqa: SLF001
+
+    clock[0] += 5
+    radio.auto_respond = False
+    repeat = asyncio.create_task(coord.async_set_cover_position("DEV1", 0))
+    await radio.wait_sent(2)
+    repeat.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await repeat
+
+    assert coord._cover_movements["DEV1", 0] is running  # noqa: SLF001
+    assert running.accepted is True
+    assert channel.movement == "opening"
+    assert ("DEV1", 0) in coord._pending_reconciliation_queries
+
+
+async def test_reference_run_to_same_target_replaces_direct_movement(
+    motion, radio, timers
+):
+    """A reference run (via end stop) must not reuse a shorter direct movement."""
+    coord, channel, clock = motion
+    await coord.async_set_cover_position("DEV1", 0)
+    direct = coord._cover_movements["DEV1", 0]  # noqa: SLF001
+    assert direct.via is None
+
+    clock[0] += 5
+    await coord.async_send_command(
+        "DEV1",
+        [
+            {"key": "position", "value": "0"},
+            {"key": "repositioning", "value": "firstDown"},
+        ],
+    )
+    reference = coord._cover_movements["DEV1", 0]  # noqa: SLF001
+    assert reference is not direct
+    assert reference.via == 100
+    assert reference.target == 0
+    assert channel.movement == "closing"
 
 
 async def test_clearing_the_estimate_of_an_unknown_device_is_harmless(motion):
