@@ -9,6 +9,7 @@ why, while registry entries, unique IDs and entity IDs stay. Only the existing
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from pathlib import Path
@@ -188,6 +189,84 @@ async def test_deleted_document_for_an_unknown_device_is_ignored(
         for domain, issue_id in ir.async_get(hass).issues
         if domain == DOMAIN and issue_id.startswith(ISSUE_DEVICE_DELETED)
     ]
+
+
+async def test_delayed_unknown_lookup_does_not_revive_deleted_or_forgotten_device(
+    hass: HomeAssistant, gateway: FakeGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A held GET /devices/{id} must not revive a deleted or forgotten device."""
+    entry, _, _ = await _setup(hass, gateway)
+    coordinator = _coordinator(entry)
+    new_id = "0B0B0B0B"
+    original_get = coordinator.client.async_get
+
+    for action in ("deleted", "forgotten"):
+        lookup_started = asyncio.Event()
+        release_lookup = asyncio.Event()
+
+        async def held_get(path: str):
+            if path == f"/devices/{new_id}":
+                lookup_started.set()
+                await release_lookup.wait()
+                return {"device": _switch("on", new_id)}
+            return await original_get(path)
+
+        monkeypatch.setattr(coordinator.client, "async_get", held_get)
+        lookup_task = asyncio.create_task(coordinator._async_lookup_device(new_id))  # noqa: SLF001
+        await lookup_started.wait()
+
+        # Stream discovers the device while the lookup is still in flight.
+        await gateway.push(_document(_switch("off", new_id)))
+        await wait_until(lambda: new_id in coordinator.devices)
+
+        if action == "deleted":
+            await gateway.push(_document(_switch("off", new_id, deleted=True)))
+            await wait_until(lambda: coordinator.device_deleted_on_gateway(new_id))
+        else:
+            coordinator.async_forget_device(new_id)
+            assert new_id not in coordinator.devices
+
+        release_lookup.set()
+        await lookup_task
+        await hass.async_block_till_done()
+
+        if action == "deleted":
+            assert coordinator.device_deleted_on_gateway(new_id)
+            coordinator.async_forget_device(new_id)
+        else:
+            assert new_id not in coordinator.devices
+
+
+async def test_delayed_unknown_lookup_does_not_overwrite_newer_stream_state(
+    hass: HomeAssistant, gateway: FakeGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If the stream already discovered the device, an older lookup is discarded."""
+    entry, _, _ = await _setup(hass, gateway)
+    coordinator = _coordinator(entry)
+    new_id = "0C0C0C0C"
+    lookup_started = asyncio.Event()
+    release_lookup = asyncio.Event()
+    original_get = coordinator.client.async_get
+
+    async def held_get(path: str):
+        if path == f"/devices/{new_id}":
+            lookup_started.set()
+            await release_lookup.wait()
+            return {"device": _switch("off", new_id)}
+        return await original_get(path)
+
+    monkeypatch.setattr(coordinator.client, "async_get", held_get)
+    lookup_task = asyncio.create_task(coordinator._async_lookup_device(new_id))  # noqa: SLF001
+    await lookup_started.wait()
+
+    await gateway.push(_document(_switch("on", new_id)))
+    await wait_until(lambda: new_id in coordinator.devices)
+    assert coordinator.devices[new_id].channels[0].is_on is True
+
+    release_lookup.set()
+    await lookup_task
+    await hass.async_block_till_done()
+    assert coordinator.devices[new_id].channels[0].is_on is True
 
 
 async def test_forget_and_unload_clear_the_notice(

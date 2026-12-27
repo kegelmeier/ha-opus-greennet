@@ -1795,6 +1795,8 @@ class OpusGreenNetCoordinator:
         self._create_task(self._async_lookup_device(device_id), "device lookup")
 
     async def _async_lookup_device(self, device_id: str) -> None:
+        requested_at = monotonic()
+        generation = self._device_generations.get(device_id, 0)
         try:
             document = await self.client.async_get(
                 OpusGatewayClient.device_path(device_id)
@@ -1804,8 +1806,16 @@ class OpusGreenNetCoordinator:
                 "OPUS device %s is not known to the gateway: %s", device_id, err
             )
             return
+        if (
+            self._unloaded
+            or device_id in self.devices
+            or generation != self._device_generations.get(device_id, 0)
+        ):
+            return
         if (data := as_object(document.get("device"))) is not None:
-            self._apply_device_object(data, authoritative=True)
+            self._apply_device_object(
+                data, authoritative=True, requested_at=requested_at
+            )
 
     def get_device(self, device_id: str) -> EnOceanDevice | None:
         """Get a device by ID."""
@@ -3232,14 +3242,18 @@ class OpusGreenNetCoordinator:
         added here; the gateway's own device documents decide what appears.
         """
         async with self._add_device_lock:
+            if self._unloaded:
+                raise request_error("request_cancelled", device_id)
             self._require_write_access(device_id)
             try:
-                # POST updates an existing ID. Serialize the read and write,
-                # and recheck local stream updates and consent after the read.
+                # POST updates an existing ID. Serialize read and write, and
+                # recheck stream updates, lifecycle and consent after the read.
                 if await self._async_inventory_contains(device_id) or any(
                     known.upper() == device_id for known in self.devices
                 ):
                     return False
+                if self._unloaded:
+                    raise request_error("request_cancelled", device_id)
                 self._require_write_access(device_id)
                 body = {"device": {"iotLabel": iot_label, "friendlyId": friendly_id}}
                 await self.client.async_post("/devices", body)
