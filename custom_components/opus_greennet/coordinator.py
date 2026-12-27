@@ -2074,7 +2074,7 @@ class OpusGreenNetCoordinator:
         known = device.channels.get(channel_id)
         key = (device.device_id, channel_id)
         previous = self._cover_movements.get(key)
-        if previous is not None and previous.target == target:
+        if previous is not None and previous.target == target and previous.via == via:
             # An outbound echo must not extend the same movement's deadline.
             # A repeated local request must also suppress the entity's target
             # assignment after its acknowledgement, like the first request.
@@ -2155,7 +2155,11 @@ class OpusGreenNetCoordinator:
             self._dispatch_state(device)
 
     def _start_cover_commands(
-        self, device: EnOceanDevice | None, functions: Sequence[WireFunction]
+        self,
+        device: EnOceanDevice | None,
+        functions: Sequence[WireFunction],
+        *,
+        only_new: bool = False,
     ) -> dict[int, CoverMovement]:
         started: dict[int, CoverMovement] = {}
         if device is None or device.entity_type != "cover":
@@ -2184,10 +2188,13 @@ class OpusGreenNetCoordinator:
                     function.get("value"), minimum=0, maximum=100
                 )
                 if target is not None:
+                    existing = self._cover_movements.get((device.device_id, channel_id))
                     movement = self._start_cover_movement(
                         device, channel_id, target, via
                     )
-                    if movement is not None:
+                    if movement is not None and (
+                        not only_new or movement is not existing
+                    ):
                         started[channel_id] = movement
         return started
 
@@ -2860,7 +2867,9 @@ class OpusGreenNetCoordinator:
                 default = protocol.channel_from_functions(functions)
                 if default is not None:
                     self._mark_cover_runs_queried(device_id, default)
-            started_movements.update(self._start_cover_commands(device, functions))
+            started_movements.update(
+                self._start_cover_commands(device, functions, only_new=True)
+            )
             for movement in started_movements.values():
                 movement.accepted = False
             revisions.update(
