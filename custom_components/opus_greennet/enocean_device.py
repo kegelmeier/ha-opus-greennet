@@ -1109,6 +1109,13 @@ class EnOceanDevice:
         if spec.kind == "number":
             number = cls._parse_float(value, minimum=spec.minimum, maximum=spec.maximum)
             return current if number is None else number
+        if (
+            spec.kind == "bool"
+            and isinstance(value, bool)
+            and spec.true_values == ("true",)
+            and spec.false_values == ("false",)
+        ):
+            return value
         if not isinstance(value, str):
             return current
         if spec.kind == "enum":
