@@ -1118,3 +1118,37 @@ async def test_timer_during_a_check_in_flight_sends_its_own_check(
         [{"key": "query", "value": "status"}],
     ]
     assert ("DEV1", 0) not in coord._reconcile_needed
+
+
+async def test_switch_report_survives_dim_expiry(coord, timers, dispatched):
+    """The brightness timeout must respect newer on/off feedback."""
+    device = add_device(coord, "D2-01-03", {0: {"brightness": 40, "is_on": True}})
+    entity = add_entity(coord, dispatched, OpusGreenNetLight)
+    await entity.async_turn_on(brightness=200)
+    expiry = timers[-1]
+    feedback(coord, [{"key": "switch", "value": "off"}])
+
+    await fire_timer(coord, expiry)
+
+    assert device.channels[0].brightness == 40
+    assert entity.is_on is False
+
+
+@pytest.mark.parametrize("dim_first", [True, False])
+async def test_latest_command_owns_on_off_expiry(coord, timers, dispatched, dim_first):
+    """Overlapping switch and dim commands share the last reported on/off state."""
+    device = add_device(coord, "D2-01-03", {0: {"brightness": 0, "is_on": False}})
+    add_entity(coord, dispatched, OpusGreenNetLight)
+    commands = [{"key": "dimValue", "value": 75}, {"key": "switch", "value": "on"}]
+    if not dim_first:
+        commands.reverse()
+    expiries = []
+    for command in commands:
+        coord._handle_telegram(telegram("DEV1", [command], direction="to")["telegram"])
+        expiries.append(timers[-1])
+
+    await fire_timer(coord, expiries[0])
+    assert device.channels[0].is_on is True
+    await fire_timer(coord, expiries[1])
+    assert device.channels[0].is_on is False
+    assert device.channels[0].brightness == 0

@@ -322,7 +322,9 @@ functions are dropped and no channel is created. **[Code][Test]**
   brightness and on/off state and logging a warning; valid `dimValue` feedback
   on the channel confirms the command and cancels the expiry timer, and a
   gateway outage or device removal clears the estimate without sending
-  anything. **[Code][Test]**
+  anything. A newer switch report takes precedence for on/off state even
+  when brightness is still unconfirmed. When commands overlap, only the
+  most recent command can revert the on/off estimate. **[Code][Test]**
 
 ## 8. Entity inventory and identities (A5, unchanged)
 

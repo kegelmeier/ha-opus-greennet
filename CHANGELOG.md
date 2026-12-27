@@ -13,7 +13,7 @@ All notable changes to this project will be documented in this file.
 ### Blinds, dimmers and gateway connections
 
 - When you stop a moving blind with a known travel time and starting position, Home Assistant shows the estimated stop position until the motor reports back. This avoids briefly showing the starting position.
-- If a dimmer never confirms a command, Home Assistant drops the estimated brightness and on/off state after 30 seconds. It returns to the last reported state, or unknown if there was none. No command is repeated.
+- If a dimmer never confirms a command, Home Assistant drops the estimated brightness and on/off state after 30 seconds. It returns to the last reported state, or unknown if there was none. A newer on/off report is preserved. No command is repeated.
 - Commands from other controllers are less likely to be mistaken for echoes while a Home Assistant command is queued. Old command records are cleared as new commands are sent.
 - WebUI 2026 keeps a renewed login when a delayed authentication error arrives for the previous session.
 
