@@ -10,7 +10,7 @@ read-only. Keys the profile documents with several meanings (for example
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Final, Literal
+from typing import Final, Literal, TypedDict, Unpack
 
 type ReadingValue = float | str | bool | None
 
@@ -41,8 +41,24 @@ class ReadingSpec:
     enabled: bool = True
 
 
+class ReadingOptions(TypedDict, total=False):
+    """Optional fields of a ``ReadingSpec`` the helpers below pass through."""
+
+    unavailable: tuple[str, ...]
+    unit: str | None
+    device_class: str | None
+    measurement: bool
+    precision: int | None
+    diagnostic: bool
+    enabled: bool
+
+
 def number(
-    key: str, suffix: str, minimum: float, maximum: float, **kwargs: object
+    key: str,
+    suffix: str,
+    minimum: float,
+    maximum: float,
+    **kwargs: Unpack[ReadingOptions],
 ) -> ReadingSpec:
     """Return a numeric reading."""
     return ReadingSpec(
@@ -51,7 +67,7 @@ def number(
         kind="number",
         minimum=minimum,
         maximum=maximum,
-        **kwargs,  # type: ignore[arg-type]
+        **kwargs,
     )
 
 
@@ -62,14 +78,16 @@ def text(key: str, suffix: str) -> ReadingSpec:
     )
 
 
-def enum(key: str, suffix: str, *options: str, **kwargs: object) -> ReadingSpec:
+def enum(
+    key: str, suffix: str, *options: str, **kwargs: Unpack[ReadingOptions]
+) -> ReadingSpec:
     """Return a reading with a fixed set of gateway values."""
     return ReadingSpec(
         key=key,
         suffix=suffix,
         kind="enum",
         options=options,
-        **kwargs,  # type: ignore[arg-type]
+        **kwargs,
     )
 
 
@@ -78,7 +96,7 @@ def flag(
     suffix: str,
     true_values: tuple[str, ...],
     false_values: tuple[str, ...],
-    **kwargs: object,
+    **kwargs: Unpack[ReadingOptions],
 ) -> ReadingSpec:
     """Return a two-state reading."""
     return ReadingSpec(
@@ -87,7 +105,7 @@ def flag(
         kind="bool",
         true_values=true_values,
         false_values=false_values,
-        **kwargs,  # type: ignore[arg-type]
+        **kwargs,
     )
 
 

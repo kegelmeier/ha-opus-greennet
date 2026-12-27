@@ -413,3 +413,127 @@ async def test_priority_lock_skips_already_cancelled_waiters() -> None:
     lock._waiters.append((0, -1, stale))
     lock.release()
     assert lock.locked() is False
+
+
+# ── Own-command echo recording ────────────────────────────────────────────
+
+
+async def test_unsent_command_does_not_suppress_matching_foreign_command(
+    radio, connected_coordinator
+):
+    """A command cancelled before sending leaves no echo signature behind."""
+    coord = connected_coordinator
+    device = EnOceanDevice("DEV1", "Switch", [{"eep": "D2-01-01"}])
+    coord.devices["DEV1"] = device
+
+    radio.auto_respond = False
+    blocker = asyncio.create_task(coord.async_turn_on("DEV0"))
+    await radio.wait_sent(1)
+    queued = asyncio.create_task(coord.async_turn_on("DEV1"))
+    await settle()
+    queued.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await queued
+    radio.respond()
+    await blocker
+
+    assert "DEV1" not in coord._sent_commands
+    coord._handle_telegram(
+        telegram("DEV1", [{"key": "switch", "value": "on"}], direction="to")["telegram"]
+    )
+    assert device.channels[0].is_on is True
+
+
+async def test_status_queries_do_not_accumulate_in_sent_commands(
+    radio, connected_coordinator
+):
+    """Queries carry no target state and must not append empty echo entries."""
+    coord = connected_coordinator
+    coord.devices["DEV1"] = EnOceanDevice("DEV1", "Switch", [{"eep": "D2-01-01"}])
+
+    for _ in range(5):
+        await coord.async_query_device_status("DEV1")
+
+    assert coord._sent_commands == {}
+
+
+async def test_sent_commands_prune_expired_entries_on_append(
+    radio, connected_coordinator, monkeypatch
+):
+    """Repeated commands without echo lookups never grow _sent_commands unboundedly."""
+    coord = connected_coordinator
+    coord.devices["DEV1"] = EnOceanDevice("DEV1", "Switch", [{"eep": "D2-01-01"}])
+    now = 100.0
+    monkeypatch.setattr(
+        "custom_components.opus_greennet.coordinator.monotonic", lambda: now
+    )
+
+    for _ in range(5):
+        await coord.async_turn_on("DEV1")
+        now += 10.0
+
+    assert len(coord._sent_commands["DEV1"]) == 1
+
+
+async def test_timed_out_command_still_records_echo_signature(
+    gateway, bridge, monkeypatch
+):
+    """A command that timed out after send start still suppresses its own echo."""
+    short_timeout(monkeypatch, bridge, 0.05)
+    gateway.delays[state_path("DEV1")] = 0.3
+    device = bridge.devices["DEV1"]
+    device.get_or_create_channel(0).is_on = False
+
+    with pytest.raises(HomeAssistantError) as raised:
+        await bridge.async_turn_on("DEV1")
+    assert raised.value.translation_key == "request_timeout"
+    assert "DEV1" in bridge._sent_commands
+
+    bridge._handle_telegram(
+        telegram("DEV1", [{"key": "switch", "value": "on"}], direction="to")["telegram"]
+    )
+    assert device.channels[0].is_on is False
+    await wait_until(lambda: not bridge._radio_queue.locked())
+
+
+async def test_queued_command_does_not_suppress_foreign_outbound_telegram(
+    radio, connected_coordinator, monkeypatch
+):
+    """Foreign ``to`` telegrams still apply while our command waits in the queue."""
+    coord = connected_coordinator
+    device = EnOceanDevice("DEV1", "Switch", [{"eep": "D2-01-01"}])
+    coord.devices["DEV1"] = device
+    schedule = MagicMock()
+    monkeypatch.setattr(coord, "_schedule_reconciliation_queries", schedule)
+
+    radio.auto_respond = False
+    blocker = asyncio.create_task(coord.async_turn_on("DEV0"))
+    await radio.wait_sent(1)
+    queued = asyncio.create_task(coord.async_turn_off("DEV1"))
+    await settle()
+
+    # DEV1's command is queued behind DEV0, not yet in flight.
+    assert "DEV1" not in coord._command_waiters
+    coord._handle_telegram(
+        telegram("DEV1", [{"key": "switch", "value": "on"}], direction="to")["telegram"]
+    )
+    assert device.channels[0].is_on is True
+    schedule.assert_called_once_with("DEV1", 0, fields={"switch"})
+    schedule.reset_mock()
+
+    # Once DEV0 finishes, DEV1's own command enters flight and suppresses its echo.
+    radio.respond()
+    await blocker
+    await radio.wait_sent(2)
+    assert "DEV1" in coord._command_waiters
+    coord._handle_telegram(
+        telegram("DEV1", [{"key": "switch", "value": "off"}], direction="to")[
+            "telegram"
+        ]
+    )
+    assert device.channels[0].is_on is True
+    schedule.assert_not_called()
+
+    radio.respond()
+    await queued
+    assert "DEV1" not in coord._command_waiters

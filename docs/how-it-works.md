@@ -11,23 +11,39 @@
 
 OPUS gateways announce the service `_enocean._tcp` (instance `opusshgw`) over
 mDNS. The announcement contains no EURID and no credentials, so the
-integration reads `/system/info` of each announced gateway:
+integration checks each address before requesting `/system/info`.
 
 - **Configured gateway at a new address:** only while the entry cannot reach
-  its gateway (not loaded, or the gateway does not answer), the entry's
-  credentials are tried at the announced address. If the gateway reports the
-  entry's EURID, the address is updated and the entry reloads. While the
-  gateway answers at its configured address, no credentials are sent to an
-  announcement, because any device in the network can announce the service.
-- **Entry of the former MQTT setup** (EURID only): the vendor default
-  credentials (`admin`, password = EURID) are tried. On a match the entry gets
-  address and credentials and loads without any input. The same search also
-  runs once when such an entry is set up.
+  its gateway (not loaded, or the gateway does not answer) is the announced
+  address considered. While the gateway answers at its configured address, no
+  credentials are sent to an announcement, because any device in the network
+  can announce the service.
+  - WebUI 2026 entry: the address is tried directly. The pinned certificate
+    stops a device that cannot present it before any credential is sent. If
+    the gateway reports the entry's EURID, the address is updated and the
+    entry reloads.
+  - Entry of the earlier generation (plain HTTP): **Discovered** asks first
+    whether the new address should be used, because its password would travel
+    unencrypted. Only after that confirmation are the credentials sent; if
+    the gateway reports the entry's EURID, the address is updated. Another
+    gateway at that address is offered as a new one.
+- **Entry of the former MQTT setup** (EURID only): handled like an entry of
+  the earlier generation, with the vendor default credentials (`admin`,
+  password = EURID) after the confirmation. When such an entry is set up,
+  the only announced gateway is stored as its address without contacting it,
+  and the re-authentication form asks to confirm address and password.
 - **New gateway:** offered under **Discovered** with its address; the user
   enters the password.
 
 Discovery only reads `/system/info`; it sends no radio telegram. IPv6-only
 announcements are ignored.
+
+When a gateway is added by hand, the integration first asks the HTTPS port
+without credentials whether a WebUI 2026 gateway answers (port 443 when the
+default port 8080 is entered). Setup permits the legacy HTTP connection if
+the HTTPS port refuses the connection or a custom port speaks plain HTTP.
+Timeouts, unexpected HTTPS replies, other TLS errors and unreadable
+certificates stop setup before any password is sent.
 
 ## Updates and availability
 
@@ -48,6 +64,10 @@ to the gateway open (`GET /devices/stream`):
   stream that closes within 10 seconds counts as a failed attempt, so a
   gateway that closes every connection cannot cause a reconnect loop.
   Rejected credentials are not retried; they start a re-authentication.
+- **Lost connections.** If a firewall silently drops only the stream
+  connection, the health check still succeeds. TCP keepalive notices this after
+  about 90 seconds and the stream is reopened. A stream that stays open without
+  any data is reopened after 15 minutes.
 - **Health check.** The gateway uptime is read about every 60 seconds. Entities
   become unavailable when the gateway stops answering, and the stream is
   reopened after a gateway restart.
@@ -92,24 +112,30 @@ shows up as a short outage at the same time every night.
 
 ### Stream format and fallback
 
-The stream is requested with `delimited=newLine` (one JSON document per line).
-This was verified on a gateway with firmware 1.21.30; the other stream
-parameters (`direction`, `output`, `levelOfDetail`) are deliberately not
-requested. Firmware that ignores the parameter answers in the older multi-line
-format, which the same reader handles. If the gateway answers the request
-with any other status than 200 (except rejected credentials and 429), the
-integration asks once more without the parameter. Once that plain stream
+The stream is requested with
+`delimited=newLine&output=singleLine&duplicates=true` (one JSON document per
+line). The gateway REST API documentation (section 5.7, firmware 2.1.002 and
+later) pairs `delimited` and `output`; without `output` the gateway
+default is `output=formatted`. Line framing was verified on a gateway with
+firmware 1.21.30; `direction` and `levelOfDetail` are deliberately not
+requested. Firmware that ignores the parameters answers in the older multi-line
+or pretty-printed format, which the same reader handles. If the gateway answers the request
+with any other status than 200 (except 401, 403, 429 and the stream limit 409 with code 8700), the
+integration asks once more without the parameters. Once that plain stream
 delivers, the choice is remembered until the gateway restarts, when line
 delimiting is offered again. Timeouts and connection errors never switch the
 format. Telegrams in the `to` direction (commands of other controllers, such as
 Apple Home) were observed on a gateway with firmware 1.21.30, each followed by
 the actuator's own report about 0.1 s later.
 
-The gateway also offers `duplicates=true|false` for the stream. The
-integration does not set it. The gateway's built-in default is `false`, and
-identical button telegrams still arrive as separate events on firmware
-1.21.30: repeated presses of the same rocker are delivered one by one (button
-event entities over several days). Details are in the
+The integration sets `duplicates=true`. With the gateway's default (`false`),
+firmware 1.21.31 leaves out a report that repeats the known value. A blind that
+missed a command answered the status check with its old position, but Home
+Assistant never received that answer and kept showing the target. If the
+gateway refuses the parameters, the plain stream is used and unchanged reports
+stay missing; the time limits under
+[Commands and acknowledgements](#commands-and-acknowledgements) still apply.
+Details are in the
 [protocol contract](quality/protocol-contract.md#13-findings-from-a-gateway-firmware-12130).
 
 ### Connections and state writes
@@ -148,10 +174,17 @@ Commands sent by another controller (HomeKit, the gateway's own logic) also
 appear on the event stream. They are shown immediately and verified the same
 way.
 
-If a `switch` command goes 30 seconds without a usable report for its channel,
-Home Assistant restores the last reported state and the integration logs a
-warning. A channel with no previous report returns to `unknown`. A later
+If a `switch` or `dimValue` command goes 30 seconds without a usable report for
+its channel, Home Assistant restores the last reported state and the integration
+logs a warning. A channel with no previous report returns to `unknown`. A later
 report updates the state as usual.
+
+The same applies to a blind position: without a position report Home Assistant
+restores the last reported position 30 seconds after the estimated end of the
+movement, or 120 seconds after the command when the blind has neither a
+configured nor an entered travel time. After an acknowledged Stop it is always
+120 seconds. The command is not sent again. If the blind did move and only its
+report was lost, the restored position is wrong until the next report.
 
 If an action is not acknowledged within 10 seconds it fails, but the gateway
 may still execute it: check the physical state before repeating it. Commands
@@ -169,7 +202,7 @@ cancels the queued commands instead of replaying them after recovery.
 - An acknowledgement (`200`, `201`) confirms the gateway, not the actuator.
   Physical completion is only known from device feedback or a status query.
 - Cover positions during movement are estimates from the configured travel
-  time.
+  time, or from the one entered in Home Assistant.
 - A HOPPE AutoLock answer queued for the sleeping handle takes effect when the
   handle wakes up (for example at its next button press).
 - Discovery needs mDNS between Home Assistant and the gateway. Without it, a
@@ -185,9 +218,8 @@ cancels the queued commands instead of replaying them after recovery.
 - The signal strength is the direct link to the gateway, without repeaters. The
   gateway reports no radio path, so the integration cannot show which repeater
   serves a device (see [Devices](devices.md)).
-- Devices cannot be added to or removed from the gateway from Home Assistant
-  yet, and device settings are only available as actions (see the
-  [roadmap](../README.md#roadmap)).
+- Device management requires write access. Some settings are
+  available only as actions (see the [roadmap](../README.md#roadmap)).
 - Quiet devices are never removed automatically.
 - The automated tests use a simulated gateway; physical devices are verified in
   beta testing.
@@ -196,7 +228,7 @@ cancels the queued commands instead of replaying them after recovery.
 
 The integration implements the client side of the EnOcean Alliance
 [EnOcean over IP REST API](https://www.enocean-alliance.org/ip/) with the
-gateway's basic authentication. Every answer is a JSON document with a
+gateway's basic authentication on older firmware and bearer tokens on WebUI 2026. Core responses use JSON with a
 `header.httpStatus`; the integration checks the HTTP status and the gateway
 status separately.
 
@@ -207,6 +239,10 @@ endpoint is unsupported, the integration checks gateway health through
 ```
 GET  /system/info                      # Gateway identity (EURID) and version
 GET  /system/uptime                    # Health check
+POST /system/receiveMode               # Start or stop learn mode
+POST /devices                          # Add by IoT label (WebUI 2026)
+POST /devices/{deviceId}               # Take over a discovered device
+DELETE /devices/{deviceId}             # Separate confirmation in Repairs
 GET  /devices                          # Device list with current state
 GET  /devices/stream                   # Event stream: device list, then telegrams
 GET  /devices/{deviceId}               # One device (late discovery)
@@ -215,7 +251,9 @@ PUT  /devices/{deviceId}/state         # Commands and status queries
 GET  /devices/{deviceId}/configuration # ReCom: stored configuration
 PUT  /devices/{deviceId}/configuration # ReCom: write configuration
 GET  /devices/{deviceId}/parameters    # ReCom: supported parameters
+GET  /devices/{deviceId}/keyOverrides  # Measurement corrections (read only, 2.1.002+)
 GET  /devices/{deviceId}/linkTables    # ReCom: link tables (read only)
+GET  /devices/{deviceId}/linkTablesMetadata # Link table capacity (on request)
 ```
 
 Each telegram on the stream is one JSON document (fictional values):
@@ -243,7 +281,8 @@ variants of older firmware, is in
 [`docs/quality/protocol-contract.md`](quality/protocol-contract.md).
 
 Query parameter names of the gateway (from the software of firmware 1.21.30;
-the integration sends only `delimited=newLine`, see
+the integration sends `delimited=newLine`, `output=singleLine` and
+`duplicates=true`, see
 [Stream format and fallback](#stream-format-and-fallback)):
 
 | Parameter | Seen on | Values or use |
@@ -258,4 +297,49 @@ the integration sends only `delimited=newLine`, see
 
 The gateway code knows further names (`refresh`, `status`, `forceDelete`,
 `baseId`, `eep`, `variation`, `version`, `organisation`); the integration does
-not use them. Not every combination was tried on a gateway.
+not use them, except `forceDelete=true` on `DELETE /devices/{id}` after a
+second confirmation (gateway REST API 5.4, see
+[Removing or replacing a device](devices.md#removing-or-replacing-a-device)). Not every combination was tried on a gateway.
+
+### Vendor documentation
+
+The manufacturer publishes the WebUI 2026 manual and a REST API description
+[online](https://enocean-gateway.eu/images/documents/Documentation/de/index.html).
+The REST description applies to gateway firmware 2.1.002 or later; on older
+firmware (including 1.21.30 to 1.21.34) status codes, field names and single
+paths may differ, so the integration keeps relying on what was observed there.
+Details, with the source of each statement, are in
+[§14 of the protocol contract](quality/protocol-contract.md#14-vendor-documentation-webui-2026).
+
+- **Login.** `POST /auth/login` returns a role and a token that is valid for
+  30 days and extended by use. The documented login errors are 400 (password
+  missing), 401 (wrong user or password), 409 (gateway not set up), 429 (too
+  many attempts, with a waiting time) and 503 (gateway starting); a 403 on an
+  API call indicates insufficient privileges. Login 401 or 403 prompts for
+  credentials. On a Core API 401 the client discards the token and logs in on
+  the next request. A 409 asks you to complete setup in the gateway WebUI.
+  A 429 delays login across setup retries for the same host and port. A 503
+  signals that the gateway is starting. Failed commands are never replayed.
+  The integration tries to log out after validation, on entry unload and at
+  shutdown.
+- **Roles.** The REST description guarantees all calls only for `admin`. The
+  WebUI manual allows the Core API, which is all the integration uses, for
+  Installateur and Administrator.
+- **Ports 8080 and 8099.** Before WebUI 2026 the Core API (8080) and the Base
+  API (8099) answered over plain HTTP. With WebUI 2026 both run behind the web
+  interface on port 443. The old ports stay open for a transition period, can
+  be switched under Admin → APIs, and are removed with the next update; no
+  version or date is given. An entry that still uses port 8080 keeps doing so
+  until the port stops answering, then checks for a WebUI 2026 gateway at the
+  same address and asks you to sign in. Nothing is switched over on its own.
+- **Open ports.** The manual lists 443 (web interface), 80 (certificate
+  information page), 8086 (InfluxDB, behind the login), 1883 and 9001 (MQTT),
+  22222 (host maintenance) and the SimpleAPI port while it is switched on.
+  Home Assistant needs only TCP 443 (or the entered port), or the HTTP port of
+  an earlier gateway, plus mDNS (UDP 5353) for discovery. An entry still on
+  port 8080 also checks 443 when it looks for a WebUI 2026 gateway.
+- **Never called.** The integration does not send calls that restart or reset
+  the gateway, change its radio base ID, read every device again over the
+  radio (`refresh=true`), start a device search or change gateway processes,
+  settings, network or radio. A `GET` on the reboot path restarts the gateway
+  as well. The full list is in §14.6 of the protocol contract.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from types import MappingProxyType
 from typing import Final
 
@@ -25,6 +26,34 @@ def log_eurid(eag_id: object) -> str:
     return f"…{text[-EURID_LOG_VISIBLE_CHARS:]}"
 
 
+def log_text(value: object) -> str:
+    """Return gateway text (device ids, names) as one printable log line.
+
+    The gateway sends these values: line breaks, escape and other control
+    characters become a space, so a value cannot start a forged log line.
+    """
+    return "".join(char if char.isprintable() else " " for char in str(value))
+
+
+_MARKDOWN: Final = re.compile(r"([!-/:-@\[-`{-~])")
+
+
+def markdown_text(value: object) -> str:
+    """Return gateway text for a dialog description, which is Markdown.
+
+    A name cannot add a link, a picture or formatting there. Titles and field
+    labels are plain text and take the name as it is.
+    """
+    return _MARKDOWN.sub(r"\\\1", log_text(value))
+
+
+def markdown_placeholders(**texts: str) -> dict[str, str]:
+    """Return each text as it is for the title, and escaped for the description."""
+    return texts | {
+        f"{key}_markdown": markdown_text(value) for key, value in texts.items()
+    }
+
+
 DEFAULT_PORT: Final = 8080
 DEFAULT_USERNAME: Final = "admin"
 
@@ -38,7 +67,16 @@ CONF_GENERATION: Final = "generation"
 # starts with False (opt-in, confirmed in the options dialog). An entry set up
 # before the option existed has none and keeps writing.
 CONF_ALLOW_SETTING_WRITES: Final = "allow_setting_writes"
+# Option: seconds of a full run per blind and channel, entered in Home Assistant
+# for blinds whose gateway configuration has no travel time.
+CONF_COVER_TRAVEL_TIMES: Final = "cover_travel_times"
 ISSUE_WRITE_ACCESS_OFF: Final = "write_access_off"
+# Repair issue for a device the gateway found but has not taken over yet
+# (``operable: false``, REST API 5.3); its fix flow takes it over (5.4).
+ISSUE_NEW_DEVICE: Final = "new_device"
+# Keys of a repair issue's data.
+ISSUE_DATA_CONFIG_ENTRY_ID: Final = "config_entry_id"
+ISSUE_DATA_DEVICE_ID: Final = "device_id"
 CONF_CERTIFICATE_FINGERPRINT: Final = "certificate_fingerprint"
 WEBUI_2026_PORT: Final = 443
 
@@ -320,6 +358,33 @@ REMAN_STATES: Final = MappingProxyType(
         "WrongSecureCode": "wrong_secure_code",
     }
 )
+# Documented ``header.code`` values of a rejected request (gateway REST API
+# documentation, sections 3.4 and 5.6), mapped to their translated message.
+# They only choose the text: the request stays rejected and is not sent again.
+# Any other code keeps the general "request_rejected" message.
+GATEWAY_ERROR_KEYS: Final = MappingProxyType(
+    {
+        4001: "gateway_error_no_answer",
+        4000: "gateway_error_invalid_answer",
+        4002: "gateway_error_weak_signal",
+        3804: "gateway_error_read_only",
+        3126: "gateway_error_invalid_value",
+        3128: "gateway_error_invalid_value",
+        4011: "gateway_error_invalid_value",
+        4012: "gateway_error_invalid_value",
+        4010: "gateway_error_unknown_parameter",
+    }
+)
+# The gateway reports the end of every remote management session (link tables,
+# configuration, repeater) once, also after a failure or abort, as a received
+# telegram without functions: ``telegramInfo.rorg`` C5, ``status`` 0
+# (succeeded), 1 (failed) or 2 (aborted, the device did not answer in time),
+# ``dbm`` the signal of the link check at the start, 0 when there was none or
+# the device did not answer. REST API documentation 1.0, section 5.7.
+REMAN_SESSION_RORG: Final = "C5"
+REMAN_SESSION_RESULTS: Final = MappingProxyType(
+    {0: "succeeded", 1: "failed", 2: "aborted"}
+)
 # Radio link quality by signal strength (dBm): above GOOD is good, down to
 # POOR (inclusive) sufficient, below it poor (a repeater is recommended).
 SIGNAL_GOOD_DBM: Final = -75
@@ -393,6 +458,10 @@ KEY_CHANNEL: Final = "channel"
 # bits, 0x00-0x1D are outputs (0x1E = all, 0x1F = input channel). A gateway
 # profile with a larger channel range is not used for the channel count.
 D2_01_MAX_OUTPUT_CHANNEL: Final = 0x1D
+# Highest channel index the integration stores: the largest value of the
+# five-bit EEP channel field. Every index becomes an ``EnOceanChannel``, so a
+# larger index from the gateway (faulty or forged) is dropped instead.
+MAX_CHANNEL_ID: Final = 0x1F
 KEY_LOCAL_CONTROL: Final = "localControl"
 KEY_ENERGY: Final = "energy"
 KEY_POWER: Final = "power"
@@ -412,6 +481,14 @@ ERROR_CODE_NONE: Final = "noError"
 # Climate function keys
 KEY_TEMPERATURE: Final = "temperature"
 KEY_TEMPERATURE_SETPOINT: Final = "temperatureSetpoint"
+# Setpoint limits of the gateway in ``/system/info`` (REST API 4.1, 6.3); a
+# missing field means the gateway sets no limit on that side.
+GATEWAY_SETPOINT_LOWER_LIMIT: Final = "temperatureSetpointLowerLimit"
+GATEWAY_SETPOINT_UPPER_LIMIT: Final = "temperatureSetpointUpperLimit"
+GATEWAY_SETPOINT_LIMITS: Final = (
+    GATEWAY_SETPOINT_LOWER_LIMIT,
+    GATEWAY_SETPOINT_UPPER_LIMIT,
+)
 KEY_HEATER_MODE: Final = "heaterMode"
 KEY_HUMIDITY: Final = "humidity"
 KEY_WINDOW_OPEN: Final = "windowOpen"

@@ -20,7 +20,7 @@
       },
       "reauth_confirm": {
         "title": "Connect to gateway {eag_id}",
-        "description": "Enter the address and API credentials of gateway {eag_id}. Gateways set up with an earlier version of this integration were connected through MQTT; this version connects to the gateway directly. The gateway could not be found in the local network with its default credentials, so enter its address once, or the password if you changed it. All devices and entities are kept.",
+        "description": "Reconnect to gateway {eag_id}. Your devices and entities will be kept. After upgrading to WebUI 2026, enter port 443 and the username and password you use to sign in to the web interface. The old API password is often the gateway EURID.",
         "data": {
           "host": "Host",
           "port": "Port",
@@ -36,7 +36,7 @@
       },
       "reconfigure": {
         "title": "Change the connection to gateway {eag_id}",
-        "description": "Update the address or API credentials of gateway {eag_id}.",
+        "description": "Update the address or API credentials of gateway {eag_id}. After upgrading to WebUI 2026, enter port 443 and the username and password you use to sign in to the web interface. The old API password is often the gateway EURID.",
         "data": {
           "host": "Host",
           "port": "Port",
@@ -57,6 +57,10 @@
       "certificate_new": {
         "title": "Confirm the gateway certificate",
         "description": "The gateway at {host} uses WebUI 2026 and presents a self-signed certificate that Home Assistant cannot check. It will be remembered, and later connections accept only this certificate. Nothing was sent to the gateway yet. Fingerprint (SHA-256): {fingerprint}. Continue only if this is your gateway; compare the fingerprint with the one in the gateway's web interface if you can."
+      },
+      "adopt_address": {
+        "title": "Use the new gateway address?",
+        "description": "An OPUS gateway announced itself at {host} while the entry \"{title}\" cannot reach its gateway. If you confirm, Home Assistant asks this address with the stored credentials. Gateways before WebUI 2026 send the password unencrypted. Confirm only if you expect the new address. If another gateway answers there, it is offered as a new one."
       }
     },
     "error": {
@@ -64,16 +68,63 @@
       "invalid_host": "Enter only the gateway's IP address or host name, without http://, port or path.",
       "host_not_local": "Enter an address in your local network (private, link-local, VPN or the network Home Assistant is in). The gateway only speaks unencrypted HTTP, so public addresses are not supported. If a host name fails, enter the gateway's IPv4 address.",
       "invalid_auth": "The gateway rejected the username or password.",
+      "insufficient_role": "The gateway accepted the login, but this user's role (reported role: {role}) may not use the API. Sign in with a user that has the admin role.",
       "unsupported_gateway": "The device at this address did not answer like an OPUS gateway.",
+      "setup_required": "The gateway has no user yet. Set up the user in the gateway's WebUI first, then try again.",
       "wrong_gateway": "This address belongs to a different gateway than {eag_id}.",
-      "unknown": "Unexpected error"
+      "unknown": "Unexpected error",
+      "password_required": "Enter the password for the selected gateway user."
     },
     "abort": {
       "already_configured": "This gateway is already configured. Its connection settings were updated.",
       "reauth_successful": "The gateway connection was updated.",
       "reconfigure_successful": "The gateway connection was updated.",
       "not_ipv4_address": "Only gateways with an IPv4 address are supported.",
-      "not_local_address": "The announced address is not in the local network and is ignored."
+      "not_local_address": "The announced address is not in the local network and is ignored.",
+      "address_updated": "The gateway address was updated."
+    }
+  },
+  "config_subentries": {
+    "device": {
+      "initiate_flow": {
+        "user": "Add device"
+      },
+      "entry_type": "Device",
+      "step": {
+        "user": {
+          "title": "Add a device by its IoT label",
+          "description": "The gateway creates the device from the label on the device or its packaging. The label is sent to the gateway once and is not stored in Home Assistant.",
+          "data": {
+            "iot_label": "IoT label",
+            "friendly_id": "Name"
+          },
+          "data_description": {
+            "iot_label": "The text of the QR code. It must contain the device ID (30S) and the product ID (1P).",
+            "friendly_id": "1 to 60 characters: letters a–z and A–Z, digits, _ and -. No spaces."
+          }
+        }
+      },
+      "error": {
+        "invalid_iot_label": "Enter the label as one line without spaces.",
+        "device_already_known": "The gateway already knows this device. Adding it again would change the existing device.",
+        "invalid_friendly_id": "Use 1 to 60 characters: letters a–z and A–Z, digits, _ and -.",
+        "iot_label_unreadable": "The gateway cannot read this label.",
+        "iot_label_no_device_id": "The label does not contain a device ID (30S).",
+        "iot_label_no_product_id": "The label does not contain a product ID (1P).",
+        "unknown_product": "The gateway does not know the product of this label.",
+        "friendly_id_taken": "Another device already uses this name. Upper and lower case do not count.",
+        "add_device_rejected": "The gateway refused the device (status {status}, code {code}).",
+        "inventory_unavailable": "Could not check the gateway device list. No device was added.",
+        "permission_denied": "The gateway does not allow this user to perform this action.",
+        "add_device_result_unknown": "The gateway did not answer. It may have created the device anyway: check the device list in the gateway's web interface before you try again.",
+        "invalid_auth": "The gateway rejected the credentials.",
+        "login_expired": "The gateway asked for a new login and did not add the device. Try again."
+      },
+      "abort": {
+        "device_added": "The gateway added the device {friendly_id}. It appears in Home Assistant once the gateway reports it.",
+        "entry_not_loaded": "The gateway is not connected. Try again once it is.",
+        "write_access_disabled": "Adding a device writes to the gateway. Enable write access first under Configure."
+      }
     }
   },
   "options": {
@@ -246,7 +297,27 @@
         "name": "Settings read"
       },
       "wall_switch_links": {
-        "name": "Wall switch links"
+        "name": "Wall switch links",
+        "state_attributes": {
+          "inbound_max_size": {
+            "name": "Wall switch links: maximum entries"
+          },
+          "inbound_current_length": {
+            "name": "Wall switch links: used entries"
+          },
+          "outbound_max_size": {
+            "name": "Outbound links: maximum entries"
+          },
+          "outbound_current_length": {
+            "name": "Outbound links: used entries"
+          },
+          "capacity_read_at": {
+            "name": "Capacity read"
+          }
+        }
+      },
+      "transmit_modes": {
+        "name": "Transmit modes"
       },
       "illuminance": {
         "name": "Illuminance"
@@ -277,6 +348,9 @@
       },
       "gateway_uptime": {
         "name": "Uptime"
+      },
+      "learn_mode_end": {
+        "name": "Learn mode ends"
       },
       "gateway_eurid": {
         "name": "EURID"
@@ -430,6 +504,22 @@
           "invalid_product_id": "Invalid product ID",
           "unlock_failed": "Unlock failed",
           "wrong_secure_code": "Wrong secure code"
+        },
+        "state_attributes": {
+          "last_session_result": {
+            "name": "Last session",
+            "state": {
+              "succeeded": "Succeeded",
+              "failed": "Failed",
+              "aborted": "Aborted"
+            }
+          },
+          "last_session_dbm": {
+            "name": "Last session signal strength"
+          },
+          "last_session_end": {
+            "name": "Last session ended"
+          }
         }
       },
       "device_id": {
@@ -644,6 +734,12 @@
       },
       "read_settings": {
         "name": "Read settings"
+      },
+      "learn_mode_start": {
+        "name": "Start learn mode"
+      },
+      "learn_mode_stop": {
+        "name": "Stop learn mode"
       }
     },
     "event": {
@@ -652,6 +748,12 @@
       }
     },
     "number": {
+      "local_travel_time": {
+        "name": "Travel time (Home Assistant)"
+      },
+      "local_travel_time_channel": {
+        "name": "Channel {channel} travel time (Home Assistant)"
+      },
       "vertical_movement_time": {
         "name": "Vertical movement time"
       },
@@ -813,7 +915,7 @@
       "message": "Device {device_id} was not discovered on the selected gateway."
     },
     "gateway_address_required": {
-      "message": "This version connects to the OPUS gateway directly instead of through MQTT. Enter the gateway's address to continue."
+      "message": "This version connects to the OPUS gateway directly instead of through MQTT. Enter or confirm the gateway's address and password to continue."
     },
     "gateway_unavailable": {
       "message": "The OPUS gateway is unavailable. Check its network connection and try again."
@@ -824,8 +926,17 @@
     "invalid_configuration": {
       "message": "The configuration for {device_id} was not sent to the gateway: {reason}."
     },
+    "insufficient_role": {
+      "message": "The OPUS gateway accepted the login, but the user's role (reported role: {role}) may not use the API. Sign in again with a user that has the admin role."
+    },
+    "key_overrides_not_supported": {
+      "message": "Measurement corrections can only be read from gateway firmware 2.1.002 on."
+    },
     "invalid_auth": {
       "message": "The OPUS gateway rejected the configured credentials."
+    },
+    "link_table_capacity_not_supported": {
+      "message": "The capacity of the link tables can only be read from gateway firmware 2.1.002 on."
     },
     "no_loaded_config_entry": {
       "message": "No Opus GreenNet gateway is loaded."
@@ -835,6 +946,24 @@
     },
     "request_rejected": {
       "message": "The gateway rejected the request for {device_id}: {reason}"
+    },
+    "gateway_error_no_answer": {
+      "message": "The device {device_id} did not answer the gateway's radio request ({reason}). Its outcome is unknown; check the device before trying again."
+    },
+    "gateway_error_invalid_answer": {
+      "message": "The gateway got an invalid answer from {device_id} ({reason}). Its outcome is unknown; check the device before trying again."
+    },
+    "gateway_error_weak_signal": {
+      "message": "The gateway received {device_id} with too weak a signal ({reason}). Its outcome is unknown; check the device before trying again."
+    },
+    "gateway_error_read_only": {
+      "message": "The gateway rejected the request for {device_id}: the device or channel is read-only ({reason})."
+    },
+    "gateway_error_invalid_value": {
+      "message": "The gateway rejected the request for {device_id}: a value is invalid, too long or out of range ({reason})."
+    },
+    "gateway_error_unknown_parameter": {
+      "message": "The gateway rejected the request for {device_id}: the parameter is unknown ({reason})."
     },
     "request_timeout": {
       "message": "The gateway did not acknowledge the request for {device_id}. Its outcome is unknown; check the device before trying again."
@@ -884,6 +1013,18 @@
     "write_access_disabled": {
       "message": "{device_id}: Not written. Write access to device settings is not enabled. Enable it under Settings → Devices & services → Opus GreenNet → Configure."
     },
+    "learn_mode_not_supported": {
+      "message": "Learn mode is only available from gateway firmware 1.21 on."
+    },
+    "learn_mode_write_access_disabled": {
+      "message": "Learn mode not changed. Write access to device settings is not enabled. Enable it under Settings → Devices & services → Opus GreenNet → Configure."
+    },
+    "learn_mode_rejected": {
+      "message": "The gateway did not change the learn mode: {reason}"
+    },
+    "learn_mode_unclear": {
+      "message": "The gateway did not confirm the learn mode. Whether it is on is unknown; it ends by itself after at most 180 seconds. Nothing was sent again."
+    },
     "setting_conflict_upper_limit_below_lower_limit": {
       "message": "{device_id}: Not written. The upper dimming limit would be lower than the lower dimming limit. Change the other setting first, or press Read settings if a shown value is outdated."
     },
@@ -906,6 +1047,20 @@
       },
       "name": "Get device configuration"
     },
+    "get_device_link_table_capacity": {
+      "description": "Reads how many entries the link tables of an EnOcean device can hold and how many are used. The values also appear as attributes of the Wall switch links sensor. Read only; the request may use the radio.",
+      "fields": {
+        "config_entry_id": {
+          "description": "Gateway to use. Select one when more than one gateway is loaded.",
+          "name": "Gateway"
+        },
+        "device_id": {
+          "description": "EURID of the EnOcean device.",
+          "name": "Device ID"
+        }
+      },
+      "name": "Get link table capacity"
+    },
     "get_device_link_tables": {
       "description": "Reads the link tables stored on an EnOcean device through the ReCom API: the wall switches it listens to and the devices it reports to. Read only. The gateway's own address is shown as \"gateway\".",
       "fields": {
@@ -919,6 +1074,20 @@
         }
       },
       "name": "Get device link tables"
+    },
+    "get_device_measurement_corrections": {
+      "description": "Reads the measurement corrections stored on the gateway for an EnOcean device: factor, offset, decimal places and unit of each measurement. Read only.",
+      "fields": {
+        "config_entry_id": {
+          "description": "Gateway to use. Select one when more than one gateway is loaded.",
+          "name": "Gateway"
+        },
+        "device_id": {
+          "description": "EURID of the EnOcean device.",
+          "name": "Device ID"
+        }
+      },
+      "name": "Get measurement corrections"
     },
     "get_device_parameters": {
       "description": "Retrieves DDF parameters for an EnOcean device through the ReCom API.",
@@ -1016,6 +1185,10 @@
       "title": "The gateway address is not in the local network",
       "description": "The address of this gateway is outside the local network. The gateway only speaks unencrypted HTTP, so its login can be read on the way. The integration keeps working, but re-authentication and reconfiguration only accept a local address.\n\nOpen the Opus GreenNet Bridge integration, choose Reconfigure from its menu and enter the gateway's address in your local network, or reach the gateway through a VPN. The notice disappears when the integration is loaded again with a local address."
     },
+    "legacy_port_sunset": {
+      "title": "The gateway will soon stop answering on its HTTP port",
+      "description": "This gateway reports firmware 2.x, but the integration still connects to it over unencrypted HTTP on its old port (8080 by default). A coming firmware update removes that port, and the integration then loses the connection. Nothing is changed automatically.\n\nOpen the Opus GreenNet Bridge integration, choose Reconfigure from its menu, enter port 443 and a user and password of the gateway's web interface (WebUI 2026). All devices and entities are kept. The notice disappears when the integration is loaded again over HTTPS."
+    },
     "duplicate_beta_entity": {
       "title": "Duplicate entity {removed_entity_id} was removed",
       "fix_flow": {
@@ -1030,6 +1203,72 @@
     "write_access_off": {
       "title": "Write access to device settings is not enabled",
       "description": "An entity that changes a device setting of {name} is enabled, but write access is not. Changes are refused until you enable write access: open Settings → Devices & services → Opus GreenNet, choose Configure and confirm the warning.\n\nWrite access allows device configuration to be written directly to the actuator. Incorrect settings may cause malfunctions, device failure, or damage to connected equipment. The notice disappears when write access is enabled or the entity is disabled again."
+    },
+    "device_deleted_on_gateway": {
+      "title": "Device deleted at the gateway: {device_name}",
+      "description": "The gateway reports that device {device_name_markdown} ({device_id_markdown}) was deleted. Its entities stay unavailable; their names, entity IDs and settings are kept.\n\nIf the device is added to the gateway again with the same ID, it becomes available again and this notice disappears. If you no longer need it, open the device in Home Assistant and choose Delete. This only removes it from Home Assistant and sends nothing to the gateway."
+    },
+    "device_missing_on_gateway": {
+      "title": "Device no longer on the gateway: {device_name}",
+      "description": "The gateway no longer lists device {device_name_markdown} ({device_id_markdown}). It was probably deleted there while Home Assistant was not running. Nothing was removed: its names, entity IDs and settings are kept.\n\nIf the gateway lists the device again with the same ID, this notice disappears. If you no longer need it, open the device in Home Assistant and choose Delete. This only removes it from Home Assistant and sends nothing to the gateway."
+    },
+    "new_device": {
+      "title": "New device {name} ({device_id}) found",
+      "fix_flow": {
+        "step": {
+          "adopt": {
+            "title": "Take over {name} ({device_id})",
+            "description": "The gateway has found the device {device_id_markdown} but has not taken it over yet, so Home Assistant does not show it. Taking it over makes it operable on the gateway, like in the gateway's web interface, and adds it to Home Assistant.\n\nEnter the name the gateway stores for the device and select Submit. The request is sent once and not repeated. To leave the device out, ignore this notice.",
+            "data": {
+              "friendly_id": "Name on the gateway"
+            },
+            "data_description": {
+              "friendly_id": "1 to 60 characters: letters a-z and A-Z, digits, _ and -. The name must not be used by another device on the gateway."
+            }
+          }
+        },
+        "error": {
+          "invalid_friendly_id": "Use 1 to 60 characters: letters a-z and A-Z, digits, _ and -."
+        },
+        "abort": {
+          "write_access_disabled": "Enable write access under Configure before taking over a device.",
+          "no_longer_pending": "The device is no longer awaiting adoption. Nothing was sent.",
+          "adoption_failed": "The device was not taken over: {error}",
+          "adoption_outcome_unknown": "The gateway did not confirm the takeover, and it may have taken place anyway: {error}\n\nCheck the device list in the gateway's web interface before submitting again. If the device was taken over, the notice disappears with the next device list.",
+          "not_loaded": "The integration entry of this gateway is not loaded. Load it and try again."
+        }
+      }
+    },
+    "remove_device": {
+      "title": "Delete {name} on the gateway as well?",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Delete {name} on the gateway",
+            "description": "{name_markdown} ({device_id_markdown}) was removed from Home Assistant. If you keep it on the gateway, it will return on reload.\n\nDeleting a host device also deletes all its associated devices without another prompt. Their states, configuration and calendars are permanently lost.\n\nClose this dialog to keep the devices on the gateway.",
+            "data": {
+              "confirm_delete": "Permanently delete this device and any associated devices from the gateway"
+            }
+          },
+          "force": {
+            "title": "{name} belongs to a host device",
+            "description": "The gateway did not delete {name_markdown} ({device_id_markdown}): it is part of a host device that consists of several devices.\n\nIf you continue, the gateway also deletes the host device and all of its other devices. This cannot be undone.\n\nSelect Submit only if this is intended. Otherwise close this dialog; nothing more is sent.",
+            "data": {
+              "confirm_delete": "Permanently delete the host and all its associated devices"
+            }
+          }
+        },
+        "abort": {
+          "not_loaded": "The integration is not loaded. Nothing was sent to the gateway.",
+          "write_access_disabled": "Write access is not enabled. Nothing was sent to the gateway.",
+          "device_read_only": "The gateway did not delete the device because it is read-only. Delete it in the gateway's web interface if this is intended.",
+          "removal_failed": "The gateway did not delete the device: {error}",
+          "removal_outcome_unknown": "It is unknown whether the gateway deleted the device: {error}\n\nCheck the device list in the gateway's web interface before trying again."
+        },
+        "error": {
+          "confirmation_required": "Confirm deletion or close the dialog to keep the devices."
+        }
+      }
     }
   },
   "selector": {

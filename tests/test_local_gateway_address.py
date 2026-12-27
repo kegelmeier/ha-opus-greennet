@@ -458,6 +458,8 @@ async def test_a_webui_2026_entry_does_not_resolve_its_host_name_at_setup() -> N
     entry = SimpleNamespace(
         entry_id="entry-id",
         data={**ENTRY_DATA, "host": "opusshgw.example.org", "generation": "webui2026"},
+        # A WebUI 2026 entry registers its logout for unloading.
+        async_on_unload=MagicMock(),
     )
     coordinator_patch, session_patch = _mock_setup(coordinator)
     with (

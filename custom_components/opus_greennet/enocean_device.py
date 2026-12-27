@@ -22,6 +22,8 @@ from .const import (
     ERROR_CODE_EEPS,
     ERROR_CODE_NONE,
     GATEWAY_DIMMER_EEPS,
+    GATEWAY_SETPOINT_LOWER_LIMIT,
+    GATEWAY_SETPOINT_UPPER_LIMIT,
     HEAT_AREA_3_EEPS,
     ILLUMINATION_EEPS,
     ILLUMINATION_MAX_LUX,
@@ -70,6 +72,7 @@ from .const import (
     LOCAL_CONTROL_EEPS,
     LOCKING_MODE_EEPS,
     LOCKING_MODES,
+    MAX_CHANNEL_ID,
     OPUS_MOTION_DETECTOR_EEPS,
     REPOSITIONING_EEPS,
     ROCKER_2_BUTTON_KEYS,
@@ -263,6 +266,20 @@ class LinkedDevice:
 
 
 @dataclass(frozen=True, slots=True)
+class LinkTableCapacity:
+    """Size and used entries of a device's link tables, as last read.
+
+    Read only on request; None where the gateway gave no usable number.
+    """
+
+    inbound_max_size: int | None = None
+    inbound_current_length: int | None = None
+    outbound_max_size: int | None = None
+    outbound_current_length: int | None = None
+    read_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class LinkTables:
     """What a device listens to (inbound) and reports to (outbound).
 
@@ -271,6 +288,33 @@ class LinkTables:
 
     inbound: tuple[LinkedDevice, ...] = ()
     outbound: tuple[LinkedDevice, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class RemanSession:
+    """How the last remote management session with a device ended.
+
+    Reported once by the gateway when the session ends. ``result`` is
+    ``succeeded``, ``failed`` or ``aborted``; ``dbm`` is None when the gateway
+    measured no signal. It describes the exchange, not the device's state.
+    """
+
+    result: str
+    dbm: int | None
+    ended_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class TransmitMode:
+    """The transmit switches the gateway lists for one function of a device.
+
+    None stands for a switch the gateway does not list.
+    """
+
+    key: str
+    transmit_on_connect: bool | None
+    transmit_on_event: bool | None
+    transmit_on_duplicate: bool | None
 
 
 @dataclass
@@ -292,6 +336,9 @@ class EnOceanDevice:
     # Remote management state of the device as an option key of REMAN_STATES;
     # None while the gateway lists none or a value that is not known.
     reman_state: str | None = None
+    # End of the last remote management session the gateway reported in this
+    # run; None until one was seen. Runtime state: a device list keeps it.
+    reman_session: RemanSession | None = None
     # When the settings shown for the device were last read from it: the time of
     # the gateway's cached configuration, or of the last "Read settings".
     settings_read_at: datetime | None = None
@@ -308,14 +355,31 @@ class EnOceanDevice:
     dbm: int | None = None
     last_command_error: str | None = None
     channels: dict[int, EnOceanChannel] = field(default_factory=dict)
-    # Channel identity and state before the first unconfirmed switch command.
-    _switch_estimates: dict[int, tuple[EnOceanChannel, bool | None]] = field(
+    # Seconds of a full run per channel, entered in Home Assistant for a blind
+    # that reports no travel time. Never sent to the device.
+    local_travel_times: dict[int, float] = field(default_factory=dict)
+    # Switch and dimmer commands both estimate is_on. Keep its original
+    # value and the field whose timeout may still restore it.
+    _switch_estimates: dict[int, tuple[EnOceanChannel, bool | None, str]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+    # The brightness estimate can outlive a separate on/off report.
+    _dim_estimates: dict[int, tuple[EnOceanChannel, int | None]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+    # Channel identity and position before the first unconfirmed cover command.
+    _cover_estimates: dict[int, tuple[EnOceanChannel, int | None]] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
     # Gateway profile read at setup; None means the EEP tables decide.
     profile: DeviceProfile | None = field(default=None, repr=False, compare=False)
+    # Capacity of the link tables. Runtime state, a device list keeps it; None
+    # until it was read on request.
+    link_table_capacity: LinkTableCapacity | None = None
     # Link tables of the gateway's device list; None until one was read.
     link_tables: LinkTables | None = None
+    # Transmit modes of the gateway's device list; None until some were read.
+    transmit_modes: tuple[TransmitMode, ...] | None = None
 
     # Fields a gateway device list owns. ``apply_listed_metadata`` replaces
     # them in place; every other field is runtime state of this integration
@@ -333,6 +397,7 @@ class EnOceanDevice:
         "reman_state",
         "dbm",
         "link_tables",
+        "transmit_modes",
     )
 
     def apply_listed_metadata(
@@ -377,6 +442,28 @@ class EnOceanDevice:
         # A list without a table says nothing; it never clears a known one.
         if listed.link_tables is not None:
             self.link_tables = listed.link_tables
+        # Nor does a list without transmit modes.
+        if listed.transmit_modes is not None:
+            self.transmit_modes = listed.transmit_modes
+
+    def apply_link_table_capacity(
+        self, tables: Mapping[str, Mapping[str, int]], read_at: datetime
+    ) -> None:
+        """Take a capacity read; a field missing in it keeps the known value."""
+        known = self.link_table_capacity or LinkTableCapacity()
+        inbound = tables.get("inbound", {})
+        outbound = tables.get("outbound", {})
+        self.link_table_capacity = LinkTableCapacity(
+            inbound_max_size=inbound.get("maxSize", known.inbound_max_size),
+            inbound_current_length=inbound.get(
+                "currentLength", known.inbound_current_length
+            ),
+            outbound_max_size=outbound.get("maxSize", known.outbound_max_size),
+            outbound_current_length=outbound.get(
+                "currentLength", known.outbound_current_length
+            ),
+            read_at=read_at,
+        )
 
     def update_reported_settings(self, keys: frozenset[str]) -> None:
         """Take the setting keys of a newer configuration of the device.
@@ -606,6 +693,16 @@ class EnOceanDevice:
         """Check if this cover supports tilt/angle control."""
         return self.supports_tilt_for_channel()
 
+    def reported_travel_time(self, channel_id: int = DEFAULT_CHANNEL) -> float | None:
+        """Return the travel time the gateway reports, None without a usable one."""
+        channel = self.channels.get(channel_id)
+        return (channel.vertical_movement_time or None) if channel else None
+
+    def travel_time(self, channel_id: int = DEFAULT_CHANNEL) -> float | None:
+        """Return the seconds of a full run: the reported time, else the entered one."""
+        reported = self.reported_travel_time(channel_id)
+        return self.local_travel_times.get(channel_id) if reported is None else reported
+
     def supports_tilt_for_channel(self, channel_id: int = DEFAULT_CHANNEL) -> bool:
         """Use the reported rotation time when available, otherwise the EEP."""
         eep = self.primary_eep
@@ -632,7 +729,7 @@ class EnOceanDevice:
     @property
     def is_opus_motion_detector(self) -> bool:
         """Return whether this is an OPUS motion detector (F6-02-01 + A5-04-01)."""
-        return OPUS_MOTION_DETECTOR_EEPS <= self._eep_names
+        return self._eep_names >= OPUS_MOTION_DETECTOR_EEPS
 
     @property
     def _a5_04_eep(self) -> str | None:
@@ -697,6 +794,28 @@ class EnOceanDevice:
         if self.is_heat_area_3:
             return (5.0, 30.0)
         return (0.0, 40.0)
+
+    def gateway_setpoint_limits(
+        self, gateway_info: Mapping[str, object]
+    ) -> tuple[float, float]:
+        """Return the setpoint range narrowed by the limits of the gateway.
+
+        The gateway information (``/system/info``) may report a lower and an
+        upper setpoint limit. A missing or unreadable field means no limit on
+        that side. A limit never widens the profile range; a lower limit above
+        the upper one, or limits that leave no setpoint in the profile range,
+        are ignored as a whole.
+        """
+        minimum, maximum = self.setpoint_limits
+        lower = self._parse_number(gateway_info.get(GATEWAY_SETPOINT_LOWER_LIMIT))
+        upper = self._parse_number(gateway_info.get(GATEWAY_SETPOINT_UPPER_LIMIT))
+        if lower is not None and upper is not None and lower > upper:
+            return minimum, maximum
+        low = minimum if lower is None else max(minimum, lower)
+        high = maximum if upper is None else min(maximum, upper)
+        if low > high:
+            return minimum, maximum
+        return low, high
 
     @property
     def is_heat_area_3(self) -> bool:
@@ -769,23 +888,34 @@ class EnOceanDevice:
         return True
 
     def _set_switch_state(
-        self, channel: EnOceanChannel, is_on: bool, *, estimated: bool = False
+        self,
+        channel: EnOceanChannel,
+        is_on: bool,
+        *,
+        estimated: bool = False,
+        source: str = KEY_SWITCH,
     ) -> None:
         channel_id = channel.channel_id
         if estimated:
             previous = self._switch_estimates.get(channel_id)
-            if previous is None or previous[0] is not channel:
-                self._switch_estimates[channel_id] = (channel, channel.is_on)
+            original = (
+                previous[1]
+                if previous is not None and previous[0] is channel
+                else channel.is_on
+            )
+            self._switch_estimates[channel_id] = (channel, original, source)
         else:
             self._switch_estimates.pop(channel_id, None)
         channel.is_on = is_on
 
-    def expire_switch_estimate(self, channel_id: int) -> bool:
+    def expire_switch_estimate(
+        self, channel_id: int, *, source: str = KEY_SWITCH
+    ) -> bool:
         """Restore the pre-command state if the estimate is still active."""
-        previous = self._switch_estimates.pop(channel_id, None)
-        if previous is None:
+        previous = self._switch_estimates.get(channel_id)
+        if previous is None or previous[2] != source:
             return False
-        channel, is_on = previous
+        channel, is_on, _ = self._switch_estimates.pop(channel_id)
         if self.channels.get(channel_id) is not channel:
             return False
         channel.is_on = is_on
@@ -797,8 +927,34 @@ class EnOceanDevice:
         """Assume an acknowledged ``dimValue`` (0-100); return whether it applied."""
         if (channel := self._estimate_channel(snapshot)) is None:
             return False
+        self._set_dim_state(channel, dim_value, estimated=True)
+        return True
+
+    def _set_dim_state(
+        self, channel: EnOceanChannel, dim_value: int, *, estimated: bool = False
+    ) -> None:
+        channel_id = channel.channel_id
+        if estimated:
+            previous = self._dim_estimates.get(channel_id)
+            if previous is None or previous[0] is not channel:
+                self._dim_estimates[channel_id] = (channel, channel.brightness)
+        else:
+            self._dim_estimates.pop(channel_id, None)
         channel.brightness = dim_value
-        self._set_switch_state(channel, dim_value > 0)
+        self._set_switch_state(
+            channel, dim_value > 0, estimated=estimated, source=KEY_DIMMER
+        )
+
+    def expire_dim_estimate(self, channel_id: int) -> bool:
+        """Restore the pre-command dimmer state if the estimate is still active."""
+        previous = self._dim_estimates.pop(channel_id, None)
+        if previous is None:
+            return False
+        channel, brightness = previous
+        self.expire_switch_estimate(channel_id, source=KEY_DIMMER)
+        if self.channels.get(channel_id) is not channel:
+            return False
+        channel.brightness = brightness
         return True
 
     def apply_cover_position_estimate(
@@ -806,6 +962,24 @@ class EnOceanDevice:
     ) -> bool:
         """Assume an acknowledged OPUS position (0 = open); return whether applied."""
         if (channel := self._estimate_channel(snapshot)) is None:
+            return False
+        self.set_cover_estimate(channel, position)
+        return True
+
+    def set_cover_estimate(self, channel: EnOceanChannel, position: int | None) -> None:
+        """Show an unconfirmed position and remember the last reported one."""
+        previous = self._cover_estimates.get(channel.channel_id)
+        if previous is None or previous[0] is not channel:
+            self._cover_estimates[channel.channel_id] = (channel, channel.position)
+        channel.position = position
+
+    def expire_cover_estimate(self, channel_id: int) -> bool:
+        """Restore the last reported position; return whether it differs."""
+        previous = self._cover_estimates.pop(channel_id, None)
+        if previous is None:
+            return False
+        channel, position = previous
+        if self.channels.get(channel_id) is not channel or channel.position == position:
             return False
         channel.position = position
         return True
@@ -889,7 +1063,7 @@ class EnOceanDevice:
 
     def _parse_channel_id(self, value: object) -> int | None:
         """Reject malformed channel selectors instead of updating channel zero."""
-        return self._parse_integer(value, minimum=0)
+        return self._parse_integer(value, minimum=0, maximum=MAX_CHANNEL_ID)
 
     @classmethod
     def _float_reading(
@@ -1094,15 +1268,19 @@ class EnOceanDevice:
                     value, minimum=0, maximum=100, integer=True
                 )
                 if brightness is not None:
-                    channel.brightness = int(brightness)
-                    self._set_switch_state(channel, brightness > 0)
+                    self._set_dim_state(channel, int(brightness), estimated=outbound)
 
             elif key == KEY_POSITION:
                 # D2-05 reports "unknown" while a blind moves; the last known
                 # position stays until the end report.
-                channel.position = self._integer_reading(
-                    channel.position, value, 0, 100
-                )
+                position = self._parse_integer(value, minimum=0, maximum=100)
+                if position is None:
+                    continue
+                if outbound:
+                    self.set_cover_estimate(channel, position)
+                else:
+                    self._cover_estimates.pop(channel_id, None)
+                    channel.position = position
 
             elif key == KEY_ANGLE:
                 channel.angle = self._integer_reading(channel.angle, value, 0, 100)

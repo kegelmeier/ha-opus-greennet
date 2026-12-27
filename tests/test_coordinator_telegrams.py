@@ -18,6 +18,7 @@ from homeassistant.core import HomeAssistant
 from custom_components.opus_greennet.coordinator import (
     OUTBOUND_STATE_RECONCILIATION_DELAYS,
     SIGNAL_DEVICE_STATE_UPDATE,
+    UNKNOWN_DEVICE_LIMIT,
     OpusGreenNetCoordinator,
 )
 from custom_components.opus_greennet.enocean_device import EnOceanDevice
@@ -347,6 +348,18 @@ async def test_unknown_device_lookup_applies_the_gateway_object(dispatch) -> Non
     assert "NEW2" not in coord.devices
 
 
+async def test_unknown_senders_are_bounded(coord, dispatch) -> None:
+    """Senders the gateway does not know cannot grow the table without end."""
+    for index in range(UNKNOWN_DEVICE_LIMIT + 5):
+        coord._handle_telegram(
+            _telegram([{"key": "switch", "value": "on"}], device_id=f"X{index}")
+        )
+    assert len(coord._unknown_devices) == UNKNOWN_DEVICE_LIMIT
+    # The oldest senders made room; the most recent ones are kept.
+    assert "X0" not in coord._unknown_devices
+    assert f"X{UNKNOWN_DEVICE_LIMIT + 4}" in coord._unknown_devices
+
+
 async def test_device_discovered_later_resets_lookup_backoff(coord, dispatch) -> None:
     report = _telegram([{"key": "switch", "value": "on"}], device_id="N")
     coord._handle_telegram(report)
@@ -542,9 +555,10 @@ def test_mixed_rotation_and_position_telegram_still_reconciles_movement(
     assert device.channels[0].position == 70
     cancel.assert_called_once()
     if direction == "to":
-        assert [call.args[1] for call in call_later.call_args_list] == list(
-            OUTBOUND_STATE_RECONCILIATION_DELAYS
-        )
+        assert [call.args[1] for call in call_later.call_args_list] == [
+            *OUTBOUND_STATE_RECONCILIATION_DELAYS,
+            120,
+        ]
         assert device.last_command_error == "previous movement failed"
     else:
         call_later.assert_not_called()
@@ -572,15 +586,44 @@ def test_outbound_cover_position_starts_travel_estimate(coord, dispatch) -> None
     assert channel.movement == "closing"
     assert ("DEV1", 0) in coord._cover_movements
     delays = [call.args[1] for call in call_later.call_args_list]
-    # Travel (half of 40 s) + grace, then status checks after the estimate.
+    # Travel (half of 40 s) + grace, then status checks and the expiry of an
+    # unconfirmed position after the estimate.
     assert delays[0] == pytest.approx(25.0)
-    assert delays[1:] == pytest.approx([35.0, 45.0], abs=0.5)
+    assert delays[1:] == pytest.approx([35.0, 45.0, 55.0], abs=0.5)
 
     # Position feedback ends the estimate.
     coord._handle_telegram(_telegram([{"key": "position", "value": 50}]))
     assert channel.position == 50
     assert channel.movement is None
     assert ("DEV1", 0) not in coord._cover_movements
+
+
+def test_outbound_reference_run_is_estimated_via_the_end_position(
+    coord, dispatch
+) -> None:
+    """Another controller's reference run leaves the position it returns to."""
+    device = _device(coord, "D2-05-02")
+    device.update_from_telegram(
+        {
+            "functions": [
+                {"key": "position", "value": 100},
+                {"key": "verticalMovementTime", "value": 40.0},
+            ]
+        }
+    )
+    with patch(f"{MODULE}.async_call_later", side_effect=lambda *args: MagicMock()):
+        coord._handle_telegram(
+            _telegram(
+                [
+                    {"key": "position", "value": 100},
+                    {"key": "repositioning", "value": "firstUp"},
+                ],
+                "to",
+            )
+        )
+    assert device.channels[0].movement == "opening"
+    assert coord._cover_movements["DEV1", 0].travel == pytest.approx(80.0)
+    assert coord._cover_runs["DEV1", 0].direction == "reference_up"
 
 
 @pytest.mark.parametrize(

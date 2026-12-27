@@ -46,17 +46,16 @@ async def async_setup_entry(
             return
 
         # Create entity for each channel
-        entities = []
-        for channel_id in range(device.channel_count):
-            entities.append(
-                OpusGreenNetCover(
-                    coordinator=coordinator,
-                    eag_id=eag_id,
-                    gateway_device_id=gateway_device_id,
-                    device=device,
-                    channel_id=channel_id,
-                )
+        entities = [
+            OpusGreenNetCover(
+                coordinator=coordinator,
+                eag_id=eag_id,
+                gateway_device_id=gateway_device_id,
+                device=device,
+                channel_id=channel_id,
             )
+            for channel_id in range(device.channel_count)
+        ]
 
         async_add_entities(entities)
 
@@ -147,17 +146,23 @@ class OpusGreenNetCover(OpusGreenNetEntity, CoverEntity):
 
     @property
     def is_opening(self) -> bool | None:
-        """Return the configured travel estimate, when supported."""
+        """Return the travel estimate, None without a travel time."""
         channel = self._device.channels.get(self._channel_id)
-        if channel is None or not channel.vertical_movement_time:
+        if channel is None or (
+            channel.movement is None
+            and self._device.travel_time(self._channel_id) is None
+        ):
             return None
         return channel.movement == "opening"
 
     @property
     def is_closing(self) -> bool | None:
-        """Return the configured travel estimate, when supported."""
+        """Return the travel estimate, None without a travel time."""
         channel = self._device.channels.get(self._channel_id)
-        if channel is None or not channel.vertical_movement_time:
+        if channel is None or (
+            channel.movement is None
+            and self._device.travel_time(self._channel_id) is None
+        ):
             return None
         return channel.movement == "closing"
 

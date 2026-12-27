@@ -19,6 +19,7 @@ from custom_components.opus_greennet import coordinator
 from custom_components.opus_greennet.api import (
     OpusAuthError,
     OpusConnectionError,
+    OpusPermissionError,
     OpusTimeoutError,
 )
 from custom_components.opus_greennet.coordinator import (
@@ -231,6 +232,51 @@ async def test_auth_failure_ends_the_reader_without_another_attempt(coord) -> No
     sleep.assert_not_called()
     on_auth_failed.assert_called_once()
     assert not coord.available
+
+
+async def test_a_role_without_permission_ends_the_reader_without_a_new_login(
+    coord, caplog
+) -> None:
+    """403 on WebUI 2026 after setup: one attempt, no reauth, gateway unavailable."""
+    streams = ScriptedStreams(OpusPermissionError("status 403", "viewer"))
+    coord.client.async_stream = streams
+    on_auth_failed = MagicMock()
+    coord._on_auth_failed = on_auth_failed  # noqa: SLF001
+    sleep = AsyncMock()
+    with patch(f"{MODULE}.asyncio.sleep", sleep):
+        await coord._async_run_stream(coord._stream_generation)  # noqa: SLF001
+    assert streams.attempts == 1
+    sleep.assert_not_called()
+    on_auth_failed.assert_not_called()
+    assert not coord.available
+    assert "role (viewer)" in caplog.text
+
+
+async def test_a_refused_role_of_a_replaced_reader_is_left_to_the_new_reader(
+    coord,
+) -> None:
+    generation = coord._stream_generation  # noqa: SLF001
+
+    async def replaced_then_refused() -> AsyncIterator[dict[str, object]]:
+        coord._stream_generation = generation + 1  # noqa: SLF001
+        raise OpusPermissionError("status 403")
+        yield {}  # pragma: no cover
+
+    coord.client.async_stream = replaced_then_refused
+    await coord._async_run_stream(generation)  # noqa: SLF001
+    assert coord._gateway_available  # noqa: SLF001
+
+
+async def test_a_refused_role_during_setup_is_reported_to_the_setup(
+    coord, caplog
+) -> None:
+    error = OpusPermissionError("status 403", "viewer")
+    coord.client.async_stream = ScriptedStreams(error)
+    first = asyncio.get_running_loop().create_future()
+    coord._first_device_list = first  # noqa: SLF001
+    await coord._async_run_stream(coord._stream_generation)  # noqa: SLF001
+    assert first.exception() is error
+    assert "refused the event stream" not in caplog.text
 
 
 # ── Connection generation ─────────────────────────────────────────────────

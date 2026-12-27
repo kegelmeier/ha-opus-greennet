@@ -126,6 +126,7 @@ async def test_blinds_do_not_get_dimmer_times_and_dimmers_no_blind_times(
         f"{EAG_ID}_BLIND_vertical_movement_time",
         f"{EAG_ID}_BLIND_rotation_time",
         f"{EAG_ID}_BLIND_max_holding_time",
+        f"{EAG_ID}_BLIND_local_travel_time",
     ]
 
 

@@ -260,7 +260,19 @@ async def async_get_config_entry_diagnostics(
                 "last_update_source": device.last_update_source,
                 "dbm": device.dbm,
                 "last_command_error": device.last_command_error,
+                # None until it was read on request.
+                "link_table_capacity": (
+                    None
+                    if device.link_table_capacity is None
+                    else asdict(device.link_table_capacity)
+                ),
                 "link_tables": _link_tables(device.link_tables),
+                # None while the gateway listed none.
+                "transmit_modes": (
+                    None
+                    if device.transmit_modes is None
+                    else [asdict(mode) for mode in device.transmit_modes]
+                ),
                 "channels": {
                     channel_id: asdict(channel)
                     for channel_id, channel in device.channels.items()
@@ -290,6 +302,8 @@ async def async_get_config_entry_diagnostics(
         devices[-1]["last_vertical_movement_time"] = dict(
             movement_times.get(device.device_id, {})
         )
+        # Entered in Home Assistant, per channel; empty without one.
+        devices[-1]["local_travel_times"] = dict(device.local_travel_times)
         devices[-1]["position_origin"] = {
             channel_id: coordinator.position_origin(device.device_id, channel_id)
             for channel_id, channel in device.channels.items()

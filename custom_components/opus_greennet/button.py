@@ -1,10 +1,11 @@
-"""Button platform: reference runs of D2-05 blinds and reading device settings."""
+"""Button platform: reference runs, reading device settings, gateway learn mode."""
 
 from __future__ import annotations
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -12,13 +13,19 @@ from . import OpusGreenNetConfigEntry
 from .const import (
     CONF_EAG_ID,
     DEFAULT_CHANNEL,
+    DOMAIN,
     REPOSITIONING_FIRST_DOWN,
     REPOSITIONING_FIRST_UP,
 )
-from .coordinator import SIGNAL_DEVICE_DISCOVERED, OpusGreenNetCoordinator
+from .coordinator import (
+    SIGNAL_AVAILABILITY_UPDATE,
+    SIGNAL_DEVICE_DISCOVERED,
+    OpusGreenNetCoordinator,
+)
 from .enocean_device import EnOceanDevice
 from .entity import OpusGreenNetEntity
 from .number import DEVICE_TIMES, PRESENCE_SETTINGS
+from .protocol import learn_mode_supported
 from .select import DEVICE_SELECTS
 
 # Commands are serialized by the coordinator.
@@ -44,10 +51,15 @@ async def async_setup_entry(
     entry: OpusGreenNetConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up reference run buttons and the read settings button."""
+    """Set up reference run, read settings and learn mode buttons."""
     coordinator = entry.runtime_data.coordinator
     gateway_device_id = entry.runtime_data.gateway_device_id
     eag_id = entry.data[CONF_EAG_ID]
+    if learn_mode_supported(coordinator.gateway_info.get("version")):
+        async_add_entities(
+            OpusGreenNetLearnModeButton(coordinator, eag_id, active)
+            for active in (True, False)
+        )
 
     @callback
     def async_add_buttons(device: EnOceanDevice) -> None:
@@ -156,3 +168,48 @@ class OpusGreenNetReadSettingsButton(OpusGreenNetEntity, ButtonEntity):
     async def async_press(self) -> None:
         """Read the settings of the device."""
         await self._coordinator.async_reread_device_settings(self._device.device_id)
+
+
+class OpusGreenNetLearnModeButton(ButtonEntity):
+    """Start or end the learn mode of the gateway (on the gateway's device).
+
+    Only offered from gateway firmware 1.21 on (REST API 4.1). A press sends
+    one request, never repeated, and is refused while write access to device
+    settings is off. Learn mode ends by itself after 180 seconds.
+    """
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(
+        self, coordinator: OpusGreenNetCoordinator, eag_id: str, active: bool
+    ) -> None:
+        """Initialize the start (``active``) or stop button."""
+        self._coordinator = coordinator
+        self._eag_id = eag_id
+        self._active = active
+        key = "learn_mode_start" if active else "learn_mode_stop"
+        self._attr_translation_key = key
+        self._attr_unique_id = f"{eag_id}_{key}"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, eag_id)})
+
+    @property
+    def available(self) -> bool:
+        """Return whether the gateway is reachable."""
+        return self._coordinator.available
+
+    async def async_added_to_hass(self) -> None:
+        """Follow the availability of the gateway."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                f"{SIGNAL_AVAILABILITY_UPDATE}_{self._eag_id}",
+                self.async_write_ha_state,
+            )
+        )
+
+    async def async_press(self) -> None:
+        """Start or end the learn mode."""
+        await self._coordinator.async_set_learn_mode(self._active)

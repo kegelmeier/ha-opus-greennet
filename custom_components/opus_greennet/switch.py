@@ -70,17 +70,16 @@ async def async_setup_entry(
         )
 
         # Create entity for each channel
-        entities = []
-        for channel_id in range(device.channel_count):
-            entities.append(
-                OpusGreenNetSwitch(
-                    coordinator=coordinator,
-                    eag_id=eag_id,
-                    gateway_device_id=gateway_device_id,
-                    device=device,
-                    channel_id=channel_id,
-                )
+        entities = [
+            OpusGreenNetSwitch(
+                coordinator=coordinator,
+                eag_id=eag_id,
+                gateway_device_id=gateway_device_id,
+                device=device,
+                channel_id=channel_id,
             )
+            for channel_id in range(device.channel_count)
+        ]
 
         async_add_entities(entities)
 

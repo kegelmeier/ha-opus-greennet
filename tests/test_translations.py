@@ -22,6 +22,7 @@ from custom_components.opus_greennet import (
     binary_sensor,
     button,
     climate,
+    config_flow,
     cover,
     event,
     light,
@@ -166,11 +167,11 @@ def test_raised_exceptions_supply_every_message_placeholder() -> None:
     assert {"device_not_found", "invalid_configuration"} <= checked
 
 
-def test_config_flow_errors_and_aborts_are_translated() -> None:
-    tree = ast.parse((INTEGRATION / "config_flow.py").read_text(encoding="utf-8"))
+def _flow_keys(nodes: list[ast.AST]) -> tuple[set[str], set[str]]:
+    """Collect literal form errors and abort reasons below some AST nodes."""
     errors: set[str] = set()
     aborts: set[str] = set()
-    for node in ast.walk(tree):
+    for node in (child for root in nodes for child in ast.walk(root)):
         if (
             isinstance(node, ast.Assign)
             and isinstance(node.targets[0], ast.Subscript)
@@ -181,6 +182,18 @@ def test_config_flow_errors_and_aborts_are_translated() -> None:
             for kw in node.keywords:
                 if kw.arg == "reason" and isinstance(kw.value, ast.Constant):
                     aborts.add(kw.value.value)
+    return errors, aborts
+
+
+def test_config_flow_errors_and_aborts_are_translated() -> None:
+    tree = ast.parse((INTEGRATION / "config_flow.py").read_text(encoding="utf-8"))
+    # The subentry flow (adding a device) has its own strings, checked below.
+    subentry = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "AddDeviceSubentryFlow"
+    ]
+    errors, aborts = _flow_keys([node for node in tree.body if node not in subentry])
     # _abort_if_unique_id_configured() and async_update_reload_and_abort()
     # use the standard reasons.
     aborts |= {"already_configured", "reauth_successful", "reconfigure_successful"}
@@ -215,6 +228,13 @@ def test_config_flow_errors_and_aborts_are_translated() -> None:
         assert set(texts.get("data", {})) == set(texts.get("data_description", {})), (
             step
         )
+
+    sub_errors, sub_aborts = _flow_keys(subentry)
+    sub_errors |= {error for _, error in config_flow._ADD_DEVICE_ERRORS.values()}
+    device = STRINGS["config_subentries"]["device"]
+    assert sub_errors == set(device["error"])
+    assert sub_aborts == set(device["abort"])
+    assert set(device["step"]) == {"user"}
 
 
 def test_services_yaml_matches_service_strings() -> None:

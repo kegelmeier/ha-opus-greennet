@@ -146,6 +146,7 @@ def test_forget_cancels_only_child_work(coordinator, make_device):
         coordinator._pending_reconciliation_fields[device_id, 0] = {"switch"}
         coordinator._reconcile_needed.add((device_id, 0))
         coordinator._feedback_revisions[device_id, 0, "switch"] = 3
+        coordinator._sent_commands[device_id] = [(1.0, frozenset())]
     coordinator.async_forget_device("OLD")
     cancellations["OLD"].assert_called_once()
     cancellations["NEW"].assert_not_called()
@@ -154,12 +155,14 @@ def test_forget_cancels_only_child_work(coordinator, make_device):
     assert list(coordinator._pending_reconciliation_fields) == [("NEW", 0)]
     assert coordinator._reconcile_needed == {("NEW", 0)}
     assert list(coordinator._feedback_revisions) == [("NEW", 0, "switch")]
+    assert list(coordinator._sent_commands) == ["NEW"]
     # Requests already queued for the forgotten child are dropped.
     assert coordinator._device_generations == {"OLD": 1}
 
 
+@pytest.mark.parametrize("gateway_deletion", [False, True])
 async def test_removal_cancels_active_and_queued_requests_only_for_child(
-    hass: HomeAssistant, gateway: FakeGateway
+    hass: HomeAssistant, gateway: FakeGateway, gateway_deletion: bool
 ) -> None:
     gateway.devices = [
         device_object("OLD", "D2-01-00"),
@@ -180,7 +183,10 @@ async def test_removal_cancels_active_and_queued_requests_only_for_child(
     other = asyncio.create_task(coordinator.async_turn_on("NEW"))
     for _ in range(10):
         await asyncio.sleep(0)
-    coordinator.async_forget_device("OLD")
+    if gateway_deletion:
+        coordinator._mark_device_deleted({"deviceId": "OLD"})
+    else:
+        coordinator.async_forget_device("OLD")
     release.set()
     for task in (first, queued):
         with pytest.raises(HomeAssistantError) as err:
@@ -201,6 +207,7 @@ async def test_unloaded_entry_removes_a_stale_child_without_the_coordinator(
     entry = SimpleNamespace(
         entry_id="entry-id",
         data={"eag_id": "AABB0011"},
+        options={},
         state=ConfigEntryState.NOT_LOADED,
         runtime_data=SimpleNamespace(coordinator=coordinator),
     )

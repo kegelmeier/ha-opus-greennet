@@ -30,6 +30,9 @@ Works with both OPUS gateways, the black **OPUS greenNet gateway** and the newer
   commands from the OPUS app or HomeKit. No cloud, no MQTT broker.
 - **Automatic discovery** of the gateway in the local network and of all
   devices paired with it; newly paired devices appear without a restart.
+  Devices the gateway has only found but not yet taken over are left out;
+  each one appears under Repairs and can be taken over from there after a
+  confirmation.
   Upgrades from the MQTT versions find the gateway on their own.
 - **Lights, switches, blinds, heating areas, sensors and window handles**, with
   per-button rocker events for automations.
@@ -66,6 +69,8 @@ Every device also has a diagnostic **Last seen** time, and the gateway's own
 device shows when it started (**Uptime**). Signal strength and Last seen are
 disabled by default because they change with every telegram; enable them where
 you need them.
+A **Transmit modes** sensor (also disabled by default, read only) shows the
+gateway's transmit switches per function.
 
 The gateway's device information shows its **serial number** (as reported by
 `/system/info`, not the EURID). Further diagnostic sensors show the
@@ -88,7 +93,7 @@ Details per device type: [docs/devices.md](docs/devices.md).
 | | Requirement |
 |---|---|
 | Home Assistant | 2026.11.0 or newer |
-| Gateway | OPUS greenNet (`OPUS-GW`) and OPUS IQ-DOT (`OPUS-IQ-DOT`). Firmware 1.21.30 to 1.21.34 was tested over HTTP on port 8080. [WebUI 2026](#gateways-with-webui-2026) uses HTTPS on port 443 and is awaiting hardware verification. |
+| Gateway | OPUS greenNet (`OPUS-GW`) and OPUS IQ-DOT (`OPUS-IQ-DOT`). Firmware 1.21.30 to 1.21.34 was tested over HTTP on port 8080. [WebUI 2026](#gateways-with-webui-2026) was tested over HTTPS on port 443 with integration v1.2.0 and firmware 2.1.002. The manufacturer documents the current REST API from firmware 2.1.002. |
 | Network | Home Assistant and the gateway in the same local network. Discovery uses mDNS; without it (for example Docker without host networking) enter the address once |
 | Devices | Paired with the gateway in the OPUS app |
 
@@ -145,8 +150,8 @@ you only enter the password. To add it by hand, use
 
 ### Write access to device settings
 
-Settings that change an actuator (the number and select entities, the repeater
-mode, ViNET and the action `opus_greennet.set_device_configuration`) are written
+Settings that change an actuator (the number and select entities except *Travel
+time (Home Assistant)*, the repeater mode, ViNET and the action `opus_greennet.set_device_configuration`) are written
 directly to the device by radio, and a wrong value can make it malfunction. A
 **new entry therefore starts with write access off**. Reading settings (the
 *Read settings* button) is not affected. To switch it on, open
@@ -156,16 +161,44 @@ while write access is off, a notice appears under **Settings → System → Repa
 and a change is refused with a message that says where to enable it. Command
 entities of a profile (for example the LEDs of a REG central unit) send a
 command, not a setting: write access does not block them, and they raise no
-notice. Entries set
-up before this option existed keep writing: nothing changes for them, and the same
-dialog switches write access off if you want that.
+notice. Taking over a discovered device in Repairs and adding a device by
+[IoT label](docs/devices.md#adding-a-device-by-its-iot-label) (WebUI 2026)
+also need write access. Older entries keep their existing write access.
+Use the same dialog to switch it off.
 
 ### Gateways with WebUI 2026
 
 WebUI 2026 serves the device API and event stream under `/api/core` over HTTPS
-on port 443. Use the user and password of the gateway's web interface with the
-`admin` or `installateur` role. This connection path is awaiting verification
-on a WebUI 2026 gateway.
+on port 443. Use the user and password of the gateway's web interface. The
+manufacturer's REST description guarantees every call for the `admin` role;
+its WebUI manual also allows the device API for the Installateur role and does
+not list Verwalter or Basic User for any API. If the gateway accepts the login
+but refuses a request for the user's role (HTTP 403), setup shows the reported
+role and asks for another user instead of a new password.
+
+In a [hardware report on v1.2.0](https://github.com/kegelmeier/ha-opus-greennet/issues/170#issuecomment-7823307187),
+a user switched from HTTP to HTTPS with an Installateur account and kept all
+306 entities. Motion events and switching worked again after a gateway reboot
+without another login. The [corrected report](https://github.com/kegelmeier/ha-opus-greennet/issues/170#issuecomment-7883529423) confirms firmware 2.1.002 and API 2.6.9.0 after the WebUI update.
+Measurement corrections and link table capacity require firmware 2.1.002 or newer.
+
+The manufacturer documents WebUI 2026 and its REST API
+[online](https://enocean-gateway.eu/images/documents/Documentation/de/index.html).
+The REST description applies to firmware 2.1.002 or later; details and sources
+are in [docs/how-it-works.md](docs/how-it-works.md#vendor-documentation).
+
+- **Old ports 8080 and 8099.** With WebUI 2026 the former HTTP ports stay open
+  for a transition period (switch under Admin → APIs) and are removed with
+  the next update. An entry that still uses port 8080 keeps working until the
+  port closes; it then finds the WebUI 2026 gateway at the same address and
+  asks you to sign in. Devices and entities are kept.
+- **Firewall.** Home Assistant connects to the gateway on TCP 443 (or the
+  port you entered), an earlier gateway on its HTTP port (8080 by default).
+  An entry still on 8080 also checks 443 when it looks for a WebUI 2026
+  gateway, so keep both open during the switch. Discovery uses mDNS
+  (UDP 5353). Across VLANs, allow only these from Home Assistant to the
+  gateway, let the replies back (established/related) and reflect mDNS, or
+  enter the address by hand.
 
 - **Set the user up in the gateway's web interface first.** Home Assistant never
   creates users on the gateway.
@@ -182,16 +215,23 @@ on a WebUI 2026 gateway.
   password is stored in the entry like before. A rejected token is requested
   again with the next request; the request that met the rejection is not
   repeated.
-- An existing entry whose gateway was updated asks to sign in again at the next
-  start of the integration. Devices and entities are kept.
+- After a [gateway upgrade](docs/upgrading.md#switching-to-webui-2026), choose
+  **Reconfigure** on the existing entry. Enter port 443 and the username and
+  password of the web interface. The old API password is no longer filled in.
+- If the gateway reports firmware 2.x but the entry still connects over HTTP,
+  a notice appears under **Settings → System → Repairs**: a coming firmware
+  update removes the old HTTP port. Choose **Reconfigure** and enter port 443
+  with the web interface user. Nothing is switched automatically.
 - The integration follows the MyOPUS app for login (`POST /auth/login`), bearer
   tokens, and REST routing. If the gateway reports that its uptime endpoint is
   unsupported, the health check uses `/api/core/system/info` and the gateway
   start-time sensor shows `unknown`.
 
 The gateway's EURID becomes the stable identifier of the entry, its devices and
-entities. If the gateway gets a new IP address, discovery updates the entry
-automatically. To change the credentials, use **Reconfigure** on the entry.
+entities. If the gateway gets a new IP address, discovery checks a WebUI
+gateway against its saved certificate. For older HTTP gateways, confirm the
+new address in **Discovered** before Home Assistant sends any credentials.
+To change credentials, use **Reconfigure** on the entry.
 
 **Local addresses only:** gateways before WebUI 2026 speak unencrypted HTTP, so
 Home Assistant sends its credentials only to private addresses (`10/8`, `172.16/12`,
@@ -202,16 +242,17 @@ your home network works too). A host name must resolve only to such addresses. F
 not a port forward. Entries that already use a public address keep working and
 log a warning at setup.
 
-**Upgrading from an MQTT version (0.x):** nothing to enter in most cases. At the
-first start the integration finds the gateway in the local network and
-connects with the default credentials; all entities are kept. It asks only if
-the gateway cannot be found or its password was changed. See
+**Upgrading from an MQTT version (0.x)** requires confirming the address
+and credentials. Discovery can suggest a local address. The integration keeps
+your entities. See
 [docs/upgrading.md](docs/upgrading.md).
 
 ## Troubleshooting
 
 - **All entities unavailable:** the gateway is not reachable. Check its power
-  and address; `http://<gateway>:8080/system/uptime` must answer.
+  and address. A gateway before WebUI 2026 must answer
+  `http://<gateway>:8080/system/uptime`; a WebUI 2026 gateway must show its
+  web interface at `https://<gateway>`.
 - **Entities available, but a device does not react:** a radio problem (range,
   power, pairing). The debug log shows the status checks after each command.
 - **A new device is missing:** it appears within 30 minutes; reloading the
@@ -226,12 +267,12 @@ diagnostics** on the integration entry). More in
 - An acknowledgement confirms the gateway, not the actuator; the actual state
   follows from the device's report or a status check.
 - Cover positions during movement are estimated from the configured travel
-  time.
+  time. For motors without one (for example Becker), a time can be
+  [entered in Home Assistant](docs/devices.md#travel-time-entered-in-home-assistant).
 - The gateway API before WebUI 2026 is plain HTTP with basic authentication (no
   TLS). Keep the gateway in a trusted network; new or changed addresses must be
   local, for both generations.
-- Devices cannot be added to or removed from the gateway yet, and some device
-  settings (the function of rocker A and B) are not offered yet (see [Roadmap](#roadmap)).
+- Manual pairing by EURID and EEP and the rocker A and B settings are not available (see [Roadmap](#roadmap)).
 
 All limitations: [docs/how-it-works.md](docs/how-it-works.md#known-limitations).
 
@@ -241,8 +282,9 @@ All limitations: [docs/how-it-works.md](docs/how-it-works.md#known-limitations).
 |--------|-------|
 | ✅ Released | 1.0 with the REST API instead of MQTT |
 | 🚧 In progress | Device settings as Home Assistant entities. Available: blind times, dimmer times and switch timers as numbers, switch operation mode, LED, external input, routing (off/on; switches and blinds) and repeater mode (switches, dimmers, blinds) as selects, link tables read-only. The universal dimmer 563.076 (recognised by its product ID) gets four ramp times, dimming limits and the dimming principle instead of the three times (writing not yet verified on hardware). Setting entities are created only for keys the device reports, and writing an unreported key is refused. Still open: function of rocker A and B and gateway diagnostics (see below) |
-| 🚧 Untested | HTTPS for gateways with WebUI 2026 is implemented, but was never tried on a real gateway |
-| 🔍 Investigating | Adding and removing devices from Home Assistant |
+| ✅ Hardware tested | WebUI 2026 migration, certificate confirmation, event stream, switching and reconnect with v1.2.0 |
+| 🚧 Untested | Taking over a device the gateway has found (Repairs), following the REST API documentation for firmware 2.1.002 or newer; never tried on a real gateway |
+| ✅ Released | Learn mode and QR onboarding with write access in 1.3.0 |
 | 🔍 Investigating | The OPUS REG multifunction actuator (CPU D2-70-00, blind D2-05-04, heating circuit D2-34-20 / D2-74-20): the gateway has no profiles for them yet, so support follows with a firmware that provides them |
 | 💡 Idea | Write support for the read-only device profiles (valve position, mode, setpoint), only after it was tested on hardware |
 
@@ -294,23 +336,32 @@ written by the integration on hardware so far**: try a single device first.
 | Repeater mode (blinds) | Select | ✅ 24 blinds of a second installation: *off* on four blinds that had a repeater (two at level 2, two at level 1), level 2 on one blind and back to *off*, read back each time; the repeater indicator of the MyOPUS app disappeared. Whether the radio behaviour changes at level 2 was not verified |
 | ViNET Router (switches) | Select | ✅ *on* on 28 of 28 switches of a second installation (the gateway reported *on*); whether routing takes place was not verified |
 | ViNET routing (blinds) | Action `set_device_configuration` | ✅ 0.3 s accepted and read back by 22 of 24 blinds of a second installation; two did not answer radio configuration requests at first |
+| Link table capacity (maximum and used entries) | Action `get_device_link_table_capacity`, sensor attributes, diagnostics | read only, on request; gateway firmware 2.1.002 or later only, not yet read on such a gateway |
 | Link tables (wall switch links) | Action, sensor, diagnostics | read only, read on hardware |
+| Measurement corrections (factor, offset, decimal places, unit) | Action `get_device_measurement_corrections` | read only; gateway firmware 2.1.002 or later only (1.21.30 does not know the endpoint), not yet read on such a gateway |
 
 
 ### Adding and removing devices
 
-Today new devices are taught in with the OPUS app, and deleting a device in Home
-Assistant does not remove it from the gateway. The EnOcean over IP REST API
-standard has no endpoints for this. The gateway advertises additional methods,
-and OPUS's own web tools use vendor extensions of the local REST API. The next
-step is to record what the OPUS app sends to the gateway when it teaches in and
-removes a device. If that turns out to be local and repeatable, the integration
-could offer:
+Gateways with firmware 1.21 or newer get two buttons and a sensor on the
+gateway device: **Start learn mode**, **Stop learn mode** and **Learn mode
+ends** (shows the time left). Learn mode follows the gateway's REST API
+documentation (section 4.1, `/system/receiveMode`, written for firmware
+2.1.002; starting and ending it was also checked on 1.21.30): the gateway accepts teach-in
+telegrams of new devices and ends learn mode by itself after 180 seconds. The
+buttons only work while write access to device settings is enabled (see
+[Devices](docs/devices.md#gateway-learn-mode)). Older firmware gets none of
+these entities.
 
-- **Add device:** a 60-second learn mode (press the learn button on the
-  device), or manual entry of EURID and EEP for sensors and wall switches.
-- **Remove device:** the existing **Delete** also removes the device from the
-  gateway after a confirmation, and clears the actuator's link to it.
+With write access enabled, use **Repairs** to take over devices found by
+the gateway. WebUI 2026 also supports [adding a device by its IoT label](docs/devices.md#adding-a-device-by-its-iot-label).
+The integration checks the gateway inventory before submitting a label.
+
+Removing a device in Home Assistant is local. With write access enabled,
+a separate [Repair](docs/devices.md#removing-or-replacing-a-device) offers
+permanent deletion on the gateway. **Deleting a host also deletes its
+associated devices without a further warning from the gateway.** Leave
+the checkbox unchecked and close the dialog to keep them.
 
 ## Documentation
 

@@ -59,7 +59,8 @@ class FakeGateway:
     """Serve the endpoints the integration uses and record every request.
 
     Behaviour is configured through attributes: ``devices``, ``uptime``,
-    ``status`` (per path, a forced HTTP status), ``delays`` (per path, seconds
+    ``status`` (per path, a forced HTTP status), ``error_codes`` (per path,
+    the ``header.code`` of that forced answer), ``delays`` (per path, seconds
     before answering), ``responses`` (per path, a JSON body override),
     ``http_status`` (per path, the HTTP status line of an otherwise unchanged
     answer, so it can differ from ``header.httpStatus`` in the body),
@@ -72,12 +73,19 @@ class FakeGateway:
     request with 401 when False), ``stream_framing`` (how a stream answers the
     ``delimited=newLine`` parameter: ``"legacy"`` ignores it like older
     firmware and writes pretty-printed documents without delimiter, ``"ndjson"``
-    writes one document per line ending in CRLF, ``"reject"`` answers
-    ``reject_status``, by default HTTP 400) and ``stream_queries`` (the query
-    string of every stream request) and ``drop_connection`` (paths whose request
+    writes one document per line ending in CRLF, ``"formatted"`` ends every
+    document with CRLF but pretty-prints it over several lines like the
+    documented default ``output=formatted``, ``"reject"`` answers
+    ``reject_status``, by default HTTP 400, to a request carrying the
+    ``reject_parameter`` query key, by default ``delimited``) and
+    ``stream_queries`` (the query
+    string of every stream request), ``request_queries`` (method, path and
+    query string of every request) and ``drop_connection`` (paths whose request
     the gateway reads and records, then answers by closing the connection
     without a response, like a gateway that goes down right after taking a
-    command).
+    command). ``receive_mode`` is the receive mode of ``/system/receiveMode``
+    (REST API 4.1) and ``receive_mode_queries`` the query string of every
+    request to it.
     """
 
     def __init__(self, eurid: str = EURID, password: str = PASSWORD) -> None:
@@ -92,6 +100,7 @@ class FakeGateway:
         self.system_info: dict[str, Any] = {}
         self.accept_auth = True
         self.status: dict[str, int] = {}
+        self.error_codes: dict[str, object] = {}
         self.delays: dict[str, float] = {}
         self.responses: dict[str, Any] = {}
         self.http_status: dict[str, int] = {}
@@ -99,17 +108,23 @@ class FakeGateway:
         self.chunked: set[str] = set()
         self.drop_connection: set[str] = set()
         self.requests: list[tuple[str, str, Any]] = []
+        self.request_queries: list[tuple[str, str, str]] = []
         self.on_request: Callable[[str, str, Any], Awaitable[None]] | None = None
         self.stream_preamble: list[str] = []
         self.close_after_snapshot = False
         self.stream_framing = "legacy"
         self.reject_status = 400
+        self.reject_parameter = "delimited"
         self.stream_queries: list[str] = []
+        self.receive_mode = "normalMode"
+        self.receive_mode_queries: list[str] = []
         self.snapshot_delay = 0.0
         # Real gateways stream the device list without ``configuration``
         # (phase 21 hardware diagnostics); GET /devices carries it.
         self.stream_without_configuration = False
         self._streams: list[asyncio.Queue[str | None]] = []
+        # Streams opened with ``duplicates=true``; only they get unchanged reports.
+        self._duplicate_streams: list[asyncio.Queue[str | None]] = []
         self._stream_connected = asyncio.Event()
         self._stopping = False
         self._runner: web.AppRunner | None = None
@@ -166,10 +181,16 @@ class FakeGateway:
                 self._stream_connected.clear()
                 await self._stream_connected.wait()
 
-    async def push(self, document: dict[str, Any] | str) -> None:
-        """Send a document (or raw text) to every open stream."""
+    async def push(
+        self, document: dict[str, Any] | str, *, unchanged: bool = False
+    ) -> None:
+        """Send a document (or raw text) to every open stream.
+
+        ``unchanged`` marks a report that repeats the known value. Like the
+        real gateway, only streams with ``duplicates=true`` receive it.
+        """
         text = document if isinstance(document, str) else json.dumps(document)
-        for queue in list(self._streams):
+        for queue in list(self._duplicate_streams if unchanged else self._streams):
             await queue.put(text)
         # Let the server write and the client parse it.
         for _ in range(5):
@@ -208,7 +229,10 @@ class FakeGateway:
     async def _handle(self, request: web.Request) -> web.StreamResponse:
         response = await self._answer_request(request)
         path = f"/{request.match_info['path']}"
-        if (code := self.http_status.get(path)) is not None and not response.prepared:
+        code = self.http_status.get(
+            f"{request.method} {path}", self.http_status.get(path)
+        )
+        if code is not None and not response.prepared:
             response.set_status(code)
         return response
 
@@ -216,7 +240,14 @@ class FakeGateway:
         path = f"/{request.match_info['path']}"
         body = await request.json() if request.can_read_body else None
         self.requests.append((request.method, path, body))
-        if path in self.drop_connection and request.transport is not None:
+        self.request_queries.append((request.method, path, request.query_string))
+        if path == "/system/receiveMode":
+            self.receive_mode_queries.append(request.query_string)
+        # Allow different replies for an inventory GET and a subsequent POST.
+        target_path = f"{request.method} {path}"
+        if (
+            target_path in self.drop_connection or path in self.drop_connection
+        ) and request.transport is not None:
             request.transport.close()
             return web.Response(status=500)
         if self.on_request is not None:
@@ -227,16 +258,19 @@ class FakeGateway:
             return web.Response(status=302, headers={"Location": target})
         if (delay := self.delays.get(path)) is not None:
             await asyncio.sleep(delay)
-        if (status := self.status.get(path)) is not None:
-            return web.json_response(
-                {"header": {"httpStatus": status, "message": "forced failure"}},
-                status=status,
-            )
+        if (status := self.status.get(target_path, self.status.get(path))) is not None:
+            header: dict[str, Any] = {"httpStatus": status, "message": "forced failure"}
+            if path in self.error_codes:
+                header["code"] = self.error_codes[path]
+            return web.json_response({"header": header}, status=status)
         if path == "/devices/stream":
             if self._stopping:
                 return web.Response(status=503)
             self.stream_queries.append(request.query_string)
-            if self.stream_framing == "reject" and "delimited" in request.query:
+            if (
+                self.stream_framing == "reject"
+                and self.reject_parameter in request.query
+            ):
                 return web.json_response(
                     {
                         "header": {
@@ -247,8 +281,9 @@ class FakeGateway:
                     status=self.reject_status,
                 )
             return await self._stream(request)
-        if path in self.responses:
-            response = self.responses[path]
+        response_path = target_path if target_path in self.responses else path
+        if response_path in self.responses:
+            response = self.responses[response_path]
             if isinstance(response, str):
                 answer = web.Response(text=response, content_type="application/json")
             else:
@@ -278,6 +313,17 @@ class FakeGateway:
             }
         if path == "/devices":
             return self.devices_document()
+        if path == "/system/receiveMode":
+            # REST API 4.1: the body has no envelope; only these two values.
+            if method == "POST":
+                mode = (body or {}).get("receiveMode")
+                if mode not in ("learnMode", "normalMode"):
+                    return {"header": {"httpStatus": 400, "code": 2005}}
+                self.receive_mode = mode
+            return {
+                "header": {**ok, "content": "receiveMode"},
+                "receiveMode": self.receive_mode,
+            }
         parts = path.strip("/").split("/")
         if len(parts) >= 2 and parts[0] == "devices":
             device = next((d for d in self.devices if d["deviceId"] == parts[1]), None)
@@ -320,7 +366,7 @@ class FakeGateway:
         return {"header": {"httpStatus": 404, "message": "not found"}}
 
     def _line_framed(self, request: web.Request) -> bool:
-        return self.stream_framing == "ndjson" and (
+        return self.stream_framing in ("ndjson", "formatted") and (
             request.query.get("delimited") == "newLine"
         )
 
@@ -342,7 +388,9 @@ class FakeGateway:
                 {key: value for key, value in device.items() if key != "configuration"}
                 for device in snapshot["devices"]
             ]
-        if self._line_framed(request):
+        if self._line_framed(request) and self.stream_framing == "formatted":
+            await response.write(json.dumps(snapshot, indent=2).encode() + b"\r\n")
+        elif self._line_framed(request):
             await response.write(json.dumps(snapshot).encode() + b"\r\n")
         else:
             await response.write(json.dumps(snapshot, indent=2).encode())
@@ -351,6 +399,8 @@ class FakeGateway:
             await response.write_eof()
             return response
         self._streams.append(queue)
+        if request.query.get("duplicates") == "true":
+            self._duplicate_streams.append(queue)
         self._stream_connected.set()
         try:
             line_framed = self._line_framed(request)
@@ -362,4 +412,6 @@ class FakeGateway:
             pass
         finally:
             self._streams.remove(queue)
+            if queue in self._duplicate_streams:
+                self._duplicate_streams.remove(queue)
         return response

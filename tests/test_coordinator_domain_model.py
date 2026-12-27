@@ -43,8 +43,13 @@ RUNTIME_FIELDS = {
     "last_command_error",
     "channels",
     "_switch_estimates",
+    "_dim_estimates",
+    "_cover_estimates",
     # Gateway profile read at setup; dropped when the announced EEPs change.
     "profile",
+    # Size of the link tables, read on request only; a list does not carry it.
+    "link_table_capacity",
+    "local_travel_times",
     # Read time of the settings: a list moves it forward only, never back past
     # a "Read settings" made since (see apply_listed_metadata).
     "settings_read_at",
@@ -52,6 +57,9 @@ RUNTIME_FIELDS = {
     # configuration replaces them, one without leaves them (see
     # apply_listed_metadata).
     "reported_settings",
+    # End of the last remote management session, reported by a telegram; a
+    # list carries no such report and keeps it.
+    "reman_session",
 }
 
 

@@ -33,6 +33,12 @@ _WRITING_DOMAINS = (Platform.NUMBER, Platform.SELECT)
 _COMMAND_TRANSLATION_KEYS = frozenset(
     command.suffix for commands in COMMANDS.values() for command in commands
 )
+# The travel time entered in Home Assistant is never sent to a device.
+LOCAL_TRAVEL_TIME_KEY = "local_travel_time"
+_NO_SETTING_KEYS = _COMMAND_TRANSLATION_KEYS | {
+    LOCAL_TRAVEL_TIME_KEY,
+    f"{LOCAL_TRAVEL_TIME_KEY}_channel",
+}
 _WRITING_PREFIXES = tuple(f"{domain}." for domain in _WRITING_DOMAINS)
 
 
@@ -49,7 +55,7 @@ def _writing_entity_enabled(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return any(
         registered.domain in _WRITING_DOMAINS
         and registered.disabled_by is None
-        and registered.translation_key not in _COMMAND_TRANSLATION_KEYS
+        and registered.translation_key not in _NO_SETTING_KEYS
         for registered in er.async_entries_for_config_entry(registry, entry.entry_id)
     )
 

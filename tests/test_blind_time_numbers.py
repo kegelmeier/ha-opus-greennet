@@ -107,6 +107,8 @@ async def test_setup_creates_the_times_for_blinds_only(
         f"{EAG_ID}_DEV1_vertical_movement_time",
         f"{EAG_ID}_DEV1_rotation_time",
         f"{EAG_ID}_DEV1_max_holding_time",
+        # Kept in Home Assistant while the gateway reports no travel time.
+        f"{EAG_ID}_DEV1_local_travel_time",
     ]
 
 
@@ -120,7 +122,9 @@ async def test_blind_times_only_for_blinds_with_a_catalog(
     await async_setup_entry(
         hass, _entry(coordinator), lambda entities, *_a, **_k: added.extend(entities)
     )
-    assert added == []
+    assert [entity.unique_id for entity in added] == [
+        f"{EAG_ID}_DEV1_local_travel_time"
+    ]
 
 
 def test_number_metadata_follows_the_gateway_parameter_catalog() -> None:

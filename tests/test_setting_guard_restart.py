@@ -12,6 +12,8 @@ that is not the old one, or until *Read settings* reads it.
 from __future__ import annotations
 
 import asyncio
+import json
+from pathlib import Path
 from time import monotonic, time
 from unittest.mock import MagicMock
 
@@ -443,3 +445,49 @@ async def test_removing_an_entry_without_a_gateway_id_removes_nothing(hass) -> N
     await async_remove_entry(hass, MagicMock(entry_id="entry-2", data={}))
 
     assert await _setting_guard_store(hass, EAG_ID).async_load() == {"guards": {}}
+
+
+async def test_the_saved_file_keeps_its_format(
+    hass, connected_coordinator, restarted
+) -> None:
+    """Files of earlier releases stay readable: same version, same structure."""
+    store = _setting_guard_store(hass, EAG_ID)
+    await connected_coordinator.async_restore_setting_guards(store)
+    connected_coordinator._guard_confirmed_setting("DEV1", KEY, 12.0, 29.0)
+    connected_coordinator._guard_confirmed_setting("DEV1", "routingTime", "off", 0.3)
+    await connected_coordinator.async_unload()
+
+    document = json.loads(Path(store.path).read_text(encoding="utf-8"))
+    written_at = document["data"]["guards"]["DEV1"][KEY]["written_at"]
+    routing_written_at = document["data"]["guards"]["DEV1"]["routingTime"]["written_at"]
+    assert document == {
+        "version": 1,
+        "minor_version": 1,
+        "key": f"opus_greennet.setting_guards.{EAG_ID}",
+        "data": {
+            "guards": {
+                "DEV1": {
+                    KEY: {
+                        "stale": [12.0],
+                        "written": 29.0,
+                        "written_at": written_at,
+                    },
+                    "routingTime": {
+                        "stale": ["off"],
+                        "written": 0.3,
+                        "written_at": routing_written_at,
+                    },
+                }
+            }
+        },
+    }
+    assert written_at == pytest.approx(time(), abs=5)
+
+    await restarted.async_restore_setting_guards(_setting_guard_store(hass, EAG_ID))
+
+    guards = restarted._setting_guards["DEV1"]
+    assert (guards[KEY].stale, guards[KEY].written) == ((12.0,), 29.0)
+    assert (guards["routingTime"].stale, guards["routingTime"].written) == (
+        ("off",),
+        0.3,
+    )

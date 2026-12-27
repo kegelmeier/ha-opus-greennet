@@ -121,6 +121,7 @@ async def test_dimmers_and_blinds_get_no_switch_settings(hass: HomeAssistant) ->
         f"{EAG_ID}_BLIND_vertical_movement_time",
         f"{EAG_ID}_BLIND_rotation_time",
         f"{EAG_ID}_BLIND_max_holding_time",
+        f"{EAG_ID}_BLIND_local_travel_time",
     ]
 
 

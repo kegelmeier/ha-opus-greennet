@@ -36,7 +36,11 @@ from custom_components.opus_greennet.api import (
     OpusResponseError,
     OpusTimeoutError,
 )
-from custom_components.opus_greennet.const import SETTING_GUARD_STORE_KEY, log_eurid
+from custom_components.opus_greennet.const import (
+    SETTING_GUARD_STORE_KEY,
+    log_eurid,
+    log_text,
+)
 from custom_components.opus_greennet.coordinator import OpusGreenNetCoordinator
 from custom_components.opus_greennet.enocean_device import EnOceanDevice
 from tests.fake_gateway import FakeGateway, device_object
@@ -480,6 +484,19 @@ def _own_log_lines(
         if record.name.startswith("custom_components.opus_greennet")
         and record.levelno >= level
     ]
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("AABB0011", "AABB0011"),
+        ("Kitchen light", "Kitchen light"),
+        ("a\nb\r\tc\u2028d\x1be", "a b  c d e"),
+        (123, "123"),
+    ],
+)
+def test_log_text_keeps_one_printable_line(value: object, expected: str) -> None:
+    assert log_text(value) == expected
 
 
 def test_log_eurid_keeps_only_the_last_characters() -> None:

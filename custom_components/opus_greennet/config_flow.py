@@ -6,7 +6,7 @@ import ipaddress
 import logging
 import re
 from collections.abc import Mapping
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import probatio as vol
 from homeassistant.config_entries import (
@@ -14,10 +14,13 @@ from homeassistant.config_entries import (
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
+    ConfigSubentryFlow,
     OptionsFlow,
+    SubentryFlowResult,
 )
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.selector import (
     TextSelector,
@@ -32,7 +35,10 @@ from .api import (
     OpusAuthError,
     OpusCertificateError,
     OpusConnectionError,
+    OpusPermissionError,
     OpusResponseError,
+    OpusSetupRequiredError,
+    OpusTokenExpiredError,
 )
 from .const import (
     CONF_ALLOW_SETTING_WRITES,
@@ -45,6 +51,7 @@ from .const import (
     WEBUI_2026_PORT,
     log_eurid,
 )
+from .coordinator import DeviceInventoryError
 from .discovery import (
     GatewayEndpoint,
     async_detect_webui_2026,
@@ -57,7 +64,27 @@ from .discovery import (
 )
 from .write_access import async_update_write_access_issue, setting_writes_allowed
 
+if TYPE_CHECKING:
+    from .coordinator import OpusGreenNetCoordinator
+
 _LOGGER = logging.getLogger(__name__)
+
+# Adding a device by its IoT label (REST API 5.4).
+SUBENTRY_DEVICE: Final = "device"
+CONF_IOT_LABEL: Final = "iot_label"
+CONF_FRIENDLY_ID: Final = "friendly_id"
+# 1 to 60 characters from a-z, A-Z, 0-9, "_" and "-" (REST API 5.4).
+_FRIENDLY_ID_PATTERN: Final = re.compile(r"[A-Za-z0-9_-]{1,60}")
+# The REST API names no length; this only refuses an obviously wrong paste.
+_MAX_IOT_LABEL_LENGTH: Final = 512
+# Documented ``header.code`` values of POST /devices -> (form field, error key).
+_ADD_DEVICE_ERRORS: Final[dict[int, tuple[str, str]]] = {
+    3200: (CONF_IOT_LABEL, "iot_label_unreadable"),
+    3201: (CONF_IOT_LABEL, "iot_label_no_device_id"),
+    3202: (CONF_IOT_LABEL, "iot_label_no_product_id"),
+    3807: (CONF_IOT_LABEL, "unknown_product"),
+    3102: (CONF_FRIENDLY_ID, "friendly_id_taken"),
+}
 
 PASSWORD_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 
@@ -162,7 +189,25 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         """Return the options flow (write access to device settings)."""
         return OpusGreenNetOptionsFlow()
 
+    @classmethod
+    @callback
+    def async_get_supported_subentry_types(
+        cls, config_entry: ConfigEntry
+    ) -> dict[str, type[ConfigSubentryFlow]]:
+        """Offer adding a device only on a WebUI 2026 gateway.
+
+        The REST API documentation that describes it covers firmware 2.1.002
+        and newer; a gateway of the earlier generation keeps what it had.
+        """
+        if config_entry.data.get(CONF_GENERATION) != GENERATION_WEBUI_2026:
+            return {}
+        return {SUBENTRY_DEVICE: AddDeviceSubentryFlow}
+
     _discovered_host: str | None = None
+    # The serial number an announcement carried, and the configured entry of
+    # the earlier generation whose new address the user is asked to confirm.
+    _discovered_serial: str | None = None
+    _adopt_entry_id: str | None = None
     # What a validated WebUI 2026 gateway adds to the connection data (port,
     # generation, certificate); empty for a gateway of the earlier generation.
     _extra: dict[str, Any]
@@ -176,6 +221,9 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
     _trusted_fingerprint: str | None = None
     _connection_step: str = ""
     _pending_input: dict[str, Any] | None = None
+    # The role a WebUI 2026 gateway named at the login, shown with the
+    # ``insufficient_role`` error only; "-" when it named none.
+    _role: str = "-"
 
     async def _async_validate(
         self,
@@ -192,6 +240,9 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         self._extra = {}
         self._certificate_review = None
         self._certificate_gateway = "" if known is None else known.get(CONF_EAG_ID, "")
+        if not user_input[CONF_PASSWORD]:
+            errors[CONF_PASSWORD] = "password_required"
+            return None
         host = user_input[CONF_HOST].strip()
         if not _is_host(host):
             errors[CONF_HOST] = "invalid_host"
@@ -221,7 +272,15 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         )
         endpoint: GatewayEndpoint | None = None
         if not webui_port:
-            endpoint = await async_detect_webui_2026(self.hass, host, port)
+            try:
+                endpoint = await async_detect_webui_2026(
+                    self.hass, host, port, strict=True
+                )
+            except OpusConnectionError:
+                # The probe was disturbed: credentials are not sent over plain
+                # HTTP on the strength of a missing answer.
+                errors["base"] = "cannot_connect"
+                return None
             webui_port = endpoint is not None
         if not webui_port:
             try:
@@ -280,12 +339,19 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         }
         try:
             eag_id = await async_read_gateway_id(self.hass, {**user_input, **extra})
+        except OpusPermissionError as err:
+            # The login worked; the role lacks the permission (REST API 2.4).
+            self._role = err.role or "-"
+            errors["base"] = "insufficient_role"
         except OpusCertificateError:
             errors["base"] = "cannot_connect"
         except OpusAuthError:
             errors["base"] = "invalid_auth"
         except OpusConnectionError:
             errors["base"] = "cannot_connect"
+        except OpusSetupRequiredError:
+            # HTTP 409 on the login: the gateway has no user yet.
+            errors["base"] = "setup_required"
         except OpusResponseError:
             errors["base"] = "unsupported_gateway"
         except Exception:
@@ -349,6 +415,7 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="user",
             data_schema=_connection_schema({**defaults, **(user_input or {})}),
             errors=errors,
+            description_placeholders={"role": self._role},
         )
 
     def _known_entry_data(self, host: str) -> Mapping[str, Any] | None:
@@ -386,24 +453,68 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
                 self.hass, entry.data.get(CONF_HOST), discovery_info.ip_address
             ):
                 return self.async_abort(reason="already_configured")
+        self._discovered_host = host
+        self._discovered_serial = discovery_info.properties.get("serial")
+        self.context["title_placeholders"] = {"host": host}
         for entry in self._async_current_entries(include_ignore=False):
-            # The stored credentials go to the announced address, which nothing
-            # has verified yet. A gateway that answers at its configured
-            # address does not need a new one, so only an entry that cannot
-            # reach its gateway (or has none yet) is tried.
+            # Nothing has verified the announced address yet. A gateway that
+            # answers at its configured address does not need a new one, so
+            # only an entry that cannot reach its gateway (or has none yet) is
+            # considered.
             if _gateway_answers(entry):
                 continue
-            if await self._async_adopt_address(entry.entry_id, host):
-                return self.async_abort(reason="already_configured")
+            if entry.data.get(CONF_CERTIFICATE_FINGERPRINT):
+                # A WebUI 2026 entry is pinned to its certificate: a device
+                # that cannot present it fails the TLS handshake before any
+                # credential is sent, so its address is updated directly.
+                if await self._async_adopt_address(entry.entry_id, host):
+                    return self.async_abort(reason="already_configured")
+            elif self._adopt_entry_id is None:
+                # An entry of the earlier generation would send its password
+                # unencrypted to whoever announced the service: the user
+                # confirms the address first.
+                self._adopt_entry_id = entry.entry_id
+        if self._adopt_entry_id is not None:
+            return await self.async_step_adopt_address()
+        return await self._async_offer_discovered_gateway()
+
+    async def _async_offer_discovered_gateway(self) -> ConfigFlowResult:
+        """Offer the announced gateway as a new one."""
         # The announcement carries no EURID; its serial number keeps an
         # ignored gateway ignored. The entry itself is keyed by the EURID.
-        serial = discovery_info.properties.get("serial")
-        if serial:
-            await self.async_set_unique_id(f"serial-{serial}")
+        if self._discovered_serial:
+            await self.async_set_unique_id(f"serial-{self._discovered_serial}")
             self._abort_if_unique_id_configured()
-        self._discovered_host = host
-        self.context["title_placeholders"] = {"host": host}
         return await self.async_step_user()
+
+    async def async_step_adopt_address(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask before a configured gateway is looked for at an announced address.
+
+        Any device in the local network can announce the service. Only after
+        the user confirmed the address are the entry's credentials (or the
+        vendor defaults of a former MQTT entry) sent there.
+        """
+        entry_id = self._adopt_entry_id
+        host = self._discovered_host
+        entry = (
+            None
+            if entry_id is None
+            else self.hass.config_entries.async_get_entry(entry_id)
+        )
+        if entry is None or host is None:
+            return await self._async_offer_discovered_gateway()
+        if user_input is None:
+            return self.async_show_form(
+                step_id="adopt_address",
+                description_placeholders={"title": entry.title, "host": host},
+            )
+        if await self._async_adopt_address(entry.entry_id, host):
+            return self.async_abort(reason="address_updated")
+        # Not the configured gateway: it is offered as a new one.
+        self._adopt_entry_id = None
+        return await self._async_offer_discovered_gateway()
 
     async def _async_adopt_address(self, entry_id: str, host: str) -> bool:
         """Point a configured entry to ``host`` if its gateway answers there."""
@@ -493,13 +604,20 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_update_reload_and_abort(
                     entry, data={**data, **_connection_data(user_input), **self._extra}
                 )
-        # The vendor default password is the gateway's EURID.
-        defaults = {CONF_PASSWORD: eag_id, **entry_data, **(user_input or {})}
+        defaults = {**entry_data, **(user_input or {})}
+        # A legacy entry can switch to HTTPS even with port 8080 selected.
+        # Detection happens after submission. Never suggest the old REST
+        # password on this form, including after a failed migration.
+        if entry_data.get(CONF_GENERATION) != GENERATION_WEBUI_2026:
+            defaults.pop(CONF_PASSWORD, None)
+            if CONF_HOST not in entry_data and user_input is None:
+                # A former MQTT entry has no REST connection to migrate.
+                defaults[CONF_PASSWORD] = eag_id
         return self.async_show_form(
             step_id=step_id,
             data_schema=_connection_schema(defaults),
             errors=errors,
-            description_placeholders={"eag_id": eag_id},
+            description_placeholders={"eag_id": eag_id, "role": self._role},
         )
 
     async def _async_review_certificate(self) -> ConfigFlowResult:
@@ -590,4 +708,113 @@ class OpusGreenNetOptionsFlow(OptionsFlow):
                     ): bool
                 }
             ),
+        )
+
+
+def _label_problem(label: str) -> bool:
+    """Return whether a label cannot be sent at all (empty, too long, control)."""
+    return (
+        not label
+        or len(label) > _MAX_IOT_LABEL_LENGTH
+        or not all(char.isprintable() and not char.isspace() for char in label)
+    )
+
+
+def _label_device_id(label: str) -> str | None:
+    """Return the device ID of the label's ``30S`` part, upper case, if any."""
+    ids = [part[3:] for part in label.split("+") if part[:3].upper() == "30S"]
+    if len(ids) != 1:
+        return None
+    # REST API §5.4 shows a zero-padded 30S field for an eight-digit ID.
+    match = re.fullmatch(r"(?:0000)?([0-9a-fA-F]{8})", ids[0])
+    return match[1].upper() if match else None
+
+
+class AddDeviceSubentryFlow(ConfigSubentryFlow):
+    """Create a device on the gateway from its IoT label and a name.
+
+    Needs a loaded entry with write access. The label is typed into the form and
+    sent to the gateway once; it is not stored (the flow ends without a
+    subentry), not logged and not shown again. A device the gateway already
+    knows is not sent: the gateway would change it instead of adding one.
+    """
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Ask for the label and the name, then create the device."""
+        entry = self._get_entry()
+        if entry.state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="entry_not_loaded")
+        if not setting_writes_allowed(entry):
+            return self.async_abort(reason="write_access_disabled")
+        coordinator: OpusGreenNetCoordinator = entry.runtime_data.coordinator
+        errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
+        friendly_id = ""
+        if user_input is not None:
+            label = str(user_input[CONF_IOT_LABEL]).strip()
+            friendly_id = str(user_input[CONF_FRIENDLY_ID]).strip()
+            invalid = _label_problem(label)
+            device_id = None if invalid else _label_device_id(label)
+            if invalid:
+                errors[CONF_IOT_LABEL] = "invalid_iot_label"
+            elif device_id is None:
+                errors[CONF_IOT_LABEL] = "iot_label_no_device_id"
+            if not _FRIENDLY_ID_PATTERN.fullmatch(friendly_id):
+                errors[CONF_FRIENDLY_ID] = "invalid_friendly_id"
+            if not errors and device_id is not None:
+                try:
+                    created = await coordinator.async_add_device(
+                        label, friendly_id, device_id
+                    )
+                except ServiceValidationError:
+                    return self.async_abort(reason="write_access_disabled")
+                except DeviceInventoryError:
+                    errors["base"] = "inventory_unavailable"
+                except OpusPermissionError:
+                    errors["base"] = "permission_denied"
+                except OpusAuthError:
+                    errors["base"] = "invalid_auth"
+                except OpusTokenExpiredError:
+                    errors["base"] = "login_expired"
+                except OpusConnectionError:
+                    # Sent, but no answer: the gateway may have created it.
+                    errors["base"] = "add_device_result_unknown"
+                except OpusResponseError as err:
+                    code = err.gateway_code
+                    if err.status is None:
+                        # No readable status (invalid or oversized answer): the
+                        # gateway may have created the device.
+                        errors["base"] = "add_device_result_unknown"
+                    elif code is not None and code in _ADD_DEVICE_ERRORS:
+                        field, error = _ADD_DEVICE_ERRORS[code]
+                        errors[field] = error
+                    else:
+                        # Status and code only: the gateway text may repeat the
+                        # label.
+                        errors["base"] = "add_device_rejected"
+                        placeholders = {
+                            "status": str(err.status),
+                            "code": "-" if code is None else str(code),
+                        }
+                else:
+                    if created:
+                        return self.async_abort(
+                            reason="device_added",
+                            description_placeholders={"friendly_id": friendly_id},
+                        )
+                    errors[CONF_IOT_LABEL] = "device_already_known"
+        return self.async_show_form(
+            step_id="user",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_IOT_LABEL): TextSelector(
+                        TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                    ),
+                    vol.Required(CONF_FRIENDLY_ID, default=friendly_id): str,
+                }
+            ),
+            errors=errors,
+            description_placeholders=placeholders or None,
         )

@@ -74,7 +74,7 @@ rules:
   config-entry-unloading: done
   docs-configuration-parameters:
     status: done
-    comment: README section Configuration describes the one option, write access to device settings.
+    comment: README section Configuration describes the one option of the dialog, write access to device settings. Travel times entered with a number entity are kept in the options as well (docs/devices.md).
   docs-installation-parameters:
     status: done
     comment: README section Configuration describes host, port, username and password.
@@ -159,14 +159,18 @@ rules:
       Persistent, fixable repair after the one-time removal of a duplicate beta
       entity during unique-ID migration, and a non-fixable notice while an
       entry's gateway address is outside the local network (cleared by the next
-      load with a local address). Transient gateway or radio outages and quiet
-      sensors are intentionally not issues.
+      load with a local address), and a fixable notice per device the gateway
+      found but has not taken over, whose flow takes it over after a
+      confirmation. Transient gateway or radio outages and quiet sensors are
+      intentionally not issues.
   stale-devices:
     status: done
     comment: >-
       async_remove_config_entry_device allows manual removal. Devices are never
-      removed automatically because the gateway cannot confirm that a quiet
-      EnOcean device is gone.
+      removed automatically: a device the gateway reports as deleted, or no
+      longer lists at start, becomes a repair notice and keeps its registry
+      entries until the user deletes it. A quiet EnOcean device is not a
+      removed one.
 
   # Platinum
   async-dependency:

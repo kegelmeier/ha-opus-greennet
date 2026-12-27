@@ -37,10 +37,12 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from time import monotonic, time
-from typing import Any
+from typing import Final, TypedDict
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
     async_call_later,
@@ -60,8 +62,11 @@ from .api import (
     OpusAuthError,
     OpusConnectionError,
     OpusGatewayClient,
+    OpusPermissionError,
     OpusResponseError,
+    OpusStreamLimitError,
     OpusTimeoutError,
+    OpusTokenExpiredError,
     PriorityLock,
     gateway_uptime_value,
     response_status,
@@ -71,6 +76,11 @@ from .const import (
     COVER_MOVEMENT_GRACE_SECONDS,
     COVER_RECONCILIATION_DELAYS,
     DOMAIN,
+    GATEWAY_ERROR_KEYS,
+    GATEWAY_SETPOINT_LIMITS,
+    ISSUE_DATA_CONFIG_ENTRY_ID,
+    ISSUE_DATA_DEVICE_ID,
+    ISSUE_NEW_DEVICE,
     KEY_ANGLE,
     KEY_CHANNEL,
     KEY_DIMMER,
@@ -99,9 +109,11 @@ from .const import (
     UNLOCK_NOT_ALLOWED,
     VALUE_UNKNOWN,
     log_eurid,
+    log_text,
+    markdown_placeholders,
 )
 from .discovery import async_gateway_address
-from .enocean_device import DeviceProfile, EnOceanDevice
+from .enocean_device import DeviceProfile, EnOceanDevice, RemanSession
 from .wire import (
     JsonObject,
     WireFunction,
@@ -138,8 +150,13 @@ SIGNAL_DEVICE_STATE_UPDATE = f"{DOMAIN}_device_state_update"
 SIGNAL_AVAILABILITY_UPDATE = f"{DOMAIN}_availability_update"
 SIGNAL_GATEWAY_UPTIME_UPDATE = f"{DOMAIN}_gateway_uptime_update"
 SIGNAL_GATEWAY_INFO_UPDATE = f"{DOMAIN}_gateway_info_update"
+SIGNAL_LEARN_MODE_UPDATE = f"{DOMAIN}_learn_mode_update"
 
 GATEWAY_HEALTH_INTERVAL = timedelta(seconds=60)
+# Learn mode of the gateway (REST API 4.1, firmware 1.21 or newer): it ends
+# by itself after 180 seconds, and every start restarts the 180 seconds.
+RECEIVE_MODE_PATH = "/system/receiveMode"
+LEARN_MODE_DURATION = timedelta(seconds=180)
 # A gateway of the earlier generation that fails this many health probes in a
 # row is asked whether a WebUI 2026 gateway answers at its address now (it was
 # updated). The question is repeated at most this often; it sends no
@@ -165,6 +182,10 @@ STREAM_BACKOFF_INITIAL = 1.0
 STREAM_BACKOFF_MAX = 60.0
 STREAM_BACKOFF_JITTER = 0.25
 STREAM_MIN_HEALTHY_SECONDS = 10.0
+# A stream refused because too many are open (409/8700) waits as long as the
+# backoff allows at once: the other streams rarely close within seconds, and
+# every early attempt is one more stream request.
+STREAM_LIMIT_FAILURES = 6
 # Setup opens the event stream and waits for its first device list instead of
 # reading GET /devices first (phase R5, plan section 7.2, findings B-8/E7).
 # The list is the first document the gateway writes; it is as large as the
@@ -175,10 +196,24 @@ FIRST_DEVICE_LIST_TIMEOUT = 30.0
 # A telegram from a device missing in the device list triggers one lookup of
 # that device; failed lookups are retried after this many seconds.
 UNKNOWN_DEVICE_RETRY_SECONDS = 3600.0
+# Unknown senders remembered for that pause; the oldest is dropped beyond it.
+UNKNOWN_DEVICE_LIMIT = 256
+# Repair notice for a device that the gateway reported as deleted
+# (``"deleted": true`` in a stream device document, REST API 5.7).
+ISSUE_DEVICE_DELETED = "device_deleted_on_gateway"
+# Repair notice for a registered device the first device list of a start no
+# longer contains: it was deleted while Home Assistant was not listening.
+ISSUE_DEVICE_MISSING = "device_missing_on_gateway"
 OUTBOUND_STATE_RECONCILIATION_DELAYS = (5.0, 20.0)
 # Give the second radio status check time to return before withdrawing an
-# unconfirmed on/off estimate.
+# unconfirmed on/off or dimmer estimate.
 SWITCH_ESTIMATE_TIMEOUT = 30.0
+DIM_ESTIMATE_TIMEOUT = 30.0
+# The same for a cover position, counted from the end of the travel estimate.
+COVER_ESTIMATE_TIMEOUT = 30.0
+# Without a configured travel time the end of the run is unknown: a full run
+# must be able to finish and report first.
+COVER_ESTIMATE_TIMEOUT_UNKNOWN_TRAVEL = 120.0
 # The gateway echoes every command it sends as a "to" telegram. The echo of
 # this integration's own command can arrive just after the HTTP
 # acknowledgement; within this time an echo with the same content is not
@@ -235,7 +270,8 @@ def stream_retry_delay(failures: int, random_share: float | None = None) -> floa
         STREAM_BACKOFF_MAX,
         STREAM_BACKOFF_INITIAL * 2.0 ** min(max(failures, 0), 32),
     )
-    share = random.random() if random_share is None else random_share
+    # Jitter against synchronised reconnects, not a security decision.
+    share = random.random() if random_share is None else random_share  # noqa: S311
     share = min(max(share, 0.0), 1.0)
     return nominal * (1.0 + STREAM_BACKOFF_JITTER * share)
 
@@ -268,6 +304,13 @@ def mask_gateway_identifiers(text: str, *identifiers: object) -> str:
                 re.escape(identifier), "<gateway-id>", text, flags=re.IGNORECASE
             )
     return text
+
+
+# A request the gateway rejected: the general message and the messages of the
+# documented error codes. Every one of them is handled as a rejection.
+REQUEST_REJECTED_KEYS: Final = frozenset(
+    {"request_rejected", *GATEWAY_ERROR_KEYS.values()}
+)
 
 
 def request_error(key: str, device_id: str, reason: str = "") -> HomeAssistantError:
@@ -304,6 +347,32 @@ def _step_reason(key: str, err: HomeAssistantError) -> str:
     return f"{key}: {reason}" if reason else key
 
 
+# Codes with which the gateway refuses a setting write as invalid (HTTP 400):
+# the setting was not written, so the reason replaces "parameter_write_failed".
+_SETTING_REFUSED_KEYS: Final = frozenset(
+    {
+        GATEWAY_ERROR_KEYS[3804],
+        GATEWAY_ERROR_KEYS[4010],
+        GATEWAY_ERROR_KEYS[4011],
+        GATEWAY_ERROR_KEYS[4012],
+    }
+)
+
+
+def _write_step_error(
+    device_id: str, key: str, err: HomeAssistantError
+) -> HomeAssistantError:
+    """Translate a rejected setting write.
+
+    A refused write keeps the gateway's reason. Any other rejection, radio
+    failures included, leaves open whether the device got the value.
+    """
+    reason = _step_reason(key, err)
+    if err.translation_key in _SETTING_REFUSED_KEYS:
+        return request_error(err.translation_key, device_id, reason)
+    return request_error("parameter_write_failed", device_id, reason)
+
+
 # Older values a confirmed setting keeps for the protection, at most.
 _SETTING_GUARD_STALE_VALUES = 4
 
@@ -322,6 +391,24 @@ class SettingGuard:
     at: float
 
 
+class StoredSettingGuard(TypedDict):
+    """One protection as it is saved (see ``SettingGuard``)."""
+
+    stale: list[float | str]
+    written: float | str
+    written_at: float
+
+
+class StoredSettingGuards(TypedDict):
+    """Saved protections by device ID and setting key.
+
+    This describes what the integration writes. A loaded file can hold anything
+    and is checked field by field in ``_setting_guards_from_storage``.
+    """
+
+    guards: dict[str, dict[str, StoredSettingGuard]]
+
+
 def _stored_setting_value(value: object) -> float | str | None:
     """Return a saved setting value, or ``None`` if it is not one."""
     if isinstance(value, str):
@@ -335,7 +422,7 @@ def _setting_guards_to_storage(
     guards: Mapping[str, Mapping[str, SettingGuard]],
     now_monotonic: float,
     now_wall: float,
-) -> dict[str, Any]:
+) -> StoredSettingGuards:
     """Return the protection as saved data; times are wall-clock seconds.
 
     A ``monotonic`` time means nothing after a restart, so each protection is
@@ -421,6 +508,10 @@ def _same_setting(left: object, right: object) -> bool:
     )
 
 
+class DeviceInventoryError(OpusApiError):
+    """The gateway inventory could not be checked before creation."""
+
+
 class GatewayMismatchError(OpusApiError):
     """The configured address answers with a different gateway identity."""
 
@@ -436,15 +527,38 @@ class CoverMovement:
     cancel: Callable[[], None] | None = None
     accepted: bool = True
     elapsed: bool = False
+    # End position a reference run drives to first.
+    via: int | None = None
+
+    def position_at(self, now: float) -> float | None:
+        """Return the estimated position, None without a known start."""
+        if self.start_position is None:
+            return None
+        via = self.target if self.via is None else self.via
+        first_leg = abs(via - self.start_position)
+        distance = first_leg + abs(self.target - via)
+        progress = min(1.0, max(0.0, (now - self.started_at) / self.travel))
+        covered = progress * distance
+        if covered < first_leg:
+            return self.start_position + (via - self.start_position) * (
+                covered / first_leg
+            )
+        if self.target == via:
+            return self.target
+        return via + (self.target - via) * (
+            (covered - first_leg) / abs(self.target - via)
+        )
 
     @property
     def grace(self) -> float:
+        """Return the extra seconds allowed after the estimated travel."""
         if self.target in (0, 100):
             return COVER_END_STOP_GRACE_SECONDS
         return COVER_MOVEMENT_GRACE_SECONDS
 
     @property
     def ends_at(self) -> float:
+        """Return the monotonic time at which the movement is over."""
         return self.started_at + self.travel + self.grace
 
 
@@ -452,6 +566,9 @@ class CoverMovement:
 COVER_RUN_TIMEOUT_SECONDS = 300.0
 # Reported end positions within this distance of the target finish a run.
 COVER_RUN_TARGET_TOLERANCE = 2
+# End position a reference run drives to first (OPUS 0 = top). Every other
+# drive mode is an ordinary run.
+REFERENCE_RUN_ENDS = {REPOSITIONING_FIRST_UP: 0, REPOSITIONING_FIRST_DOWN: 100}
 
 
 @dataclass
@@ -503,8 +620,16 @@ class OpusGreenNetCoordinator:
         on_auth_failed: Callable[[], None] | None = None,
         generation_check: Callable[[], Awaitable[bool]] | None = None,
         write_access_allowed: Callable[[], bool] | None = None,
+        config_entry_id: str | None = None,
+        local_travel_times: Callable[[str], dict[int, float]] | None = None,
     ) -> None:
         """Initialize the coordinator.
+
+        ``local_travel_times`` returns the travel times entered in Home
+        Assistant for a device, per channel; without it there are none.
+
+        ``config_entry_id`` links the notice for a device the gateway found but
+        has not taken over to its entry; without it no notice is shown.
 
         ``write_access_allowed`` tells whether device settings may be written
         (the option of the config entry); without it they may.
@@ -516,6 +641,8 @@ class OpusGreenNetCoordinator:
         self.hass = hass
         self.client = client
         self.eag_id = eag_id
+        self._config_entry_id = config_entry_id
+        self._local_travel_times = local_travel_times
         self.devices: dict[str, EnOceanDevice] = {}
         self.gateway_info: JsonObject = {}
         self.gateway_uptime: str | None = None
@@ -544,6 +671,8 @@ class OpusGreenNetCoordinator:
         # Opened stream requests and streams that delivered a document since
         # this coordinator was created (diagnostics only; a reload resets them).
         self.stream_attempts = 0
+        self.stream_limit_rejections = 0
+        self._stream_limited = False
         self.stream_connects = 0
         # Resolved by the stream with its first device list during setup, or
         # failed with the error of the first stream attempt (phase R5).
@@ -557,7 +686,16 @@ class OpusGreenNetCoordinator:
         self._telegram_metadata_at: dict[str, float] = {}
         # One settings write (with its read-back) per device at a time.
         self._setting_locks: dict[str, asyncio.Lock] = {}
+        self._add_device_lock = asyncio.Lock()
         self._probe_task: asyncio.Task[None] | None = None
+        # When learn mode ends, as far as the gateway confirmed its start; None
+        # while it is not known to be on. Shown only, never sent anywhere.
+        self.learn_mode_ends_at: datetime | None = None
+        self._learn_mode_timer: Callable[[], None] | None = None
+        # Incremented before every learn mode request: start and stop may run
+        # in parallel, and only the answer to the newest request changes what
+        # is shown (an older answer arriving later is dropped).
+        self._learn_mode_generation = 0
         self._refresh_task: asyncio.Task[None] | None = None
         # When ``gateway_info`` was last read from the gateway (ISO, UTC).
         self.gateway_info_read_at: str | None = None
@@ -574,12 +712,16 @@ class OpusGreenNetCoordinator:
         # before an outage are never sent after the gateway returns.
         self._outage_generation = 0
         self._unknown_devices: dict[str, float] = {}
+        # Devices the gateway reported as deleted, with the monotonic time of
+        # that report. They stay in ``devices`` and in the registries but are
+        # unavailable until the gateway lists them again.
+        self._deleted_devices: dict[str, float] = {}
         # Confirmed settings per device, protected against the gateway's cached
         # copy of the configuration in a device list (see ``SettingGuard``).
         self._setting_guards: dict[str, dict[str, SettingGuard]] = {}
         # Where that protection is saved so a restart keeps it; set by
         # ``async_restore_setting_guards`` (Home Assistant's own setup only).
-        self._guard_store: Store[dict[str, Any]] | None = None
+        self._guard_store: Store[StoredSettingGuards] | None = None
         self._guard_changed = False
         # Counts the configuration writes of a device (one before and one after
         # each), so a settings read that overlapped a write is recognised and
@@ -598,6 +740,8 @@ class OpusGreenNetCoordinator:
         # set it (diagnostics only). A position that differs from the recorded
         # value was written by an entity estimate.
         self._position_origins: dict[tuple[str, int], tuple[str, int]] = {}
+        # Blinds that have not reported their position since the last stop.
+        self._unreported_stops: set[tuple[str, int]] = set()
         self._pending_reconciliation_queries: dict[
             tuple[str, int], list[Callable[[], None]]
         ] = {}
@@ -605,6 +749,8 @@ class OpusGreenNetCoordinator:
         # A failed status request can stop further checks while the estimate
         # still needs to expire.
         self._switch_estimate_timeouts: dict[tuple[str, int], Callable[[], None]] = {}
+        self._dim_estimate_timeouts: dict[tuple[str, int], Callable[[], None]] = {}
+        self._cover_estimate_timeouts: dict[tuple[str, int], Callable[[], None]] = {}
         self._feedback_revisions: dict[tuple[str, int, str], int] = {}
         self._reconciling: set[tuple[str, int]] = set()
         # Channels whose delayed status check is still wanted. A queued
@@ -710,6 +856,9 @@ class OpusGreenNetCoordinator:
         )
         self._unloaded = True
         self._set_gateway_available(False)
+        for device_id in list(self._deleted_devices):
+            self._clear_device_deleted(device_id)
+        self._cancel_learn_mode_timer()
         for cancel in self._timers:
             cancel()
         self._timers.clear()
@@ -796,6 +945,10 @@ class OpusGreenNetCoordinator:
             self._cancel_reconciliation_queries(device_id, channel_id)
         for key in list(self._switch_estimate_timeouts):
             self._clear_switch_estimate(key, notify=False)
+        for key in list(self._dim_estimate_timeouts):
+            self._clear_dim_estimate(key, notify=False)
+        for key in list(self._cover_estimate_timeouts):
+            self._clear_cover_estimate(key, notify=False)
         self._reconcile_needed.clear()
 
     @callback
@@ -845,6 +998,7 @@ class OpusGreenNetCoordinator:
             "attempts": self.stream_attempts,
             "connects": self.stream_connects,
             "reconnects": max(self.stream_connects - 1, 0),
+            "limit_rejections": self.stream_limit_rejections,
             "radio_queue_depth": self._radio_queue.queue_depth,
         }
 
@@ -859,7 +1013,8 @@ class OpusGreenNetCoordinator:
         changes availability. A pause from ``stream_retry_delay`` follows every
         stream; ``failures`` is reset only by a stream that stayed open for at
         least ``STREAM_MIN_HEALTHY_SECONDS``. Rejected credentials end the
-        reader without another attempt.
+        reader without another attempt, and so does a role that may not read
+        the stream (403 on WebUI 2026); that asks for no new login.
         """
         failures = 0
         while self._is_current_stream(generation):
@@ -876,6 +1031,7 @@ class OpusGreenNetCoordinator:
                         if connected_at is None:
                             connected_at = monotonic()
                             self._stream_connected = True
+                            self._stream_limited = False
                             self.stream_connects += 1
                             _LOGGER.debug(
                                 "OPUS event stream connected for %s",
@@ -896,6 +1052,32 @@ class OpusGreenNetCoordinator:
                     if not self._resolve_first_device_list(err):
                         self._handle_auth_failure()
                 return
+            except OpusPermissionError as err:
+                if self._is_current_stream(generation):
+                    self._stream_connected = False
+                    if not self._resolve_first_device_list(err):
+                        self._set_gateway_available(False)
+                        _LOGGER.warning(
+                            "OPUS gateway %s refused the event stream for the "
+                            "user's role (%s); reload the entry after changing it",
+                            log_eurid(self.eag_id),
+                            err.role or "-",
+                        )
+                return
+            except OpusStreamLimitError as err:
+                self.stream_limit_rejections += 1
+                if not self._stream_limited:
+                    self._stream_limited = True
+                    _LOGGER.warning(
+                        "OPUS gateway %s refused the event stream because too "
+                        "many streams are open (code 8700); retrying in at "
+                        "least %s s. Other clients of the gateway may hold "
+                        "its streams",
+                        log_eurid(self.eag_id),
+                        STREAM_BACKOFF_MAX,
+                    )
+                failures = max(failures, STREAM_LIMIT_FAILURES)
+                self._resolve_first_device_list(err)
             except OpusApiError as err:
                 _LOGGER.debug(
                     "OPUS event stream for %s failed: %s", log_eurid(self.eag_id), err
@@ -952,6 +1134,10 @@ class OpusGreenNetCoordinator:
             self._apply_device_list(document, authoritative=True)
         elif content == "device":
             if (data := as_object(document.get("device"))) is not None:
+                if data.get("deleted") is True:
+                    # A deletion carries no current state (REST API 5.7).
+                    self._mark_device_deleted(data)
+                    return
                 # A single changed device is live feedback, unlike a list.
                 if isinstance(device_id := data.get("deviceId"), str):
                     self._record_confirmed_feedback(
@@ -1084,7 +1270,8 @@ class OpusGreenNetCoordinator:
 
         A plain gateway read without radio traffic, once per refresh interval
         and never with the health probe. Fields the gateway leaves out keep
-        their last value; a reply for another gateway is ignored.
+        their last value, except the setpoint limits (left out = none set); a
+        reply for another gateway is ignored.
         """
         if not self.available:
             return
@@ -1107,7 +1294,13 @@ class OpusGreenNetCoordinator:
             )
             return
         versions = self._gateway_versions()
-        self.gateway_info = {**self.gateway_info, **info}
+        gateway_info = {**self.gateway_info, **info}
+        # The gateway leaves a setpoint limit out when none is set (REST API
+        # 4.1): a missing limit in a valid reply lifts it, unlike other fields.
+        for key in GATEWAY_SETPOINT_LIMITS:
+            if key not in info:
+                gateway_info.pop(key, None)
+        self.gateway_info = gateway_info
         self.gateway_info_read_at = dt_util.utcnow().isoformat()
         if self._gateway_versions() != versions:
             self._log_gateway_versions()
@@ -1207,8 +1400,28 @@ class OpusGreenNetCoordinator:
         device_id = data.get("deviceId")
         if not isinstance(device_id, str) or not device_id:
             return
-        self._unknown_devices.pop(device_id, None)
+        deleted_at = self._deleted_devices.get(device_id)
+        if (
+            deleted_at is not None
+            and requested_at is not None
+            and requested_at < deleted_at
+        ):
+            # A list requested before the deletion is older than it.
+            return
         existing = self.devices.get(device_id)
+        if (
+            existing is None
+            and data.get("operable") is False
+            and not self._is_registered_device(device_id)
+        ):
+            # Found by the gateway but not yet taken over in its web interface
+            # (REST API 5.3, 5.4): no new device in Home Assistant. A missing
+            # field keeps today's behaviour; a registered device stays.
+            _LOGGER.debug("Skipping OPUS device %s: not operable yet", device_id)
+            self._offer_adoption(device_id, data)
+            return
+        self._withdraw_adoption(device_id)
+        self._unknown_devices.pop(device_id, None)
         listed = EnOceanDevice(
             device_id=device_id,
             friendly_id=protocol.metadata_text(data.get("friendlyId")) or device_id,
@@ -1223,6 +1436,7 @@ class OpusGreenNetCoordinator:
             dbm=EnOceanDevice._parse_integer(data.get("dbm")),
             reman_state=protocol.reman_state(data),
             link_tables=protocol.link_tables(data),
+            transmit_modes=protocol.transmit_modes(data),
             settings_read_at=protocol.configuration_read_time(data),
             reported_settings=protocol.configuration_keys(data),
         )
@@ -1230,6 +1444,8 @@ class OpusGreenNetCoordinator:
         if existing is None:
             device = listed
             device.profile = self.profiles.get(device.eep_names)
+            if self._local_travel_times is not None:
+                device.local_travel_times = self._local_travel_times(device_id)
         else:
             # Update in place (REST phase 02, E6/B-4): channels, the last
             # command error and update timestamps stay on the same object that
@@ -1241,6 +1457,11 @@ class OpusGreenNetCoordinator:
                 and telegram_at is not None
                 and telegram_at >= requested_at
             )
+            if deleted_at is not None and not newer_telegram:
+                # This is the first snapshot of a re-added device, even during
+                # a metadata refresh. Missing readings must start unknown.
+                device.channels.clear()
+                authoritative = True
             device.apply_listed_metadata(listed, keep_signal=newer_telegram)
             if device.profile is None:
                 device.profile = self.profiles.get(device.eep_names)
@@ -1266,12 +1487,19 @@ class OpusGreenNetCoordinator:
                 )
                 self._note_position_origin(device, functions, position_origin)
         self.devices[device_id] = device
+        if deleted_at is not None:
+            # Availability writes state immediately, including to automations.
+            # Publish it only after the new readings have replaced the old ones.
+            self._clear_device_deleted(device_id)
+            _LOGGER.info(
+                "Device %s is listed by the gateway again", log_text(device_id)
+            )
         if not was_known:
             _LOGGER.info(
                 "Device discovered: %s (%s) - EEPs: %s - Type: %s",
-                device.friendly_id,
-                device_id,
-                [eep.get("eep") for eep in device.eeps],
+                log_text(device.friendly_id),
+                log_text(device_id),
+                [log_text(eep.get("eep")) for eep in device.eeps],
                 device.entity_type,
             )
             async_dispatcher_send(
@@ -1279,6 +1507,163 @@ class OpusGreenNetCoordinator:
             )
         else:
             self._dispatch_state(device)
+
+    def device_deleted_on_gateway(self, device_id: str) -> bool:
+        """Return whether the gateway reported this device as deleted."""
+        return device_id in self._deleted_devices
+
+    @callback
+    def _mark_device_deleted(self, data: JsonObject) -> None:
+        """Make a device the gateway deleted unavailable and explain why.
+
+        Nothing is removed: registry entries, unique IDs and entity IDs stay
+        until the user deletes the device in Home Assistant. Nothing is sent
+        to the gateway.
+        """
+        device_id = data.get("deviceId")
+        if isinstance(device_id, str):
+            self._withdraw_adoption(device_id)
+        if (
+            not isinstance(device_id, str)
+            or (device := self.devices.get(device_id)) is None
+        ):
+            _LOGGER.debug("Ignoring deletion of unknown OPUS device %r", device_id)
+            return
+        if device_id not in self._deleted_devices:
+            _LOGGER.warning(
+                "Device %s (%s) was deleted at the gateway; its entities stay "
+                "unavailable until the gateway lists it again or it is deleted "
+                "in Home Assistant",
+                log_text(device.friendly_id),
+                log_text(device_id),
+            )
+        self._cancel_device_commands(device_id)
+        self._deleted_devices[device_id] = monotonic()
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            self._deleted_issue_id(device_id),
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_DEVICE_DELETED,
+            translation_placeholders=markdown_placeholders(
+                device_name=device.friendly_id, device_id=device_id
+            ),
+        )
+        async_dispatcher_send(self.hass, f"{SIGNAL_AVAILABILITY_UPDATE}_{self.eag_id}")
+
+    @callback
+    def async_flag_missing_device(self, device_id: str, name: str) -> None:
+        """Explain a registered device the gateway did not list at this start.
+
+        Like a reported deletion, nothing is removed and nothing is sent: a
+        list without the device is no order to delete it. The notice ends when
+        the gateway lists the device again or the user deletes it in Home
+        Assistant.
+        """
+        if device_id in self.devices or device_id in self._deleted_devices:
+            return
+        _LOGGER.warning(
+            "Device %s (%s) is no longer listed by the gateway; it stays in "
+            "Home Assistant until it is deleted there",
+            log_text(name),
+            log_text(device_id),
+        )
+        self._deleted_devices[device_id] = monotonic()
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            self._deleted_issue_id(device_id),
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_DEVICE_MISSING,
+            translation_placeholders=markdown_placeholders(
+                device_name=name, device_id=device_id
+            ),
+        )
+
+    @callback
+    def _clear_device_deleted(self, device_id: str) -> None:
+        """Forget a deletion report and its notice."""
+        if self._deleted_devices.pop(device_id, None) is None:
+            return
+        ir.async_delete_issue(self.hass, DOMAIN, self._deleted_issue_id(device_id))
+        async_dispatcher_send(self.hass, f"{SIGNAL_AVAILABILITY_UPDATE}_{self.eag_id}")
+
+    def _deleted_issue_id(self, device_id: str) -> str:
+        return f"{ISSUE_DEVICE_DELETED}_{self.eag_id}_{device_id}"
+
+    def _adoption_issue_id(self, device_id: str) -> str | None:
+        if self._config_entry_id is None:
+            return None
+        return f"{ISSUE_NEW_DEVICE}_{self._config_entry_id}_{device_id}"
+
+    @callback
+    def _offer_adoption(self, device_id: str, data: JsonObject) -> None:
+        """Show a found, not yet adopted device under Repairs.
+
+        The notice is not persistent: every device list decides again. Its fix
+        flow takes the device over after a confirmation; showing it sends
+        nothing to the gateway.
+        """
+        if (issue_id := self._adoption_issue_id(device_id)) is None:
+            return
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id,
+            data={
+                ISSUE_DATA_CONFIG_ENTRY_ID: self._config_entry_id,
+                ISSUE_DATA_DEVICE_ID: device_id,
+            },
+            is_fixable=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_NEW_DEVICE,
+            translation_placeholders=markdown_placeholders(
+                device_id=device_id,
+                name=protocol.metadata_text(data.get("friendlyId")) or device_id,
+            ),
+        )
+
+    @callback
+    def _withdraw_adoption(self, device_id: str) -> None:
+        """Clear the notice once the device is operable or known."""
+        if (issue_id := self._adoption_issue_id(device_id)) is not None:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+
+    async def async_adopt_device(self, device_id: str, friendly_id: str) -> None:
+        """Take over a device the gateway found (REST API 5.4).
+
+        One ``POST /devices/{id}`` with ``operable: true`` and the required
+        ``friendlyId``, nothing else: the gateway answers an unknown field with
+        code 2005. It is sent once and never repeated, whatever the outcome.
+        The device object in the answer is applied like a device list; without
+        one the next device list adds the device.
+        """
+        self._require_write_access(device_id)
+        path = OpusGatewayClient.device_path(device_id)
+        body = {"device": {"operable": True, "friendlyId": friendly_id}}
+        answer = await self._async_radio_request(
+            device_id,
+            lambda: self.client.async_post(path, body),
+            priority=PRIORITY_COMMAND,
+            kind="device_adoption",
+            before_send=lambda: self._require_write_access(device_id),
+            values={"friendlyId": friendly_id},
+        )
+        adopted = as_object(answer.get("device"))
+        if adopted is not None and adopted.get("deviceId") == device_id:
+            self._apply_device_object(adopted, authoritative=False)
+
+    def _is_registered_device(self, device_id: str) -> bool:
+        """Return whether Home Assistant already has this child device."""
+        return (
+            self._config_entry_id is not None
+            and dr.async_get(self.hass).async_get_device_by_identifier(
+                (DOMAIN, f"{self.eag_id}_{device_id}"), self._config_entry_id
+            )
+            is not None
+        )
 
     @callback
     def _note_position_origin(
@@ -1316,7 +1701,8 @@ class OpusGreenNetCoordinator:
         """Return where a channel's current position came from (diagnostics).
 
         ``device list`` (a snapshot), ``reported`` (device report),
-        ``assumed`` (end of a travel estimate) or ``estimated``
+        ``assumed`` (end of a travel estimate), ``restored`` (last reported
+        position after an unconfirmed command) or ``estimated``
         (acknowledged command or a foreign command telegram). None without a
         position. Never used for state, timers or queries.
         """
@@ -1340,13 +1726,16 @@ class OpusGreenNetCoordinator:
     @callback
     def async_forget_device(self, device_id: str) -> None:
         """Discard only this child's state and queued work, without gateway writes."""
-        for did, channel_id in list(self._cover_movements):
-            if did == device_id:
-                self._clear_cover_movement(did, channel_id, notify=False)
+        # The entities still exist until Home Assistant removes the device. Unlike
+        # _clear_device_deleted, send no availability update: it would show their
+        # last state again and could trigger automations.
+        if self._deleted_devices.pop(device_id, None) is not None:
+            ir.async_delete_issue(self.hass, DOMAIN, self._deleted_issue_id(device_id))
+        self._cancel_device_commands(device_id)
         self.devices.pop(device_id, None)
-        for runs in (self._cover_runs, self.last_cover_runs):
-            for run_key in [k for k in runs if k[0] == device_id]:
-                del runs[run_key]
+        for key in list(self.last_cover_runs):
+            if key[0] == device_id:
+                del self.last_cover_runs[key]
         self._telegram_metadata_at.pop(device_id, None)
         self.last_vertical_movement_times.pop(device_id, None)
         if self._setting_guards.pop(device_id, None):
@@ -1355,19 +1744,38 @@ class OpusGreenNetCoordinator:
         self._settings_reading.discard(device_id)
         for origin_key in [k for k in self._position_origins if k[0] == device_id]:
             del self._position_origins[origin_key]
+        self._unreported_stops = {
+            key for key in self._unreported_stops if key[0] != device_id
+        }
+        async_dispatcher_send(
+            self.hass, f"{SIGNAL_DEVICE_REMOVED}_{self.eag_id}", device_id
+        )
+
+    def _cancel_device_commands(self, device_id: str) -> None:
+        """Prevent queued commands and estimates from outliving a deletion."""
+        for run_key in list(self._cover_runs):
+            if run_key[0] == device_id:
+                del self._cover_runs[run_key]
+        for did, channel_id in list(self._cover_movements):
+            if did == device_id:
+                self._clear_cover_movement(did, channel_id, notify=False)
         self._cancel_reconciliation_queries(device_id)
         for switch_key in list(self._switch_estimate_timeouts):
             if switch_key[0] == device_id:
                 self._cancel_switch_estimate_timeout(switch_key)
+        for dim_key in list(self._dim_estimate_timeouts):
+            if dim_key[0] == device_id:
+                self._cancel_dim_estimate_timeout(dim_key)
+        for cover_key in list(self._cover_estimate_timeouts):
+            if cover_key[0] == device_id:
+                self._cancel_cover_estimate_timeout(cover_key)
         for key in list(self._feedback_revisions):
             if key[0] == device_id:
                 self._feedback_revisions.pop(key)
+        self._sent_commands.pop(device_id, None)
         # Requests already queued for this device are dropped before sending.
         self._device_generations[device_id] = (
             self._device_generations.get(device_id, 0) + 1
-        )
-        async_dispatcher_send(
-            self.hass, f"{SIGNAL_DEVICE_REMOVED}_{self.eag_id}", device_id
         )
 
     @callback
@@ -1377,6 +1785,12 @@ class OpusGreenNetCoordinator:
         last = self._unknown_devices.get(device_id)
         if last is not None and now - last < UNKNOWN_DEVICE_RETRY_SECONDS:
             return
+        if len(self._unknown_devices) >= UNKNOWN_DEVICE_LIMIT:
+            # Senders the gateway does not know (devices of neighbours) never
+            # leave this table on their own: keep the most recent ones.
+            del self._unknown_devices[
+                min(self._unknown_devices, key=self._unknown_devices.__getitem__)
+            ]
         self._unknown_devices[device_id] = now
         self._create_task(self._async_lookup_device(device_id), "device lookup")
 
@@ -1433,6 +1847,9 @@ class OpusGreenNetCoordinator:
         direction = telegram.get("direction")
         if not isinstance(device_id, str) or direction not in ("from", "to"):
             return
+        if (session_end := protocol.reman_session_end(telegram)) is not None:
+            self._apply_reman_session_end(device_id, session_end)
+            return
         is_outbound = direction == "to"
         if is_outbound and self._command_waiters.get(device_id):
             return
@@ -1446,6 +1863,11 @@ class OpusGreenNetCoordinator:
             and function.get("value") is not None
         ]
         if is_outbound:
+            if any(function.get("key") == KEY_QUERY for function in functions):
+                # Whoever asked: the answer is no arrival time.
+                queried = protocol.channel_from_functions(functions)
+                if queried is not None:
+                    self._mark_cover_runs_queried(device_id, queried)
             functions = protocol.outbound_state_functions(functions)
             if not protocol.has_target_state(functions):
                 return
@@ -1473,6 +1895,8 @@ class OpusGreenNetCoordinator:
                     function.get("key") == KEY_POSITION
                     and protocol.function_channel(function, default) in estimated
                 )
+                # The drive mode only shapes the run estimates above.
+                and function.get("key") != KEY_REPOSITIONING
                 # A command target of "unknown" is no report of the device.
                 and not (
                     function.get("key") in (KEY_POSITION, KEY_ANGLE)
@@ -1510,6 +1934,54 @@ class OpusGreenNetCoordinator:
                 self._schedule_reconciliation_queries(
                     device_id, channel_id, fields=fields
                 )
+
+    def _apply_reman_session_end(
+        self, device_id: str, session_end: protocol.RemanSessionEnd
+    ) -> None:
+        """Record how a remote management session with a device ended.
+
+        The gateway reports the end once per session. It tells how a settings
+        read or write over the radio ended, for example one whose HTTP answer
+        was unclear; it is no state of the device, so channels, signal and
+        last-seen time stay as they are and nothing is sent again. A device
+        this integration does not know is not looked up for it.
+        """
+        device = self.devices.get(device_id)
+        if device is None:
+            return
+        outcome = session_end.result or "unknown"
+        self._journal(device_id, "reman_session", outcome=outcome, dbm=session_end.dbm)
+        _LOGGER.debug(
+            "OPUS remote management session for %s ended: %s (dbm %s)",
+            device_id,
+            outcome,
+            session_end.dbm,
+        )
+        if session_end.result is None:
+            # An unknown status says nothing; the known result stays.
+            return
+        device.reman_session = RemanSession(
+            result=session_end.result,
+            dbm=session_end.dbm,
+            ended_at=dt_util.utcnow(),
+        )
+        self._dispatch_state(device)
+
+    def _record_sent_command(
+        self,
+        device_id: str,
+        functions: Sequence[WireFunction],
+        now: float,
+    ) -> None:
+        """Remember an outbound target command briefly to ignore its echo."""
+        signature = protocol.command_signature(functions)
+        if not signature:
+            return
+        sent = [
+            entry for entry in self._sent_commands.get(device_id, []) if entry[0] > now
+        ]
+        sent.append((now + OWN_COMMAND_ECHO_SECONDS, signature))
+        self._sent_commands[device_id] = sent
 
     def _is_own_echo(
         self, device_id: str, functions: Sequence[WireFunction], now: float
@@ -1568,6 +2040,28 @@ class OpusGreenNetCoordinator:
             if notify:
                 self._dispatch_state(device)
 
+    def _stop_cover_movement(self, device_id: str, channel_id: int) -> None:
+        """End a movement at its estimated position until the blind reports.
+
+        The last reported position is where the run started. Showing it again
+        would, for example, report a blind stopped on its way up as closed.
+        """
+        self._unreported_stops.add((device_id, channel_id))
+        movement = self._cover_movements.get((device_id, channel_id))
+        device = self.get_device(device_id)
+        if movement is None or device is None:
+            return
+        position = movement.position_at(monotonic())
+        self._clear_cover_movement(device_id, channel_id, notify=False)
+        if position is not None:
+            channel = device.get_or_create_channel(channel_id)
+            device.set_cover_estimate(channel, round(position))
+            channel.state_revision += 1
+            # Without an acknowledged command nothing else ends the estimate.
+            if (device_id, channel_id) not in self._cover_estimate_timeouts:
+                self._schedule_cover_estimate_timeout((device_id, channel_id))
+        self._dispatch_state(device)
+
     def _start_cover_movement(
         self,
         device: EnOceanDevice,
@@ -1575,28 +2069,26 @@ class OpusGreenNetCoordinator:
         target: int,
         via: int | None = None,
     ) -> CoverMovement | None:
-        channel = device.get_or_create_channel(channel_id)
+        # Not created here: the entity's estimate of a blind without a travel
+        # time only applies while the channel is the one it saw before.
+        known = device.channels.get(channel_id)
         key = (device.device_id, channel_id)
         previous = self._cover_movements.get(key)
         if previous is not None and previous.target == target:
             # An outbound echo must not extend the same movement's deadline.
             # A repeated local request must also suppress the entity's target
             # assignment after its acknowledgement, like the first request.
-            channel.state_revision += 1
+            device.get_or_create_channel(channel_id).state_revision += 1
             return previous
-        current: float | None = channel.position
+        current: float | None = known.position if known is not None else None
         now = monotonic()
         if previous is not None:
-            current = previous.start_position
-            if current is not None:
-                progress = min(
-                    1.0, max(0.0, (now - previous.started_at) / previous.travel)
-                )
-                current += (previous.target - current) * progress
+            current = previous.position_at(now)
         self._clear_cover_movement(device.device_id, channel_id, notify=False)
-        full_time = channel.vertical_movement_time
-        if full_time is None or full_time <= 0:
+        full_time = device.travel_time(channel_id)
+        if full_time is None:
             return None
+        channel = device.get_or_create_channel(channel_id)
         if via is not None:
             # Reference run: first to the end position ``via``, then back.
             first_leg = (
@@ -1628,7 +2120,7 @@ class OpusGreenNetCoordinator:
         # Prevent an entity awaiting its acknowledgement from replacing the
         # last reported position with the target while the cover travels.
         channel.state_revision += 1
-        movement = CoverMovement(current, target, now, travel)
+        movement = CoverMovement(current, target, now, travel, via=via)
         self._cover_movements[key] = movement
 
         @callback
@@ -1653,7 +2145,8 @@ class OpusGreenNetCoordinator:
         self._clear_cover_movement(device_id, channel_id, notify=False)
         if device is not None:
             channel = device.get_or_create_channel(channel_id)
-            channel.position = movement.target  # Assumed, not physical feedback.
+            # Assumed, not physical feedback.
+            device.set_cover_estimate(channel, movement.target)
             channel.state_revision += 1
             self._position_origins[(device_id, channel_id)] = (
                 "assumed",
@@ -1676,7 +2169,7 @@ class OpusGreenNetCoordinator:
             ),
             None,
         )
-        via = {REPOSITIONING_FIRST_UP: 0, REPOSITIONING_FIRST_DOWN: 100}.get(
+        via = REFERENCE_RUN_ENDS.get(
             repositioning if isinstance(repositioning, str) else ""
         )
         for function in functions:
@@ -1684,7 +2177,7 @@ class OpusGreenNetCoordinator:
             if channel_id is None:
                 continue
             if function.get("key") == KEY_STOP and function.get("value") == "true":
-                self._clear_cover_movement(device.device_id, channel_id)
+                self._stop_cover_movement(device.device_id, channel_id)
                 self._cancel_reconciliation_queries(device.device_id, channel_id)
             elif function.get("key") == KEY_POSITION:
                 target = EnOceanDevice._parse_integer(
@@ -1710,13 +2203,17 @@ class OpusGreenNetCoordinator:
         confirmed = protocol.confirmed_fields_by_channel(functions)
         for channel_id, fields in confirmed.items():
             if KEY_POSITION in fields:
+                self._unreported_stops.discard((device_id, channel_id))
                 self._clear_cover_movement(device_id, channel_id, notify=False)
+                self._cancel_cover_estimate_timeout((device_id, channel_id))
             for field in fields:
                 key = (device_id, channel_id, field)
                 self._feedback_revisions[key] = self._feedback_revisions.get(key, 0) + 1
             pending_key = (device_id, channel_id)
             if KEY_SWITCH in fields:
                 self._cancel_switch_estimate_timeout(pending_key)
+            if KEY_DIMMER in fields:
+                self._cancel_dim_estimate_timeout(pending_key)
             expected = self._pending_reconciliation_fields.get(pending_key)
             if expected is not None:
                 if awaited := sorted(expected & fields):
@@ -1752,7 +2249,12 @@ class OpusGreenNetCoordinator:
     ) -> None:
         """Start timing every cover position command in ``functions``.
 
-        A stop ends the timing without a result; a new target replaces it.
+        A stop ends the timing without a result; a new target replaces it. A
+        command to the position already shown is no run: the next report, even
+        an unchanged one, would finish it at once with a wrong time. That also
+        drops the timing of a blind sent back to its last position on the way:
+        its start is not known, and neither is it between a stop and the next
+        report. A reference run is timed if it leaves the position on its way.
         """
         if device is None or device.entity_type != "cover":
             return
@@ -1783,15 +2285,26 @@ class OpusGreenNetCoordinator:
                 is not None
             ):
                 channel = device.channels.get(channel_id)
+                start = channel.position if channel is not None else None
+                via = REFERENCE_RUN_ENDS.get(repositioning or "", target)
+                if (
+                    start is not None
+                    and all(
+                        abs(end - target) <= COVER_RUN_TARGET_TOLERANCE
+                        for end in (start, via)
+                    )
+                ) or key in self._unreported_stops:
+                    self._cover_runs.pop(key, None)
+                    continue
                 self._cover_runs[key] = CoverRun(
-                    channel.position if channel is not None else None,
+                    start,
                     target,
                     repositioning,
                     started_at,
                 )
 
     def _mark_cover_runs_queried(self, device_id: str, channel_id: int) -> None:
-        """A status query answers with the position, not the arrival time."""
+        """Mark a timed run as queried: the answer is no arrival time."""
         if (run := self._cover_runs.get((device_id, channel_id))) is not None:
             run.queried = True
 
@@ -1837,7 +2350,7 @@ class OpusGreenNetCoordinator:
             self.last_cover_runs[key] = run
             _LOGGER.info(
                 "OPUS cover %s channel %s: %s run from %s %% to %s %% took %.1f s",
-                device_id,
+                log_text(device_id),
                 key[1],
                 run.direction,
                 "?" if run.start_position is None else run.start_position,
@@ -1872,18 +2385,25 @@ class OpusGreenNetCoordinator:
         if (cancel := self._switch_estimate_timeouts.pop(key, None)) is not None:
             cancel()
 
+    def _expire_reconciliation_field(self, key: tuple[str, int], field: str) -> None:
+        # A check waiting for the radio still needs this field. Otherwise
+        # unrelated feedback (e.g. tilt instead of position) can cancel it.
+        if key in self._reconcile_needed:
+            return
+        if expected := self._pending_reconciliation_fields.get(key):
+            expected.discard(field)
+            if not expected:
+                self._cancel_reconciliation_queries(*key)
+
     def _clear_switch_estimate(self, key: tuple[str, int], *, notify: bool) -> None:
         self._cancel_switch_estimate_timeout(key)
+        self._expire_reconciliation_field(key, KEY_SWITCH)
         device_id, channel_id = key
-        if expected := self._pending_reconciliation_fields.get(key):
-            expected.discard(KEY_SWITCH)
-            if not expected:
-                self._cancel_reconciliation_queries(device_id, channel_id)
         device = self.get_device(device_id)
         if device is not None and device.expire_switch_estimate(channel_id) and notify:
             _LOGGER.warning(
                 "OPUS device %s channel %s did not confirm its switch state",
-                device_id,
+                log_text(device_id),
                 channel_id,
             )
             self._dispatch_state(device)
@@ -1898,6 +2418,72 @@ class OpusGreenNetCoordinator:
 
         cancel = async_call_later(self.hass, SWITCH_ESTIMATE_TIMEOUT, expire)
         self._switch_estimate_timeouts[key] = cancel
+
+    def _cancel_dim_estimate_timeout(self, key: tuple[str, int]) -> None:
+        if (cancel := self._dim_estimate_timeouts.pop(key, None)) is not None:
+            cancel()
+
+    def _clear_dim_estimate(self, key: tuple[str, int], *, notify: bool) -> None:
+        self._cancel_dim_estimate_timeout(key)
+        self._expire_reconciliation_field(key, KEY_DIMMER)
+        device_id, channel_id = key
+        device = self.get_device(device_id)
+        if device is not None and device.expire_dim_estimate(channel_id) and notify:
+            _LOGGER.warning(
+                "OPUS device %s channel %s did not confirm its dimmer state",
+                log_text(device_id),
+                channel_id,
+            )
+            self._dispatch_state(device)
+
+    def _schedule_dim_estimate_timeout(self, key: tuple[str, int]) -> None:
+        self._cancel_dim_estimate_timeout(key)
+
+        @callback
+        def expire(_now: datetime) -> None:
+            if self._dim_estimate_timeouts.get(key) is cancel:
+                self._clear_dim_estimate(key, notify=True)
+
+        cancel = async_call_later(self.hass, DIM_ESTIMATE_TIMEOUT, expire)
+        self._dim_estimate_timeouts[key] = cancel
+
+    def _cancel_cover_estimate_timeout(self, key: tuple[str, int]) -> None:
+        if (cancel := self._cover_estimate_timeouts.pop(key, None)) is not None:
+            cancel()
+
+    def _clear_cover_estimate(self, key: tuple[str, int], *, notify: bool) -> None:
+        """Show the last reported position again; nothing is sent."""
+        self._cancel_cover_estimate_timeout(key)
+        self._expire_reconciliation_field(key, KEY_POSITION)
+        device_id, channel_id = key
+        device = self.get_device(device_id)
+        if device is None or not device.expire_cover_estimate(channel_id):
+            return
+        position = device.channels[channel_id].position
+        if position is not None:
+            self._position_origins[key] = ("restored", position)
+        if notify:
+            _LOGGER.warning(
+                "OPUS device %s channel %s did not confirm its position",
+                log_text(device_id),
+                channel_id,
+            )
+            self._dispatch_state(device)
+
+    def _schedule_cover_estimate_timeout(self, key: tuple[str, int]) -> None:
+        self._cancel_cover_estimate_timeout(key)
+        delay = COVER_ESTIMATE_TIMEOUT_UNKNOWN_TRAVEL
+        if (movement := self._cover_movements.get(key)) is not None:
+            remaining = max(0.0, movement.ends_at - monotonic())
+            delay = remaining + COVER_ESTIMATE_TIMEOUT
+
+        @callback
+        def expire(_now: datetime) -> None:
+            if self._cover_estimate_timeouts.get(key) is cancel:
+                self._clear_cover_estimate(key, notify=True)
+
+        cancel = async_call_later(self.hass, delay, expire)
+        self._cover_estimate_timeouts[key] = cancel
 
     def _schedule_reconciliation_queries(
         self, device_id: str, channel_id: int, *, fields: set[str] | None = None
@@ -1948,6 +2534,10 @@ class OpusGreenNetCoordinator:
             )
         if fields is not None and KEY_SWITCH in fields:
             self._schedule_switch_estimate_timeout(key)
+        if fields is not None and KEY_DIMMER in fields:
+            self._schedule_dim_estimate_timeout(key)
+        if fields is not None and KEY_POSITION in fields:
+            self._schedule_cover_estimate_timeout(key)
 
     async def _async_reconcile_status(self, device_id: str, channel_id: int) -> None:
         if self.get_device(device_id) is None:
@@ -1976,8 +2566,30 @@ class OpusGreenNetCoordinator:
                 )
             else:
                 _LOGGER.debug("Could not reconcile OPUS state for %s", device_id)
+                self._forget_expired_reconciliation_fields(key)
         finally:
             self._reconciling.discard(key)
+            if key in self._reconcile_needed and self.available:
+                # A timer fired while this check was in flight and found the
+                # channel busy: its check is sent now instead of being lost.
+                self._create_task(
+                    self._async_reconcile_status(device_id, channel_id),
+                    "status check",
+                )
+
+    def _forget_expired_reconciliation_fields(self, key: tuple[str, int]) -> None:
+        """Stop waiting for feedback whose estimate expired behind a failed check.
+
+        An expiry leaves its field pending while a check waits for the radio.
+        When that check fails, no answer will follow: later, unrelated reports
+        must not be recorded as the feedback of the expired command.
+        """
+        if key not in self._switch_estimate_timeouts:
+            self._expire_reconciliation_field(key, KEY_SWITCH)
+        if key not in self._dim_estimate_timeouts:
+            self._expire_reconciliation_field(key, KEY_DIMMER)
+        if key not in self._cover_estimate_timeouts:
+            self._expire_reconciliation_field(key, KEY_POSITION)
 
     # ──────────────────────────────────────────────────────────────────────
     # Requests
@@ -1994,12 +2606,16 @@ class OpusGreenNetCoordinator:
             return request_error("request_timeout", device_id)
         if isinstance(err, OpusConnectionError):
             return request_error("gateway_unavailable", device_id)
-        reason = err.reason if isinstance(err, OpusResponseError) else str(err)
+        key = "request_rejected"
+        if isinstance(err, OpusResponseError):
+            reason = err.reason
+            if err.gateway_code is not None:
+                key = GATEWAY_ERROR_KEYS.get(err.gateway_code, key)
+        else:
+            reason = str(err)
         # The reason is shown in the UI and kept as the device's last command
         # error (diagnostics): the gateway text may name the gateway.
-        return request_error(
-            "request_rejected", device_id, self.mask_gateway_identifiers(reason)
-        )
+        return request_error(key, device_id, self.mask_gateway_identifiers(reason))
 
     def _check_request_valid(self, device_id: str, generation: tuple[int, int]) -> None:
         outage, device_generation = generation
@@ -2224,6 +2840,7 @@ class OpusGreenNetCoordinator:
         revisions: dict[tuple[int, str], int] = {}
         started_movements: dict[int, CoverMovement] = {}
         sent_at: list[float] = []
+        in_flight = False
         body = {"state": {"functions": list(functions)}}
         _LOGGER.debug("Sending command to OPUS device %s: %s", device_id, body)
 
@@ -2233,8 +2850,11 @@ class OpusGreenNetCoordinator:
         def snapshot_feedback() -> None:
             # Runs while owning the request slot, immediately before sending.
             # Feedback for an earlier queued command cannot confirm this one.
+            nonlocal in_flight
             if background and still_needed is not None and not still_needed():
                 raise request_error("request_cancelled", device_id, SUPERSEDED)
+            in_flight = True
+            self._command_waiters[device_id] = 1
             sent_at.append(monotonic())
             if is_query:
                 default = protocol.channel_from_functions(functions)
@@ -2260,7 +2880,6 @@ class OpusGreenNetCoordinator:
         else:
             priority = PRIORITY_COMMAND
 
-        self._command_waiters[device_id] = self._command_waiters.get(device_id, 0) + 1
         try:
             try:
                 response = await self._async_radio_request(
@@ -2274,7 +2893,7 @@ class OpusGreenNetCoordinator:
                     before_send=snapshot_feedback,
                 )
             except HomeAssistantError as err:
-                if err.translation_key == "request_rejected" and device is not None:
+                if err.translation_key in REQUEST_REJECTED_KEYS and device is not None:
                     device.last_command_error = (
                         err.translation_placeholders or {}
                     ).get("reason") or "rejected"
@@ -2284,7 +2903,7 @@ class OpusGreenNetCoordinator:
                     # A missing acknowledgement only fails this entity action.
                     _LOGGER.warning(
                         "OPUS device %s did not acknowledge a %s within the timeout",
-                        device_id,
+                        log_text(device_id),
                         "status query" if is_query else "command",
                     )
                 raise
@@ -2328,24 +2947,18 @@ class OpusGreenNetCoordinator:
                     movement.accepted = True
                     if movement.elapsed:
                         self._finish_cover_movement(device_id, channel_id, movement)
-            return delivery
         except BaseException:
             for channel_id, movement in started_movements.items():
                 if self._cover_movements.get((device_id, channel_id)) is movement:
                     self._clear_cover_movement(device_id, channel_id)
                     self._cancel_reconciliation_queries(device_id, channel_id)
             raise
+        else:
+            return delivery
         finally:
-            self._sent_commands.setdefault(device_id, []).append(
-                (
-                    monotonic() + OWN_COMMAND_ECHO_SECONDS,
-                    protocol.command_signature(functions),
-                )
-            )
-            remaining = self._command_waiters[device_id] - 1
-            if remaining:
-                self._command_waiters[device_id] = remaining
-            else:
+            if sent_at:
+                self._record_sent_command(device_id, functions, monotonic())
+            if in_flight:
                 self._command_waiters.pop(device_id, None)
 
     def _with_channel_if_needed(
@@ -2495,7 +3108,7 @@ class OpusGreenNetCoordinator:
         self, device_id: str, channel: int = 0
     ) -> CommandDelivery:
         """Stop cover movement."""
-        self._clear_cover_movement(device_id, channel)
+        self._stop_cover_movement(device_id, channel)
         self._cancel_reconciliation_queries(device_id, channel)
         functions: list[WireFunction] = [{"key": KEY_STOP, "value": "true"}]
         return await self.async_send_command(
@@ -2564,6 +3177,77 @@ class OpusGreenNetCoordinator:
                 translation_placeholders={"device_id": device_id},
             )
 
+    async def async_delete_gateway_device(
+        self, device_id: str, *, force: bool = False
+    ) -> None:
+        """Delete a device on the gateway (REST API 5.4).
+
+        One ``DELETE /devices/{id}`` without a body, sent once and never
+        repeated, whatever the outcome. ``force`` adds ``forceDelete=true``,
+        which the caller only sets after the user confirmed that the host device
+        and its other devices are deleted as well (answer 3808).
+        """
+        self._require_write_access(device_id)
+        path = OpusGatewayClient.device_path(device_id)
+        if force:
+            path = f"{path}?forceDelete=true"
+        await self._async_radio_request(
+            device_id,
+            lambda: self.client.async_delete(path),
+            priority=PRIORITY_COMMAND,
+            kind="device_delete",
+            before_send=lambda: self._require_write_access(device_id),
+            values={"forceDelete": True} if force else None,
+        )
+
+    async def _async_inventory_contains(self, device_id: str) -> bool:
+        """Check the complete list, including devices awaiting adoption."""
+        try:
+            document = await self.client.async_get("/devices")
+        except OpusAuthError, OpusTokenExpiredError, OpusPermissionError:
+            raise
+        except OpusApiError as err:
+            raise DeviceInventoryError("Could not read the device list") from err
+        devices = document.get("devices")
+        if not isinstance(devices, list):
+            raise DeviceInventoryError("Missing device list")
+        for item in devices:
+            entry = as_object(item) or {}
+            device = as_object(entry.get("device", entry)) or {}
+            identifier = device.get("deviceId")
+            if not isinstance(identifier, str) or not identifier.strip():
+                raise DeviceInventoryError("Incomplete device list")
+            if identifier.strip().upper() == device_id:
+                return True
+        return False
+
+    async def async_add_device(
+        self, iot_label: str, friendly_id: str, device_id: str
+    ) -> bool:
+        """Create a device on the gateway from its IoT label (REST API 5.4).
+
+        The request is sent once and never repeated: after a timeout the gateway
+        may already have created the device. The label carries the device's
+        remote management code, so it is neither logged nor kept. Nothing is
+        added here; the gateway's own device documents decide what appears.
+        """
+        async with self._add_device_lock:
+            self._require_write_access(device_id)
+            try:
+                # POST updates an existing ID. Serialize the read and write,
+                # and recheck local stream updates and consent after the read.
+                if await self._async_inventory_contains(device_id) or any(
+                    known.upper() == device_id for known in self.devices
+                ):
+                    return False
+                self._require_write_access(device_id)
+                body = {"device": {"iotLabel": iot_label, "friendlyId": friendly_id}}
+                await self.client.async_post("/devices", body)
+            except OpusAuthError:
+                self._handle_auth_failure()
+                raise
+            return True
+
     async def async_set_device_configuration(
         self, device_id: str, config: WireMapping
     ) -> None:
@@ -2587,6 +3271,7 @@ class OpusGreenNetCoordinator:
                 lambda: self.client.async_put(path, config, timeout=RECOM_TIMEOUT),
                 priority=PRIORITY_QUERY,
                 kind="configuration_write",
+                before_send=lambda: self._require_write_access(device_id),
                 values=_journal_values(configuration.get("parameters")),
             )
         finally:
@@ -2595,6 +3280,95 @@ class OpusGreenNetCoordinator:
     def _note_setting_write(self, device_id: str) -> None:
         """Count a configuration write step of a device (see ``_setting_writes``)."""
         self._setting_writes[device_id] = self._setting_writes.get(device_id, 0) + 1
+
+    async def async_set_learn_mode(self, active: bool) -> None:
+        """Start or end the learn mode of the gateway.
+
+        One ``POST /system/receiveMode`` (REST API 4.1), never repeated and
+        without ``baseId``. Only a ``receiveMode`` the gateway reports in its
+        answer changes what is shown: ``learnMode`` shows the end 180 seconds
+        from now, ``normalMode`` clears it. Without such an answer the shown
+        state stays and the outcome is reported as unclear; learn mode ends by
+        itself anyway. The answer to an older request (a newer press was sent
+        meanwhile) and any answer after unloading change nothing shown.
+        """
+        if not protocol.learn_mode_supported(self.gateway_info.get("version")):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="learn_mode_not_supported"
+            )
+        if self._write_access_allowed is not None and not self._write_access_allowed():
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="learn_mode_write_access_disabled",
+            )
+        wanted = "learnMode" if active else "normalMode"
+        self._learn_mode_generation += 1
+        generation = self._learn_mode_generation
+        try:
+            document = await self.client.async_post(
+                RECEIVE_MODE_PATH, {"receiveMode": wanted}
+            )
+        except (OpusTimeoutError, OpusConnectionError) as err:
+            # The gateway may have taken it: nothing is sent again.
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="learn_mode_unclear"
+            ) from err
+        except OpusApiError as err:
+            if isinstance(err, OpusAuthError):
+                self._handle_auth_failure()
+            reason = err.reason if isinstance(err, OpusResponseError) else str(err)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="learn_mode_rejected",
+                translation_placeholders={
+                    "reason": self.mask_gateway_identifiers(reason)
+                },
+            ) from err
+        if self._unloaded or generation != self._learn_mode_generation:
+            return
+        reported = document.get("receiveMode")
+        if reported == "learnMode":
+            self._show_learn_mode(dt_util.utcnow() + LEARN_MODE_DURATION)
+        elif reported == "normalMode":
+            self._show_learn_mode(None)
+        else:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="learn_mode_unclear"
+            )
+        if reported != wanted:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="learn_mode_rejected",
+                translation_placeholders={"reason": str(reported)},
+            )
+
+    @callback
+    def _show_learn_mode(self, ends_at: datetime | None) -> None:
+        """Show when learn mode ends and clear it at that moment."""
+        self._cancel_learn_mode_timer()
+        self.learn_mode_ends_at = ends_at
+        if ends_at is not None:
+
+            @callback
+            def _ended(_now: datetime) -> None:
+                # A timer of an earlier start never ends a restarted learn mode.
+                if self.learn_mode_ends_at is not ends_at:
+                    return
+                self._learn_mode_timer = None
+                self.learn_mode_ends_at = None
+                async_dispatcher_send(
+                    self.hass, f"{SIGNAL_LEARN_MODE_UPDATE}_{self.eag_id}"
+                )
+
+            self._learn_mode_timer = async_call_later(
+                self.hass, LEARN_MODE_DURATION.total_seconds(), _ended
+            )
+        async_dispatcher_send(self.hass, f"{SIGNAL_LEARN_MODE_UPDATE}_{self.eag_id}")
+
+    def _cancel_learn_mode_timer(self) -> None:
+        if self._learn_mode_timer is not None:
+            self._learn_mode_timer()
+            self._learn_mode_timer = None
 
     async def async_reread_device_settings(
         self, device_id: str, *, priority: int = PRIORITY_QUERY
@@ -2667,7 +3441,9 @@ class OpusGreenNetCoordinator:
                 self._save_setting_guards()
         self._dispatch_state(device)
 
-    async def async_restore_setting_guards(self, store: Store[dict[str, Any]]) -> None:
+    async def async_restore_setting_guards(
+        self, store: Store[StoredSettingGuards]
+    ) -> None:
         """Take the protection saved before the last restart, and keep it saved.
 
         Called before the first device list: that list is the one that would
@@ -2687,7 +3463,7 @@ class OpusGreenNetCoordinator:
             return
         self._setting_guards = _setting_guards_from_storage(saved, monotonic(), time())
 
-    def _setting_guards_for_storage(self) -> dict[str, Any]:
+    def _setting_guards_for_storage(self) -> StoredSettingGuards:
         """Return the protection as it is when it is saved."""
         return _setting_guards_to_storage(self._setting_guards, monotonic(), time())
 
@@ -2851,14 +3627,14 @@ class OpusGreenNetCoordinator:
                 translation_placeholders={"device_id": device.device_id, "key": key},
             )
 
-    async def _async_write_setting(
+    async def _async_write_setting[SettingT: float | str](
         self,
         device_id: str,
         key: str,
-        value: float | str,
+        value: SettingT,
         *,
-        read: Callable[[JsonObject, str], Any],
-        same: Callable[[Any], bool],
+        read: Callable[[JsonObject, str], SettingT | None],
+        same: Callable[[SettingT], bool],
     ) -> None:
         self._require_write_access(device_id)
         device = self.get_device(device_id)
@@ -2894,8 +3670,10 @@ class OpusGreenNetCoordinator:
 
         A rejection by the gateway says different things for the two steps: a
         rejected write means the device may or may not have the value
-        (``parameter_write_failed``), a rejected read-back means the write was
-        accepted and the value may be stored (``parameter_read_back_failed``).
+        (``parameter_write_failed``), unless the gateway refused it as invalid
+        (its own message, see ``_write_step_error``); a rejected read-back
+        means the write was accepted and the value may be stored
+        (``parameter_read_back_failed``).
         A read-back that fails otherwise is ``parameter_not_confirmed``; a
         failed write keeps its own message. Neither step is repeated. The
         caller holds the device's setting lock.
@@ -2907,18 +3685,16 @@ class OpusGreenNetCoordinator:
                     {"configuration": {"parameters": [{"key": key, "value": value}]}},
                 )
             except HomeAssistantError as err:
-                # A rejected write: whether the device got the value is unknown.
-                if err.translation_key != "request_rejected":
+                # A rejected write: refused, or unknown whether the device got it.
+                if err.translation_key not in REQUEST_REJECTED_KEYS:
                     raise
-                raise request_error(
-                    "parameter_write_failed", device_id, _step_reason(key, err)
-                ) from err
+                raise _write_step_error(device_id, key, err) from err
             try:
                 return await self.async_get_device_configuration(device_id)
             except HomeAssistantError as err:
                 # Written, but the outcome could not be read back. A rejected
                 # read-back means the write was accepted and may be stored.
-                if err.translation_key == "request_rejected":
+                if err.translation_key in REQUEST_REJECTED_KEYS:
                     raise request_error(
                         "parameter_read_back_failed",
                         device_id,
@@ -2986,20 +3762,17 @@ class OpusGreenNetCoordinator:
                     lambda: self.client.async_put(path, body, timeout=RECOM_TIMEOUT),
                     priority=PRIORITY_QUERY,
                     kind="repeater_state_write",
+                    before_send=lambda: self._require_write_access(device_id),
                     values={KEY_REPEATER_STATE: option},
                 )
             except HomeAssistantError as err:
-                if err.translation_key != "request_rejected":
+                if err.translation_key not in REQUEST_REJECTED_KEYS:
                     raise
-                raise request_error(
-                    "parameter_write_failed",
-                    device_id,
-                    _step_reason(KEY_REPEATER_STATE, err),
-                ) from err
+                raise _write_step_error(device_id, KEY_REPEATER_STATE, err) from err
             try:
                 document = await self.async_get_repeater_state(device_id)
             except HomeAssistantError as err:
-                if err.translation_key != "request_rejected":
+                if err.translation_key not in REQUEST_REJECTED_KEYS:
                     raise
                 raise request_error(
                     "parameter_read_back_failed",
@@ -3028,6 +3801,30 @@ class OpusGreenNetCoordinator:
             kind="parameters_read",
         )
 
+    async def async_get_device_key_overrides(self, device_id: str) -> JsonObject:
+        """Read the measurement corrections of a device (read only).
+
+        Factor, offset, decimal places and unit per measurement, as stored on
+        the gateway. Read only when asked and only from gateway firmware
+        2.1.002 on; older or unknown firmware is refused before any request. A
+        write would replace the whole list and is not offered here.
+        """
+        if not protocol.key_overrides_supported(self.gateway_info.get("version")):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="key_overrides_not_supported",
+            )
+        path = OpusGatewayClient.device_path(device_id, "keyOverrides")
+        # Queued like a radio request: the documentation does not say whether
+        # the gateway asks the device, so this read never overlaps one.
+        document = await self._async_radio_request(
+            device_id,
+            lambda: self.client.async_get(path, timeout=RECOM_TIMEOUT),
+            priority=PRIORITY_QUERY,
+            kind="key_overrides_read",
+        )
+        return {"keyOverrides": protocol.key_overrides(document)}
+
     async def async_get_device_link_tables(self, device_id: str) -> JsonObject:
         """Read the link tables stored on a device (read only).
 
@@ -3045,6 +3842,34 @@ class OpusGreenNetCoordinator:
         masked = protocol.mask_gateway_id(document, self.eag_id)
         # mask_gateway_id keeps the type of a JSON object.
         return masked if isinstance(masked, dict) else document
+
+    async def async_get_device_link_table_capacity(self, device_id: str) -> JsonObject:
+        """Read how many entries the link tables of a device hold (read only).
+
+        Read only when asked and only from gateway firmware 2.1.002 on; older
+        or unknown firmware is refused before any request. A field missing in
+        the answer keeps the value known from an earlier read.
+        """
+        if not protocol.link_table_capacity_supported(self.gateway_info.get("version")):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="link_table_capacity_not_supported",
+            )
+        path = OpusGatewayClient.device_path(device_id, "linkTablesMetadata")
+        # Queued like a radio request: the documentation does not say whether
+        # the gateway asks the device, so this read never overlaps one.
+        document = await self._async_radio_request(
+            device_id,
+            lambda: self.client.async_get(path, timeout=RECOM_TIMEOUT),
+            priority=PRIORITY_QUERY,
+            kind="link_table_capacity_read",
+        )
+        tables = protocol.link_table_capacity(document)
+        device = self.get_device(device_id)
+        if device is not None and tables:
+            device.apply_link_table_capacity(tables, dt_util.utcnow())
+            self._dispatch_state(device)
+        return {"linkTablesMetadata": {side: {**t} for side, t in tables.items()}}
 
 
 def _is_device_list(document: JsonObject) -> bool:

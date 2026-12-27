@@ -15,7 +15,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_registry import EntityRegistry
 
-from .const import DOMAIN
+from .const import DOMAIN, ISSUE_DATA_CONFIG_ENTRY_ID
 from .coordinator import (
     SIGNAL_AVAILABILITY_UPDATE,
     SIGNAL_DEVICE_STATE_UPDATE,
@@ -31,8 +31,11 @@ ISSUE_DUPLICATE_BETA_ENTITY: Final = "duplicate_beta_entity"
 # Repair issue shown while an entry's gateway address is outside the local
 # network (the entry keeps working; the gateway has no TLS).
 ISSUE_NON_LOCAL_ADDRESS: Final = "non_local_gateway_address"
-# Issue data key linking an issue to the config entry that raised it.
-ISSUE_DATA_CONFIG_ENTRY_ID: Final = "config_entry_id"
+# Repair issue shown while an entry still uses plain HTTP although its gateway
+# reports firmware 2.x, whose old HTTP port goes away with a firmware update.
+ISSUE_LEGACY_PORT_SUNSET: Final = "legacy_port_sunset"
+# Issue data key linking an issue to the config entry that raised it
+# (``ISSUE_DATA_CONFIG_ENTRY_ID``, defined in const and imported here).
 
 
 def freeze_projection(value: object) -> Hashable:
@@ -160,6 +163,32 @@ def async_set_non_local_address_issue(
 
 
 @callback
+def async_set_legacy_port_sunset_issue(
+    hass: HomeAssistant, config_entry_id: str, *, active: bool
+) -> None:
+    """Show or clear the notice for plain HTTP on a gateway with firmware 2.x.
+
+    Like the notice for a non-local address it is not persistent and not
+    fixable: every setup decides again, and only the user can switch the entry
+    to HTTPS (Reconfigure). The gateway's version text is not shown in it.
+    Nothing is sent to the gateway and nothing is changed in the entry.
+    """
+    issue_id = f"{ISSUE_LEGACY_PORT_SUNSET}_{config_entry_id}"
+    if active:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            issue_id,
+            data={ISSUE_DATA_CONFIG_ENTRY_ID: config_entry_id},
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_LEGACY_PORT_SUNSET,
+        )
+    else:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
+@callback
 def async_delete_config_entry_issues(hass: HomeAssistant, config_entry_id: str) -> None:
     """Delete the repair issues raised for one config entry."""
     registry = ir.async_get(hass)
@@ -277,8 +306,8 @@ def migrate_output_entities(
             )
 
 
-class OpusGreenNetEntity(Entity):
-    """Base class for entities owned by an Opus GreenNet gateway."""
+class OpusGreenNetBaseEntity(Entity):
+    """Shared identity, availability and dispatcher wiring of all entities."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False
@@ -297,14 +326,6 @@ class OpusGreenNetEntity(Entity):
         self._gateway_device_id = gateway_device_id
         self._device = device
         self._channel_id = channel_id
-        # Immutable projection of the state last written by a coordinator
-        # dispatch. Any other write (commands, availability) clears it.
-        self._dispatched_projection: Hashable | None = None
-        # The first write (when the entity is added) shows the device state
-        # the coordinator already holds, like a dispatch. With a stream-first
-        # start no device list follows the entity creation, so the initial
-        # write is the baseline for unchanged updates.
-        self._initial_write_pending = True
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -324,8 +345,10 @@ class OpusGreenNetEntity(Entity):
 
     @property
     def available(self) -> bool:
-        """Return whether the gateway is reachable."""
-        return self._coordinator.available
+        """Return whether the gateway is reachable and still has the device."""
+        return self._coordinator.available and not (
+            self._coordinator.device_deleted_on_gateway(self._device.device_id)
+        )
 
     async def async_added_to_hass(self) -> None:
         """Subscribe to updates for this stable device identifier."""
@@ -349,6 +372,26 @@ class OpusGreenNetEntity(Entity):
     def _handle_availability_update(self) -> None:
         """Refresh availability without interpreting cached data as a new event."""
         self.async_write_ha_state()
+
+    @callback
+    def _handle_state_update(self, device: EnOceanDevice) -> None:
+        """Handle a coordinator state update."""
+        raise NotImplementedError
+
+
+class OpusGreenNetEntity(OpusGreenNetBaseEntity):
+    """Entity that skips dispatches which change nothing visible.
+
+    Not for event entities: EventEntity declares ``_async_write_ha_state``
+    final, and every event is an occurrence of its own.
+    """
+
+    # Immutable projection of the state last written by a coordinator
+    # dispatch. Any other write (commands, availability) clears it.
+    _dispatched_projection: Hashable | None = None
+    # The first write (when the entity is added) shows the device state the
+    # coordinator already holds and becomes the baseline for later dispatches.
+    _initial_write_pending = True
 
     def _visible_projection(self) -> Hashable | None:
         """Return what Home Assistant would store, or None if not comparable."""

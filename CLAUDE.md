@@ -98,10 +98,9 @@ Versioning is done **manually and separately** from PRs. After one or more PRs a
 
 ### Release Steps
 1. Bump `"version"` in `manifest.json`
-2. Add CHANGELOG.md section at the top with:
-   - Version number and date
-   - `### Added` / `### Fixed` / `### Changed` / `### Removed` subsections as needed
-   - Clear, user-facing descriptions of what changed
+2. Add a dated version section at the top of CHANGELOG.md. For stable releases,
+   follow the [1.2.0 release notes template in AGENTS.md](AGENTS.md), including
+   contributor credits, upgrade guidance and hardware verification limits.
 3. Commit version bump + changelog directly to main
 4. Create a GitHub Release (required for HACS):
    ```bash
