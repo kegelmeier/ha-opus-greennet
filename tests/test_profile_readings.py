@@ -170,12 +170,47 @@ def test_unlisted_value_keeps_the_known_one(make_device, make_telegram, item) ->
     known = device.channels[0].readings[spec.key]
 
     # Free text takes any non-empty string; the other kinds only listed values.
-    bad_values = ["", None, 1, {}, [], True]
+    is_json_bool = (
+        spec.kind == "bool"
+        and spec.true_values == ("true",)
+        and spec.false_values == ("false",)
+    )
+    bad_values: list[object] = ["", None, 1, {}, []]
+    if not is_json_bool:
+        bad_values.extend([True, False])
     if spec.kind != "text":
         bad_values.append("noChange")
     for bad in bad_values:
         device.update_from_telegram(make_telegram([{"key": spec.key, "value": bad}]))
         assert device.channels[0].readings[spec.key] == known
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        pair
+        for pair in ALL_SPECS
+        if pair[1].kind == "bool"
+        and pair[1].true_values == ("true",)
+        and pair[1].false_values == ("false",)
+    ],
+    ids=_id,
+)
+def test_true_false_bool_readings_accept_json_booleans(
+    make_device, make_telegram, item
+) -> None:
+    """Gateways encode true/false flags as native JSON booleans as well as strings."""
+    eep, spec = item
+    device = make_device(eep)
+
+    device.update_from_telegram(make_telegram([{"key": spec.key, "value": True}]))
+    assert device.channels[0].readings[spec.key] is True
+
+    device.update_from_telegram(make_telegram([{"key": spec.key, "value": False}]))
+    assert device.channels[0].readings[spec.key] is False
+
+    device.update_from_telegram(make_telegram([{"key": spec.key, "value": True}]))
+    assert device.channels[0].readings[spec.key] is True
 
 
 def test_values_of_other_profiles_are_not_taken_over(
