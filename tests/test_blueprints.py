@@ -17,13 +17,14 @@ from typing import Any
 import pytest
 from homeassistant.components.blueprint.models import Blueprint
 from homeassistant.components.blueprint.schemas import BLUEPRINT_SCHEMA
-from homeassistant.core import CoreState, HomeAssistant, ServiceCall
+from homeassistant.core import CoreState, HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import condition, template, translation, trigger
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from homeassistant.util.yaml import extract_inputs, load_yaml_dict
 
 from custom_components.opus_greennet.const import BUTTON_KEYS
+from tests.ha_helpers import wait_until
 
 ROOT = Path(__file__).resolve().parents[1]
 BLUEPRINT_DIR = ROOT / "blueprints/automation/opus_greennet"
@@ -379,6 +380,7 @@ async def _shading_setup(
     """Use the blueprint; return the list of positions the blind was sent to."""
     sent: list[int] = []
 
+    @callback
     def set_position(call: ServiceCall) -> None:
         sent.append(call.data["position"])
         hass.states.async_set(
@@ -485,10 +487,64 @@ async def test_a_press_during_shading_cancels_the_return_drive(
     assert sent == [30]
 
 
-async def test_an_open_door_blocks_closing_until_it_is_shut(
-    hass: HomeAssistant,
+@pytest.mark.parametrize(
+    ("previous", "paused"), [("unknown", True), ("unavailable", False)]
+)
+async def test_shading_distinguishes_first_press_from_reconnect(
+    hass: HomeAssistant, previous: str, paused: bool
 ) -> None:
-    hass.states.async_set("binary_sensor.door", "on")
+    """A first press pauses shading, but a restored event must not."""
+    sent = await _shading_setup(hass, "simple_sun_shading.yaml", 80)
+    hass.states.async_set("event.rocker", previous)
+    await _settle()
+    hass.states.async_set(
+        "event.rocker",
+        "2026-11-14T10:01:00.000+00:00",
+        {"event_type": "buttonAI_pressed"},
+    )
+    await _settle()
+    _bright(hass, "30000")
+    await _settle()
+    assert sent == ([] if paused else [30])
+
+
+@pytest.mark.parametrize("contact", ["on", "unknown", "unavailable"])
+async def test_shading_requests_stop_when_contact_no_longer_reports_closed(
+    hass: HomeAssistant, contact: str
+) -> None:
+    """An interrupted drive must not send a second move when the sun fades."""
+    door = "binary_sensor.door"
+    hass.states.async_set(door, "off")
+    await _shading_setup(hass, "simple_sun_shading.yaml", 80, door_contacts=[door])
+    calls: list[tuple[str, list[str]]] = []
+
+    @callback
+    def track_drive(call: ServiceCall) -> None:
+        calls.append((call.service, call.data["entity_id"]))
+        if call.service == "set_cover_position":
+            hass.states.async_set("cover.blind", "closing", {"current_position": 60})
+        else:
+            hass.states.async_set("cover.blind", "open", {"current_position": 30})
+
+    hass.services.async_register("cover", "set_cover_position", track_drive)
+    hass.services.async_register("cover", "stop_cover", track_drive)
+    _bright(hass, "30000")
+    await wait_until(lambda: len(calls) == 1)
+    hass.states.async_set(door, contact)
+    await wait_until(lambda: len(calls) >= 2, timeout=2)
+    _bright(hass, "100")
+    await _settle()
+    assert calls == [
+        ("set_cover_position", ["cover.blind"]),
+        ("stop_cover", ["cover.blind"]),
+    ]
+
+
+@pytest.mark.parametrize("contact", ["on", "unknown", "unavailable"])
+async def test_shading_waits_for_confirmed_closed_contact(
+    hass: HomeAssistant, contact: str
+) -> None:
+    hass.states.async_set("binary_sensor.door", contact)
     sent = await _shading_setup(
         hass, "simple_sun_shading.yaml", 80, door_contacts=["binary_sensor.door"]
     )

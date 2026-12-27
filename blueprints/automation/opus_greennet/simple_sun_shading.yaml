@@ -251,7 +251,7 @@ blueprint:
         door_contacts:
           name: "Door or window contacts"
           description: >-
-            While one of these contacts is open, the blind is not closed automatically. If a contact has no value, the blind is not closed either. When a contact closes again, the automation looks at the situation again. A blind that is already closed is not opened because of the contact. This is no safety device and no protection against being locked out. Other automations and the wall switch are not blocked.
+            While one of these contacts is open, the blind is not closed automatically. An unknown or unavailable contact also blocks closing. If a contact opens or stops reporting a closed state during automatic closing, the automation requests a stop. When a contact closes again, the automation looks at the situation again. A blind that is already closed is not opened because of the contact. This is no safety device and no protection against being locked out. Other automations and the wall switch are not blocked.
           default: []
           selector:
             entity:
@@ -473,7 +473,7 @@ actions:
               {% set kind = (t.attributes.get('event_type', '') | string) if t is not none else '' %}
               {{ trigger.id != 'manual_event'
                  or (t is not none and f is not none
-                     and f.state not in ['unavailable', 'unknown']
+                     and f.state != 'unavailable'
                      and t.state not in ['unavailable', 'unknown']
                      and f.state != t.state
                      and kind.startswith('button') and kind.endswith('_pressed')
@@ -506,7 +506,7 @@ actions:
     variables:
       helper_state: "{{ states(pause_helper) }}"
       helper_ok: >-
-        {{ helper_state | regex_match('^\d{4}-\d{2}-\d{2}$') }}
+        {{ helper_state | regex_match('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') }}
       paused: "{{ helper_ok and helper_state == now().strftime('%Y-%m-%d') }}"
       crit: >-
         {% set t_lim = temp_min %}
@@ -552,10 +552,6 @@ actions:
         {% elif use_time and time_start >= time_end %}time
         {% elif use_sun and (az_from % 360 == az_to % 360 or elev_min > elev_max) %}sun
         {% endif %}
-      door_open: >-
-        {% set ns = namespace(open=false) %}
-        {% for door in door_contacts %}{% if is_state(door, 'on') %}{% set ns.open = true %}{% endif %}{% endfor %}
-        {{ ns.open }}
       door_blocks: >-
         {% set ns = namespace(blocked=false) %}
         {% for door in door_contacts %}{% if not is_state(door, 'off') %}{% set ns.blocked = true %}{% endif %}{% endfor %}
@@ -649,42 +645,42 @@ actions:
   - alias: "Watch the drive: wait for the target, an open door or a press"
     wait_template: >-
       {% set hv = states(pause_helper) %}
-      {% set paused_now = (not (hv | regex_match('^\d{4}-\d{2}-\d{2}$'))) or hv == now().strftime('%Y-%m-%d') %}
-      {% set d = namespace(open=false) %}
-      {% for door in door_contacts %}{% if is_state(door, 'on') %}{% set d.open = true %}{% endif %}{% endfor %}
+      {% set paused_now = (not (hv | regex_match('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) or hv == now().strftime('%Y-%m-%d') %}
+      {% set d = namespace(blocked=false) %}
+      {% for door in door_contacts %}{% if not is_state(door, 'off') %}{% set d.blocked = true %}{% endif %}{% endfor %}
       {% set pos = state_attr(cover, 'current_position') %}
       {% set arrived = is_number(pos) and ((pos | float) - (shade | float)) | abs <= 5
          and states(cover) not in ['opening', 'closing'] %}
-      {{ paused_now or d.open or arrived }}
+      {{ paused_now or d.blocked or arrived }}
     timeout: 180
     continue_on_timeout: true
   - alias: "Look at the situation after the drive"
     variables:
       after: >-
         {% set hv = states(pause_helper) %}
-        {% set paused_now = (not (hv | regex_match('^\d{4}-\d{2}-\d{2}$'))) or hv == now().strftime('%Y-%m-%d') %}
-        {% set d = namespace(open=false) %}
-        {% for door in door_contacts %}{% if is_state(door, 'on') %}{% set d.open = true %}{% endif %}{% endfor %}
+        {% set paused_now = (not (hv | regex_match('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) or hv == now().strftime('%Y-%m-%d') %}
+        {% set d = namespace(blocked=false) %}
+        {% for door in door_contacts %}{% if not is_state(door, 'off') %}{% set d.blocked = true %}{% endif %}{% endfor %}
         {% set pos = state_attr(cover, 'current_position') %}
         {% set arrived = is_number(pos) and ((pos | float) - (shade | float)) | abs <= 5
            and states(cover) not in ['opening', 'closing'] %}
-        {{ {'paused': paused_now, 'door_open': d.open, 'arrived': arrived} }}
+        {{ {'paused': paused_now, 'door_blocked': d.blocked, 'arrived': arrived} }}
+  - alias: "Request a stop when a contact no longer reports closed"
+    if:
+      - condition: template
+        value_template: "{{ after.door_blocked and not after.arrived }}"
+    then:
+      - action: cover.stop_cover
+        target:
+          entity_id: !input cover
+        continue_on_error: true
+      - stop: "A contact no longer reported closed during the drive. Stop requested. The blind is not moved back."
   - alias: "Paused today: a press came during the drive"
     if:
       - condition: template
         value_template: "{{ after.paused }}"
     then:
       - stop: "Paused today: manual operation detected during the drive. Nothing else is moved."
-  - alias: "A door opened while closing: ask the blind to stop"
-    if:
-      - condition: template
-        value_template: "{{ after.door_open and not after.arrived }}"
-    then:
-      - action: cover.stop_cover
-        target:
-          entity_id: !input cover
-        continue_on_error: true
-      - stop: "A door contact opened while the blind was closing. Stop requested. The blind is not moved back."
 
   # ── 7. Shading is active: wait until it ends ───────────────────────────
   # One round: wait for a reason to end, wait for the confirmation time, look
@@ -696,7 +692,7 @@ actions:
         - alias: "Wait for a reason to end: press, end of the time window or conditions gone"
           wait_template: >-
             {% set hv = states(pause_helper) %}
-            {% set paused_now = (not (hv | regex_match('^\d{4}-\d{2}-\d{2}$'))) or hv == now().strftime('%Y-%m-%d') %}
+            {% set paused_now = (not (hv | regex_match('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) or hv == now().strftime('%Y-%m-%d') %}
             {% set t_lim = temp_min - temp_hyst %}
             {% set l_lim = lux_min * (1 - lux_hyst / 100) %}
             {% set hms = now().strftime('%H:%M:%S') %}
@@ -736,7 +732,7 @@ actions:
         - alias: "Wait: the conditions must stay gone for the waiting time"
           wait_template: >-
             {% set hv = states(pause_helper) %}
-            {% set paused_now = (not (hv | regex_match('^\d{4}-\d{2}-\d{2}$'))) or hv == now().strftime('%Y-%m-%d') %}
+            {% set paused_now = (not (hv | regex_match('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) or hv == now().strftime('%Y-%m-%d') %}
             {% set t_lim = temp_min - temp_hyst %}
             {% set l_lim = lux_min * (1 - lux_hyst / 100) %}
             {% set hms = now().strftime('%H:%M:%S') %}
@@ -779,7 +775,7 @@ actions:
           variables:
             now_state: >-
               {% set hv = states(pause_helper) %}
-              {% set paused_now = (not (hv | regex_match('^\d{4}-\d{2}-\d{2}$'))) or hv == now().strftime('%Y-%m-%d') %}
+              {% set paused_now = (not (hv | regex_match('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) or hv == now().strftime('%Y-%m-%d') %}
               {% set t_lim = temp_min - temp_hyst %}
               {% set l_lim = lux_min * (1 - lux_hyst / 100) %}
               {% set hms = now().strftime('%H:%M:%S') %}

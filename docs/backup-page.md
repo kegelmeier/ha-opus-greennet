@@ -13,6 +13,12 @@ German users, English for everyone else.
 
 ## Save the gateway
 
+Start with **Thorough backup** switched off. The optional scan generates extra
+radio traffic and can take several minutes. During an earlier experimental
+scan a gateway went offline and its uptime reset. The cause is unknown.
+If the gateway drops offline, wait for it to recover and check the log
+before considering another scan.
+
 **Back up gateway** only reads. It saves names, rooms, profiles, settings, link
 tables and device keys. **Thorough backup** also asks every actuator by radio,
 one after the other, and reads repeater modes and heating calendars. What an

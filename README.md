@@ -370,7 +370,7 @@ the [backup page](docs/backup-page.md) before you delete anything there.
 ## Documentation
 
 Looking for an automation you can import? Browse the
-[blueprints](docs/examples.md#blueprints) for rockers, window handles and water leak warnings.
+[blueprints](docs/examples.md#blueprints) for rockers, window handles, water leak warnings and sun shading.
 
 | Page | Contents |
 |------|----------|

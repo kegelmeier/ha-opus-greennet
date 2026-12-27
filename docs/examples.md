@@ -14,8 +14,8 @@ Bridge**). How each device type behaves is described in
 
 Five blueprints cover common automations. Import one with the button, then
 create an automation from it under **Settings → Automations & scenes →
-Blueprints**. The pickers list only the matching Opus GreenNet entities, so no
-entity IDs have to be typed. A blueprint is a copy: later changes in this
+Blueprints**. Use the pickers to choose entities. Sun shading also works with
+compatible devices from other integrations. A blueprint is a copy: later changes in this
 repository reach you through **Re-import blueprint** in Home Assistant, not
 through the Marketplace.
 
@@ -41,11 +41,14 @@ through the Marketplace.
   (never below 10 %, 30 % by default) while the chosen conditions all hold:
   time window, sun direction and height (taken from Home Assistant's
   `sun.sun`), outside temperature and outside brightness. At least one
-  condition must be on. An open door contact only stops further closing. A
+  condition must be on. Every selected door or window contact must report closed.
+  If a contact opens or becomes unknown or unavailable during automatic
+  closing, the automation requests a stop and skips the return trip.
+  The request cannot guarantee a physical stop or prevent a lockout. A
   press on the chosen rocker pauses the automation until the end of the day:
   no drive at midnight, no return drive, no recovery drive. After the
   conditions end, the blind goes back to its start position only if the
-  blueprint closed it and nobody moved it since. A blind that another
+  blueprint closed it and it is still at the shading position. A blind that another
   automation has already closed is never raised. A helper of type *Date* keeps
   the pause across restarts. Only presses on the wall switch count as manual
   operation, not moves from an app or dashboard. Any cover, sensor and rocker
