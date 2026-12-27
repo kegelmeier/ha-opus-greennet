@@ -110,6 +110,7 @@ from .const import (
     VALUE_UNKNOWN,
     log_eurid,
     log_text,
+    markdown_placeholders,
 )
 from .discovery import async_gateway_address
 from .enocean_device import DeviceProfile, EnOceanDevice, RemanSession
@@ -1541,10 +1542,9 @@ class OpusGreenNetCoordinator:
             is_fixable=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key=ISSUE_DEVICE_DELETED,
-            translation_placeholders={
-                "device_name": device.friendly_id,
-                "device_id": device_id,
-            },
+            translation_placeholders=markdown_placeholders(
+                device_name=device.friendly_id, device_id=device_id
+            ),
         )
         async_dispatcher_send(self.hass, f"{SIGNAL_AVAILABILITY_UPDATE}_{self.eag_id}")
 
@@ -1573,7 +1573,9 @@ class OpusGreenNetCoordinator:
             is_fixable=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key=ISSUE_DEVICE_MISSING,
-            translation_placeholders={"device_name": name, "device_id": device_id},
+            translation_placeholders=markdown_placeholders(
+                device_name=name, device_id=device_id
+            ),
         )
 
     @callback
@@ -1613,10 +1615,10 @@ class OpusGreenNetCoordinator:
             is_fixable=True,
             severity=ir.IssueSeverity.WARNING,
             translation_key=ISSUE_NEW_DEVICE,
-            translation_placeholders={
-                "device_id": device_id,
-                "name": protocol.metadata_text(data.get("friendlyId")) or device_id,
-            },
+            translation_placeholders=markdown_placeholders(
+                device_id=device_id,
+                name=protocol.metadata_text(data.get("friendlyId")) or device_id,
+            ),
         )
 
     @callback
@@ -3216,6 +3218,7 @@ class OpusGreenNetCoordinator:
                 lambda: self.client.async_put(path, config, timeout=RECOM_TIMEOUT),
                 priority=PRIORITY_QUERY,
                 kind="configuration_write",
+                before_send=lambda: self._require_write_access(device_id),
                 values=_journal_values(configuration.get("parameters")),
             )
         finally:
@@ -3706,6 +3709,7 @@ class OpusGreenNetCoordinator:
                     lambda: self.client.async_put(path, body, timeout=RECOM_TIMEOUT),
                     priority=PRIORITY_QUERY,
                     kind="repeater_state_write",
+                    before_send=lambda: self._require_write_access(device_id),
                     values={KEY_REPEATER_STATE: option},
                 )
             except HomeAssistantError as err:

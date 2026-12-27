@@ -9,6 +9,9 @@ why, while registry entries, unique IDs and entity IDs stay. Only the existing
 
 from __future__ import annotations
 
+import json
+import re
+from pathlib import Path
 from time import monotonic
 from typing import Any
 from unittest.mock import patch
@@ -21,7 +24,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 
 from custom_components.opus_greennet import async_remove_config_entry_device
-from custom_components.opus_greennet.const import DOMAIN
+from custom_components.opus_greennet.const import DOMAIN, markdown_placeholders
 from custom_components.opus_greennet.coordinator import (
     ISSUE_DEVICE_DELETED,
     ISSUE_DEVICE_MISSING,
@@ -101,10 +104,9 @@ async def test_deleted_device_becomes_unavailable_and_keeps_registry(
     issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID)
     assert issue is not None
     assert issue.translation_key == ISSUE_DEVICE_DELETED
-    assert issue.translation_placeholders == {
-        "device_name": f"Device {SWITCH}",
-        "device_id": SWITCH,
-    }
+    assert issue.translation_placeholders == markdown_placeholders(
+        device_name=f"Device {SWITCH}", device_id=SWITCH
+    )
     assert not issue.is_persistent
 
 
@@ -227,10 +229,9 @@ async def test_registered_device_missing_at_start_gets_a_notice(
     issue = issues.async_get_issue(DOMAIN, ISSUE_ID)
     assert issue is not None
     assert issue.translation_key == ISSUE_DEVICE_MISSING
-    assert issue.translation_placeholders == {
-        "device_name": f"Device {SWITCH}",
-        "device_id": SWITCH,
-    }
+    assert issue.translation_placeholders == markdown_placeholders(
+        device_name=f"Device {SWITCH}", device_id=SWITCH
+    )
     assert not issue.is_fixable
     assert not issue.is_persistent
     # Nothing is removed, and listed devices get no notice.
@@ -267,3 +268,36 @@ async def test_missing_device_can_be_deleted_in_home_assistant(
 
     assert issues.async_get_issue(DOMAIN, ISSUE_ID) is None
     assert not [issue_id for (domain, issue_id) in issues.issues if domain == DOMAIN]
+
+
+async def test_a_name_is_no_markdown_in_the_notice(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """A name from the gateway adds no link or picture to a description."""
+    entry = await setup_bridge(hass, gateway)
+    name = "[Open](https://example.org) ![x](https://example.org/x.png)"
+    entry.runtime_data.coordinator.async_flag_missing_device("0011EEEE", name)
+    [issue] = ir.async_get(hass).issues.values()
+    placeholders = issue.translation_placeholders
+    assert placeholders is not None
+    # Titles are plain text and keep the name.
+    assert placeholders["device_name"] == name
+    assert placeholders["device_name_markdown"].startswith(r"\[Open\]\(https\:")
+
+
+def test_descriptions_take_only_escaped_names() -> None:
+    folder = Path(__file__).resolve().parents[1] / "custom_components/opus_greennet"
+    for file in ("strings.json", "translations/en.json", "translations/de.json"):
+        issues = json.loads((folder / file).read_text(encoding="utf-8"))["issues"]
+        for key in (
+            "device_deleted_on_gateway",
+            "device_missing_on_gateway",
+            "new_device",
+            "remove_device",
+        ):
+            steps = issues[key].get("fix_flow", {}).get("step", {}).values()
+            for text in (
+                issues[key].get("description", ""),
+                *(step["description"] for step in steps),
+            ):
+                assert not re.search(r"\{(device_name|name|device_id)\}", text), file

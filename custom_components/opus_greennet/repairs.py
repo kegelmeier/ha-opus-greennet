@@ -38,6 +38,8 @@ from .const import (
     ISSUE_DATA_CONFIG_ENTRY_ID,
     ISSUE_DATA_DEVICE_ID,
     ISSUE_NEW_DEVICE,
+    markdown_placeholders,
+    markdown_text,
 )
 from .write_access import setting_writes_allowed
 
@@ -104,7 +106,7 @@ class AdoptDeviceRepairFlow(RepairsFlow):
                             if _refused(err)
                             else "adoption_outcome_unknown"
                         ),
-                        description_placeholders={"error": str(err)},
+                        description_placeholders={"error": markdown_text(err)},
                     )
                 return self.async_create_entry(data={})
         return self.async_show_form(
@@ -118,7 +120,7 @@ class AdoptDeviceRepairFlow(RepairsFlow):
         found = ir.async_get(self.hass).async_get_issue(DOMAIN, self.issue_id)
         if found is not None and found.translation_placeholders:
             return dict(found.translation_placeholders)
-        return {"device_id": self._device_id, "name": self._device_id}
+        return markdown_placeholders(device_id=self._device_id, name=self._device_id)
 
     def _suggested_name(self) -> str:
         name = self._placeholders().get("name", "")
@@ -149,7 +151,7 @@ def async_offer_gateway_removal(
         is_fixable=True,
         severity=ir.IssueSeverity.WARNING,
         translation_key=ISSUE_REMOVE_DEVICE,
-        translation_placeholders={"device_id": device_id, "name": name},
+        translation_placeholders=markdown_placeholders(device_id=device_id, name=name),
     )
 
 
@@ -191,7 +193,9 @@ class RemoveDeviceRepairFlow(RepairsFlow):
                 {vol.Required(CONF_CONFIRM_DELETE, default=False): bool}
             ),
             errors={CONF_CONFIRM_DELETE: "confirmation_required"} if missing else {},
-            description_placeholders={"device_id": self._device_id, "name": self._name},
+            description_placeholders=markdown_placeholders(
+                device_id=self._device_id, name=self._name
+            ),
         )
 
     async def _async_delete(self, *, force: bool) -> RepairsFlowResult:
@@ -216,7 +220,7 @@ class RemoveDeviceRepairFlow(RepairsFlow):
             # may have reached the gateway: check its device list first.
             return self.async_abort(
                 reason="removal_failed" if _refused(err) else "removal_outcome_unknown",
-                description_placeholders={"error": str(err)},
+                description_placeholders={"error": markdown_text(err)},
             )
         return self.async_create_entry(data={})
 
