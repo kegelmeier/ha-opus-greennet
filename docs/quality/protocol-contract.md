@@ -227,6 +227,9 @@ pretty-printed JSON documents back to back without delimiters
   queue. **[Code][Test]**
 - A queued background status check is dropped before sending if feedback or a
   newer command made it unnecessary (`superseded`). **[Code][Test]**
+- A rejected repeat of an accepted blind movement preserves the original
+  status checks. Rejecting a command on another channel also leaves those
+  checks intact. **[Code][Test]**
 - A delayed status check whose timer fires while the previous check of the
   same channel is in flight is sent after that one; it is not lost.
   **[Code][Test]**

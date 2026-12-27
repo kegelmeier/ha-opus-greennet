@@ -2916,7 +2916,11 @@ class OpusGreenNetCoordinator:
                     device.last_command_error = (
                         err.translation_placeholders or {}
                     ).get("reason") or "rejected"
-                    self._cancel_reconciliation_queries(device_id)
+                    # A rejected cover command can repeat an accepted move.
+                    # The exception handler below cleans up only moves this
+                    # request started. Keep checks for earlier moves intact.
+                    if device.entity_type != "cover" or is_query:
+                        self._cancel_reconciliation_queries(device_id)
                     self._dispatch_state(device)
                 elif err.translation_key == "request_timeout":
                     # A missing acknowledgement only fails this entity action.
