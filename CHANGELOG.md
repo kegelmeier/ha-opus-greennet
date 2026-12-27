@@ -2,6 +2,37 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.1] - Unreleased
+
+This update fixes missed sensor readings, blind movement tracking and unwanted automation triggers after a gateway reconnect. Thanks to @shuette42 for all five fixes and their regression tests.
+
+### Requirement
+- **Home Assistant 2026.11.0 or newer.** Update Opus GreenNet Bridge through **Settings → Marketplace** and restart Home Assistant.
+
+### Before you update
+- **Re-import the affected blueprints** under **Settings → Automations & scenes → Blueprints**. Choose **Re-import blueprint** for the rocker light, window handle notification and window handle blind automations you use. Marketplace updates do not replace imported copies. Check for local edits before re-importing.
+- **Verification.** These fixes were tested with simulated devices. Physical gateway and actuator testing is still pending.
+
+### Added
+- **Regression tests** cover native JSON sensor values, overlapping blind commands, device removal during setup, cancelled lock requests and gateway reconnects.
+
+### Changed
+- **Window handle automations** now wait for a change from a known position. A handle returning from `unknown` or `unavailable` to an open or tilted position no longer triggers a notification or opens a blind.
+
+### Fixed
+- **Sensor readings.** Profiles that use true/false flags now accept native JSON booleans as well as strings. This affects readings such as leak detection, power failure and motion. ([#252](https://github.com/kegelmeier/ha-opus-greennet/pull/252))
+- **Blind movement.** If a repeated command fails or is deferred, Home Assistant keeps tracking the accepted movement. A rejected repeat or a rejection on another channel leaves the original status checks scheduled. A reference run to the same target now accounts for the trip to the end stop. ([#253](https://github.com/kegelmeier/ha-opus-greennet/pull/253))
+- **Device discovery and setup.** A late gateway reply can no longer bring back a removed device or overwrite newer discovery data. Unloading the integration during the inventory check stops the pending add-device request. ([#254](https://github.com/kegelmeier/ha-opus-greennet/pull/254))
+- **AutoLock handles.** Cancelling a request during the ten-second wait clears the pending locking or unlocking state. ([#255](https://github.com/kegelmeier/ha-opus-greennet/pull/255))
+- **Blueprints.** A gateway reconnect no longer replays a rocker press. The window handle blueprint skips blinds that are unavailable or already opening. ([#256](https://github.com/kegelmeier/ha-opus-greennet/pull/256))
+
+### Known limitations
+- **Changes during an outage** cannot reliably be distinguished from restored window handle states. If a window opened while the gateway was offline, the first restored reading alone will not trigger the updated window handle blueprints.
+
+### Unchanged
+- **Water leak warnings** can still trigger when the gateway reconnects and reports a leak. The rocker blueprint still accepts the first real button press from an unknown state.
+- **Existing entity IDs and settings** are preserved. No gateway reconfiguration is required.
+
 ## [1.3.0] - 2026-12-27
 
 This release adds on-demand status checks, better position estimates for blinds and optional gateway device management. It also improves WebUI 2026 logins and recovery from missed radio reports. Thanks to @fubu2k and @shuette42 for the code and hardware tests, @nlsrchtr and @haxx-voyager for testing migration and reconnects, and @DC-KZaiser for the official gateway documentation.
