@@ -96,6 +96,21 @@ async def test_failed_request_ends_settling() -> None:
     assert entity.is_locked is None
 
 
+async def test_cancelled_request_during_settle_clears_settling() -> None:
+    entity, coordinator, _ = _lock()
+    with patch(f"{LOCK_MODULE}.LOCK_SETTLE_SECONDS", 10.0):
+        task = asyncio.create_task(entity.async_lock())
+        await asyncio.sleep(0)
+        assert entity.is_locking is True
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert entity.is_locking is False
+    assert entity.is_unlocking is False
+    assert entity.async_write_ha_state.call_count == 2
+    coordinator.async_set_handle_unlock.assert_not_awaited()
+
+
 def test_lock_follows_the_answer_not_the_bolt() -> None:
     entity, _, device = _lock()
     assert entity.extra_state_attributes is None
