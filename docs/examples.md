@@ -62,6 +62,10 @@ automation:
     triggers:
       - trigger: state
         entity_id: event.hallway_rocker
+        not_from: "unavailable"
+        not_to:
+          - "unavailable"
+          - "unknown"
     conditions:
       - condition: template
         value_template: >-
@@ -145,6 +149,9 @@ automation:
       - trigger: state
         entity_id: sensor.living_room_window_handle_position
         to: tilted
+        not_from:
+          - "unavailable"
+          - "unknown"
         for: "00:30:00"
     actions:
       - action: notify.notify

@@ -152,6 +152,35 @@ async def test_rocker_button_toggles_the_light_on_every_press(
     # The same button pressed again is its own event.
     await fire("buttonAI_pressed", "2026-11-05T10:00:03.000+00:00")
     assert len(calls) == 2
+    # Returning from a gateway outage restores the old timestamp without firing.
+    hass.states.async_set("event.hall_rocker", "unavailable")
+    await hass.async_block_till_done()
+    await fire("buttonAI_pressed", "2026-11-05T10:00:03.000+00:00")
+    assert len(calls) == 2
+
+
+async def test_rocker_button_fires_on_first_press_from_unknown(
+    hass: HomeAssistant,
+) -> None:
+    calls = _record(hass, "light", "toggle")
+    hass.states.async_set("event.hall_rocker", "unknown")
+    await _use(
+        hass,
+        "button_to_light.yaml",
+        {
+            "button_event": "event.hall_rocker",
+            "button": "buttonAI",
+            "light_target": {"entity_id": "light.hall"},
+            "light_action": "toggle",
+        },
+    )
+    hass.states.async_set(
+        "event.hall_rocker",
+        "2026-11-05T10:00:00.000+00:00",
+        {"event_type": "buttonAI_pressed"},
+    )
+    await hass.async_block_till_done()
+    assert len(calls) == 1
 
 
 async def test_rocker_button_can_switch_on_instead_of_toggling(
@@ -207,6 +236,13 @@ async def test_tilted_window_handle_sends_the_notification(
     assert len(messages) == 1
     assert messages[0].data["title"] == "Window"
 
+    # Returning to tilted after a gateway outage does not send a second alert.
+    hass.states.async_set("sensor.window_handle_position", "unavailable")
+    await hass.async_block_till_done()
+    hass.states.async_set("sensor.window_handle_position", "tilted")
+    await hass.async_block_till_done()
+    assert len(messages) == 1
+
 
 async def test_opened_window_handle_moves_only_blinds_that_are_not_fully_open(
     hass: HomeAssistant,
@@ -216,20 +252,33 @@ async def test_opened_window_handle_moves_only_blinds_that_are_not_fully_open(
     hass.states.async_set("cover.closed_blind", "closed", {"current_position": 0})
     hass.states.async_set("cover.half_blind", "open", {"current_position": 40})
     hass.states.async_set("cover.open_blind", "open", {"current_position": 100})
+    hass.states.async_set("cover.opening_blind", "opening", {"current_position": 30})
+    hass.states.async_set("cover.offline_blind", "unavailable")
     await _use(
         hass,
         "window_handle_blind_up.yaml",
         {
             "handle_sensor": "sensor.window_handle_position",
             "handle_states": ["open", "tilted"],
-            "blinds": ["cover.closed_blind", "cover.half_blind", "cover.open_blind"],
+            "blinds": [
+                "cover.closed_blind",
+                "cover.half_blind",
+                "cover.open_blind",
+                "cover.opening_blind",
+                "cover.offline_blind",
+            ],
         },
     )
 
+    # Returning from a gateway outage does not open blinds.
     hass.states.async_set("sensor.window_handle_position", "unavailable")
+    await hass.async_block_till_done()
+    hass.states.async_set("sensor.window_handle_position", "tilted")
     await hass.async_block_till_done()
     assert not opened
 
+    hass.states.async_set("sensor.window_handle_position", "closed")
+    await hass.async_block_till_done()
     hass.states.async_set("sensor.window_handle_position", "tilted")
     await hass.async_block_till_done()
     assert [call.data["entity_id"] for call in opened] == [
