@@ -174,9 +174,9 @@ Commands sent by another controller (HomeKit, the gateway's own logic) also
 appear on the event stream. They are shown immediately and verified the same
 way.
 
-If a `switch` command goes 30 seconds without a usable report for its channel,
-Home Assistant restores the last reported state and the integration logs a
-warning. A channel with no previous report returns to `unknown`. A later
+If a `switch` or `dimValue` command goes 30 seconds without a usable report for
+its channel, Home Assistant restores the last reported state and the integration
+logs a warning. A channel with no previous report returns to `unknown`. A later
 report updates the state as usual.
 
 The same applies to a blind position: without a position report Home Assistant

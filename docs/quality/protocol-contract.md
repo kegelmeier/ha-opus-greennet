@@ -317,6 +317,12 @@ functions are dropped and no channel is created. **[Code][Test]**
   travel estimate, 120 s after the command without a movement time or after
   an acknowledged Stop). `unknown`
   changes neither the position nor its origin. **[Code][Test]**
+- Unconfirmed `dimValue` estimates (from entity commands or foreign `to`
+  telegrams) expire 30 s after the command, restoring the last reported
+  brightness and on/off state and logging a warning; valid `dimValue` feedback
+  on the channel confirms the command and cancels the expiry timer, and a
+  gateway outage or device removal clears the estimate without sending
+  anything. **[Code][Test]**
 
 ## 8. Entity inventory and identities (A5, unchanged)
 

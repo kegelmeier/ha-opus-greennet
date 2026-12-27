@@ -762,6 +762,155 @@ async def test_gateway_outage_clears_the_switch_estimate(coord, timers, dispatch
     assert all(cancel.called for _, _, cancel in timers)
 
 
+@pytest.mark.parametrize(
+    ("initial_brightness", "initial_on"),
+    [(40, True), (None, None)],
+)
+async def test_unconfirmed_dimmer_estimate_expires(
+    coord, radio, timers, dispatched, initial_brightness, initial_on, caplog
+):
+    device = add_device(
+        coord,
+        "D2-01-03",
+        {0: {"brightness": initial_brightness, "is_on": initial_on}},
+    )
+    entity = add_entity(coord, dispatched, OpusGreenNetLight)
+
+    await entity.async_turn_on(brightness=204)
+    assert entity.is_on is True
+    assert device.channels[0].brightness == 80
+
+    assert [delay for delay, _, _ in timers] == [5, 20, 30]
+    await fire_timer(coord, timers[0])
+    radio.response = {"header": {"httpStatus": 504}}
+    await fire_timer(coord, timers[1])
+    assert device.channels[0].brightness == 80
+    await fire_timer(coord, timers[2])
+
+    assert device.channels[0].brightness is initial_brightness
+    assert device.channels[0].is_on is initial_on
+    assert entity.is_on is initial_on
+    assert entity.async_write_ha_state.call_count == 3
+    assert "OPUS device DEV1 channel 0 did not confirm its dimmer state" in caplog.text
+    feedback(coord, [{"key": "dimValue", "value": 80}])
+    assert device.channels[0].brightness == 80
+    assert entity.is_on is True
+
+
+async def test_repeated_dim_command_restarts_its_timeout(coord, timers, dispatched):
+    device = add_device(coord, "D2-01-03", {0: {"brightness": 20, "is_on": True}})
+    entity = add_entity(coord, dispatched, OpusGreenNetLight)
+
+    await entity.async_turn_on(brightness=153)
+    _, old_expiry, cancel = timers[-1]
+    await entity.async_turn_on(brightness=255)
+
+    assert cancel.called
+    old_expiry(None)
+    assert device.channels[0].brightness == 100
+    await fire_timer(coord, timers[-1])
+    assert device.channels[0].brightness == 20
+    assert device.channels[0].is_on is True
+
+
+async def test_dimmer_feedback_cancels_only_its_own_timeout(coord, timers, dispatched):
+    device = add_device(
+        coord,
+        "D2-01-12",
+        {
+            0: {"brightness": 10, "is_on": True},
+            1: {"brightness": 10, "is_on": True},
+        },
+    )
+    first = add_entity(coord, dispatched, OpusGreenNetLight, 0)
+    second = add_entity(coord, dispatched, OpusGreenNetLight, 1)
+
+    await first.async_turn_on(brightness=255)
+    first_expiry = timers[-1]
+    await second.async_turn_on(brightness=255)
+    second_expiry = timers[-1]
+    feedback(coord, [{"key": "dimValue", "value": 100, "channel": 1}])
+
+    assert second_expiry[2].called
+    await fire_timer(coord, first_expiry)
+    assert device.channels[0].brightness == 10
+    assert device.channels[1].brightness == 100
+
+
+async def test_dimmer_expiry_keeps_a_status_check_that_waits_for_the_radio(
+    coord, radio, timers, dispatched
+):
+    """The queued check can still correct the restored dimmer state."""
+    device = add_device(coord, "D2-01-03", {0: {"brightness": 0, "is_on": False}})
+    entity = add_entity(coord, dispatched, OpusGreenNetLight)
+    await entity.async_turn_on(brightness=255)
+    first, second, expiry = timers
+    radio.auto_respond = False
+    blocker = asyncio.create_task(coord.async_query_device_status("DEV1", 1))
+    await radio.wait_sent(2)
+    first[1](None)
+    second[1](None)
+    expiry[1](None)
+    assert device.channels[0].brightness == 0
+    assert entity.is_on is False
+    radio.auto_respond = True
+    radio.respond()
+    await blocker
+    await asyncio.gather(*coord._tasks)
+
+    feedback(coord, [{"key": "dimValue", "value": 100}])
+    assert device.channels[0].brightness == 100
+    assert entity.is_on is True
+    assert ("DEV1", 0) not in coord._pending_reconciliation_fields
+
+
+async def test_gateway_outage_and_device_removal_clear_dimmer_estimate(
+    coord, timers, dispatched
+):
+    device = add_device(coord, "D2-01-03", {0: {"brightness": 25, "is_on": True}})
+    entity = add_entity(coord, dispatched, OpusGreenNetLight)
+    await entity.async_turn_on(brightness=255)
+
+    coord._set_gateway_available(False)
+    assert device.channels[0].brightness == 25
+    assert all(cancel.called for _, _, cancel in timers)
+
+    coord._set_gateway_available(True)
+    timers.clear()
+    await entity.async_turn_on(brightness=255)
+    coord.async_forget_device("DEV1")
+    assert all(cancel.called for _, _, cancel in timers)
+
+
+async def test_foreign_dimmer_command_estimate_expires(coord, timers, dispatched):
+    device = add_device(coord, "D2-01-03", {0: {"brightness": 0, "is_on": False}})
+    add_entity(coord, dispatched, OpusGreenNetLight)
+
+    coord._handle_telegram(
+        telegram("DEV1", [{"key": "dimValue", "value": 75}], direction="to")["telegram"]
+    )
+    assert device.channels[0].brightness == 75
+    assert device.channels[0].is_on is True
+
+    await fire_timer(coord, timers[-1])
+    assert device.channels[0].brightness == 0
+    assert device.channels[0].is_on is False
+
+
+def test_expire_dim_estimate_handles_missing_and_replaced_channel():
+    device = EnOceanDevice("DEV1", "Dimmer", [{"eep": "D2-01-03"}])
+    assert device.expire_dim_estimate(0) is False
+    channel = device.get_or_create_channel(0)
+    channel.brightness = 10
+    channel.is_on = True
+    snapshot = device.snapshot_channel_state(0)
+    assert device.apply_dim_estimate(snapshot, 80) is True
+    # Replacing the channel object invalidates the stored estimate.
+    device.channels[0] = EnOceanChannel(channel_id=0, brightness=50, is_on=True)
+    assert device.expire_dim_estimate(0) is False
+    assert device.channels[0].brightness == 50
+
+
 async def test_cover_travel_estimate_suppresses_target_assignment(
     coord, radio, timers, dispatched, monkeypatch
 ):
