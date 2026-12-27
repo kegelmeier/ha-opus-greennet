@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.1] - Unreleased
+
+### Security fixes
+
+- Home Assistant now checks that the user calling `opus_greennet.set_cover_position` has permission to control the blind. This also applies when a user starts a script or uses a dashboard. Administrators and automations running without a user keep their existing access.
+- Turning off device settings write access now blocks configuration and repeater changes still waiting in the radio queue.
+
+Thanks to @fubu2k for [#246](https://github.com/kegelmeier/ha-opus-greennet/pull/246). This patch brings the applicable fixes to the 1.2 series.
+
+Requires Home Assistant 2026.11.0 or newer. Restart Home Assistant after updating.
+
 ## [1.2.0] - 2026-12-14
 
 This release adds on-demand settings reads, routing and repeater controls, and radio diagnostics. It also brings thermostat and dimmer support, blind controls, and fixes for credential handling and unconfirmed switch commands. Thanks to @fubu2k, @florian-hartung, and the beta testers.

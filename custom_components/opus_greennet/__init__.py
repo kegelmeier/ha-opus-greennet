@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from typing import Any
 
 import probatio as vol
+from homeassistant.auth.permissions.const import CAT_ENTITIES, POLICY_CONTROL
+from homeassistant.components.cover.const import DOMAIN as COVER_DOMAIN
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
@@ -25,6 +27,8 @@ from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
     ServiceValidationError,
+    Unauthorized,
+    UnknownUser,
 )
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
@@ -216,6 +220,50 @@ def _validate_service_device(
             translation_domain=DOMAIN,
             translation_key="device_not_found",
             translation_placeholders={"device_id": device_id},
+        )
+
+
+async def _async_require_control(
+    hass: HomeAssistant,
+    call: ServiceCall,
+    coordinator: OpusGreenNetCoordinator,
+    cover_unique_id: str | None = None,
+) -> None:
+    """Refuse a user who may not control the entities an action works on.
+
+    Actions that name a device bypass the check Home Assistant makes for
+    entities. Automations have no user and may do everything. Without
+    ``cover_unique_id`` any entity of the device will do.
+    """
+    if (user_id := call.context.user_id) is None:
+        return
+    if (user := await hass.auth.async_get_user(user_id)) is None:
+        raise UnknownUser(
+            context=call.context, permission=POLICY_CONTROL, user_id=user_id
+        )
+    if user.is_admin:
+        return
+    prefix = f"{coordinator.eag_id}_{call.data[ATTR_DEVICE_ID]}"
+    registry = er.async_get(hass)
+    entities = [
+        entity
+        for entity in registry.entities.values()
+        if entity.platform == DOMAIN
+        and (
+            entity.unique_id == prefix or entity.unique_id.startswith(f"{prefix}_")
+            if cover_unique_id is None
+            else entity.domain == COVER_DOMAIN and entity.unique_id == cover_unique_id
+        )
+    ]
+    if not any(
+        user.permissions.check_entity(entity.entity_id, POLICY_CONTROL)
+        for entity in entities
+    ):
+        raise Unauthorized(
+            context=call.context,
+            permission=POLICY_CONTROL,
+            user_id=user_id,
+            perm_category=CAT_ENTITIES,
         )
 
 
@@ -558,6 +606,14 @@ def _register_services(hass: HomeAssistant) -> None:
                 translation_key="cover_angle_not_supported",
                 translation_placeholders={"device_id": device_id},
             )
+        unique_id = None
+        # A blind with a profile the cover platform does not know has only
+        # other entities, for example buttons.
+        if device.entity_type == COVER_DOMAIN:
+            unique_id = f"{coordinator.eag_id}_{device_id}"
+            if device.channel_count > 1:
+                unique_id = f"{unique_id}_ch{channel}"
+        await _async_require_control(hass, call, coordinator, unique_id)
         # Home Assistant position (100 = open) -> OPUS position (0 = open).
         await coordinator.async_set_cover_position(
             device_id,

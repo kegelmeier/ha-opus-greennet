@@ -2587,6 +2587,7 @@ class OpusGreenNetCoordinator:
                 lambda: self.client.async_put(path, config, timeout=RECOM_TIMEOUT),
                 priority=PRIORITY_QUERY,
                 kind="configuration_write",
+                before_send=lambda: self._require_write_access(device_id),
                 values=_journal_values(configuration.get("parameters")),
             )
         finally:
@@ -2986,6 +2987,7 @@ class OpusGreenNetCoordinator:
                     lambda: self.client.async_put(path, body, timeout=RECOM_TIMEOUT),
                     priority=PRIORITY_QUERY,
                     kind="repeater_state_write",
+                    before_send=lambda: self._require_write_access(device_id),
                     values={KEY_REPEATER_STATE: option},
                 )
             except HomeAssistantError as err:
