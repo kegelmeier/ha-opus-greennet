@@ -4,30 +4,43 @@ All notable changes to this project will be documented in this file.
 
 ## [1.3.0] - 2026-12-27
 
-1.3.0 adds on-demand status checks, better blind position estimates and optional gateway device management. The integration code is unchanged from beta 8.
+This release adds on-demand status checks, better position estimates for blinds and optional gateway device management. It also improves WebUI 2026 logins and recovery from missed radio reports. Thanks to @fubu2k and @shuette42 for the code and hardware tests, @nlsrchtr and @haxx-voyager for testing migration and reconnects, and @DC-KZaiser for the official gateway documentation.
+
+### Requirement
+- **Home Assistant 2026.11.0 or newer.** Install or update Opus GreenNet Bridge through **Settings → Marketplace**, then restart Home Assistant.
 
 ### Before you update
+- **Removing a device in Home Assistant is still local.** With write access enabled, a separate notice under **Settings → System → Repairs** offers to delete it on the gateway. Ignore the notice to keep it. **Deleting a host on the gateway permanently deletes its associated devices, settings, states and calendars.** A Home Assistant backup cannot restore them on the gateway.
+- **Device settings write access starts off for new installations.** Enable it under **Settings → Devices & services → Opus GreenNet Bridge → Configure** only if you want to change device settings or manage devices on the gateway. Ordinary commands and status queries work with it off.
+- **Switching to WebUI 2026.** [Reconfigure the existing gateway](https://github.com/kegelmeier/ha-opus-greennet/blob/v1.3.0/docs/upgrading.md#switching-to-webui-2026) with port 443 and your web interface credentials. For an existing HTTP connection, the password field now starts empty. If you stay on HTTP, re-enter your API password when prompted.
+- **Tested on hardware.** @shuette42 [stopped two Becker D2-05-02 blinds halfway in both directions](https://github.com/kegelmeier/ha-opus-greennet/issues/187#issuecomment-8117775298) on beta 8. All four stops showed the estimated position immediately, without jumping back. Learn mode was also started and stopped on firmware 1.21.30.
 
-- Requires **Home Assistant 2026.11.0 or newer**. Update Opus GreenNet Bridge in **Settings → Marketplace** and restart Home Assistant.
-- Removing a device in Home Assistant still removes it locally. With write access enabled, **Settings → System → Repairs** offers a separate option to delete it on the gateway. **Deleting a host can permanently remove all associated devices, settings, states and calendars.** A Home Assistant backup cannot restore them on the gateway.
-- If you switch to WebUI 2026, [reconfigure your existing gateway](https://github.com/kegelmeier/ha-opus-greennet/blob/v1.3.0/docs/upgrading.md#switching-to-webui-2026) with port 443 and your web interface credentials. For existing HTTP connections, the password field now starts empty when you reconfigure.
+### Added
+- **Request a status update** with `opus_greennet.query_device_status`, for example after using a wall switch. Select the output channel and gateway if needed. The device’s reply updates the entity. (#187)
+- **Travel time (Home Assistant)** is an optional number on each supported blind, disabled by default. If the gateway supplies no travel time, enter the longer of opening and closing times in seconds. Set it to `0` to clear it. This value stays in Home Assistant and needs no gateway write access. (@fubu2k, #243)
+- **Gateway device management.** On firmware 1.21 or newer, start or stop learn mode from the gateway’s device page. On WebUI 2026, use **Add device** with the text from the device’s QR code. You can also name and take over a discovered device through **Repairs**. The integration checks the gateway inventory before sending a label and does not store it. (@fubu2k)
+- **Read-only diagnostics.** The optional **Transmit modes** sensor shows the modes reported for each function and is disabled by default. On firmware 2.1.002 or newer, administrators can request link table capacity and measurement corrections with `opus_greennet.get_device_link_table_capacity` and `opus_greennet.get_device_measurement_corrections`. (@fubu2k, #227, #229)
 
-### Blinds, lights and switches
+### Changed
+- **Blind feedback.** With a known travel time, Home Assistant waits until after the expected end of travel before requesting the position. This lets the motor report its actual run time. A travel time reported by the gateway takes priority over the local value.
+- **Missing devices.** If the gateway no longer lists a registered device at startup, Home Assistant shows a Repairs notice and keeps the device registered. When it returns, fresh readings are applied before it becomes available. (#235, #239)
+- **Permissions.** A status query requires permission to control an entity of the device. If a restricted user cannot run a dashboard action or script, check their device permissions. The blind control and queued write checks from 1.2.1 remain in place. (@fubu2k, #246)
+- **Discovery.** Confirm a newly discovered address before Home Assistant sends an older gateway’s credentials. Manual setup stops if the HTTPS check is inconclusive. (#228)
 
-- Use `opus_greennet.query_device_status` to request an actuator’s current state, for example after using a wall switch. The entity updates when the device replies.
-- If your gateway provides no travel time, enable **Travel time (Home Assistant)** on the blind’s device page and enter the longer of its opening and closing times in seconds. This local setting improves movement and stop estimates. It also delays the first status check until after the expected end of travel.
-- Home Assistant drops unconfirmed blind, switch and dimmer estimates and uses the last reported state when available. It never repeats a movement or switching command automatically.
+### Fixed
+- **Stopping a blind** with a known starting position and travel time shows the estimated stop position until the motor replies. If a blind never confirms its position, Home Assistant drops the estimate 30 seconds after the expected end of travel, or after 120 seconds without a travel time. (@fubu2k, #232, #244)
+- **Dimmer and switch feedback.** Unconfirmed dimmer estimates expire after 30 seconds. Home Assistant keeps newer on/off reports and returns to the last reported brightness, or `unknown` if none exists. Queued switch checks survive an expired estimate. Commands from other controllers are less likely to be mistaken for echoes. (@fubu2k, #233, @shuette42, #248, #249)
+- **Gateway connections.** The event stream now requests unchanged readings so a device can correct a missed command. TCP keepalive detects silent disconnects sooner on supported systems. A delayed authentication error no longer discards a renewed WebUI login. (@fubu2k, #240, #241, @shuette42, #247)
+- **Repairs notices** display gateway text without interpreting embedded links or images. (@fubu2k, #246)
 
-### Gateway and permissions
+### Known limitations
+- A missed blind command takes longer to detect with travel time configured. For a full run of 23.1 seconds, the first check runs after about 40 seconds instead of five. A restored position can be stale if the blind moved without reporting back.
+- Taking over a discovered device through Repairs, reading link table capacity and reading measurement corrections still need hardware verification on firmware 2.1.002 or newer.
+- On firmware 2.1.002, @haxx-voyager [reported that ViNET and Settings read became unknown after a gateway restart](https://github.com/kegelmeier/ha-opus-greennet/issues/202#issuecomment-8064882605). **Read settings** restored the displayed values on that installation.
 
-- With write access enabled, you can start learn mode, add devices using an IoT label on WebUI 2026 and adopt discovered devices through Repairs. Adoption still needs hardware verification.
-- The event stream can receive unchanged reports and detect dropped connections sooner. WebUI 2026 keeps a renewed login when a delayed request fails with the old credentials.
-- New diagnostics include transmit modes and, on firmware 2.1.002 or newer, on-demand reads of link table capacity and measurement corrections.
-- Status queries require device control permissions. This release retains the 1.2.1 checks for blind control and queued writes.
-
-### Contributors
-
-Thanks to @fubu2k for gateway support, device management and reliability fixes, and to @shuette42 for the login, command and dimmer fixes and [testing both Becker blinds](https://github.com/kegelmeier/ha-opus-greennet/issues/187#issuecomment-8117775298). Thanks to @nlsrchtr and @haxx-voyager for testing WebUI migration, HTTPS and reconnects, and to @DC-KZaiser for the official gateway documentation and rollout guidance.
+### Unchanged
+- The integration never automatically repeats a movement or switching command when feedback is missing.
+- If you ran beta 8, the integration files are identical apart from the version in the manifest.
 
 ## [1.3.0b8] - 2026-12-27
 
