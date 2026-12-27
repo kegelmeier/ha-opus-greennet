@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.4.0b1] - Unreleased
+
+This first 1.4 beta adds encrypted gateway backups and automatic sun shading for one blind. Thanks to @fubu2k for both features, the bilingual interfaces and the gateway tests.
+
+### Before you update
+
+- **Home Assistant 2026.11.0 or newer** is required. Under **Settings → Marketplace → Opus GreenNet Bridge → Install other version**, choose **v1.4.0b1** and restart Home Assistant. The fixes from [1.3.1](https://github.com/kegelmeier/ha-opus-greennet/releases/tag/v1.3.1) are included.
+- **To roll back**, disable any shading automation you created, reinstall **v1.3.1** and restart. Imported blueprints and encrypted backup files remain on disk. Version 1.3.1 cannot open these backups.
+
+### What to test
+
+- **Gateway backup** ([#242](https://github.com/kegelmeier/ha-opus-greennet/pull/242)). As an administrator, open **Opus GreenNet Bridge** in the sidebar. Leave **Thorough backup** off for your first run. Save a backup, reopen it and compare device names, rooms and settings. Use HTTPS and a unique password of at least 12 characters. Keep the password safe. There is no password recovery or automatic restore.
+- **Optional thorough backup** adds radio reads and can take several minutes. An earlier experimental scan coincided with a gateway outage and an uptime reset. The cause is unknown. The beta limits retries and stops on a detected disconnect. If you try it, please report the firmware, duration, completion message and any disconnect. See the [backup guide](https://github.com/kegelmeier/ha-opus-greennet/blob/beta/1.4.0b1/docs/backup-page.md).
+- **Sun shading** ([#184](https://github.com/kegelmeier/ha-opus-greennet/pull/184)). Import the [English or German blueprint](https://github.com/kegelmeier/ha-opus-greennet/blob/beta/1.4.0b1/docs/examples.md#blueprints) separately. Choose one blind, a rocker and a Date helper. Review the default 10:00–18:00 window before enabling it. Check the return position and whether a press pauses shading for the day.
+- **Contact handling** has been tested in simulation. An open, unknown or unavailable contact blocks closing. If a contact stops reporting closed while the blind is closing, the automation requests a stop. A physical stop is not guaranteed. Supervise any test and keep the path clear.
+
+Please share redacted results only. Backups can contain device keys. Keep backup files, passwords and device identifiers private.
+
 ## [1.3.1] - 2026-12-27
 
 This update fixes missed sensor readings, blind movement tracking and unwanted automation triggers after a gateway reconnect. Thanks to @shuette42 for all five fixes and their regression tests.

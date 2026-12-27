@@ -1,8 +1,18 @@
 # Upgrading
 
+- [Testing 1.4.0 beta 1](#testing-140-beta-1)
 - [Switching to WebUI 2026](#switching-to-webui-2026)
 - [From an MQTT version (0.x)](#from-an-mqtt-version-0x)
 - [From the community test versions](#from-the-community-test-versions)
+
+## Testing 1.4.0 beta 1
+
+Install **v1.4.0b1** in the Marketplace and restart Home Assistant. The
+[backup page](backup-page.md) appears for administrators. Run a standard
+backup first. Import [sun shading](examples.md#blueprints) separately.
+To return to **v1.3.1**, disable the new automation, reinstall that version
+and restart. Imported blueprints and encrypted files remain on disk, but
+1.3.1 has no backup page.
 
 ## Switching to WebUI 2026
 
