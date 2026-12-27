@@ -2,7 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.3.0b7] - Unreleased
+## [1.3.0b8] - Unreleased
+
+### Permissions and device settings
+
+- Home Assistant now checks control permissions for `set_cover_position` and `query_device_status`. If a dashboard or script stops working for a restricted user, check that user’s permissions for the device.
+- Turning off device settings write access also blocks configuration and repeater changes still waiting in the queue.
+- Repairs notices display gateway text without interpreting links or images in that text.
+
+### Blinds, dimmers and gateway connections
+
+- When you stop a moving blind with a known travel time and starting position, Home Assistant shows the estimated stop position until the motor reports back. This avoids briefly showing the starting position.
+- If a dimmer never confirms a command, Home Assistant drops the estimated brightness and on/off state after 30 seconds. It returns to the last reported state, or unknown if there was none. No command is repeated.
+- Commands from other controllers are less likely to be mistaken for echoes while a Home Assistant command is queued. Old command records are cleared as new commands are sent.
+- WebUI 2026 keeps a renewed login when a delayed authentication error arrives for the previous session.
+
+### Contributors
+
+Thanks to @fubu2k for [#244](https://github.com/kegelmeier/ha-opus-greennet/pull/244) and [#246](https://github.com/kegelmeier/ha-opus-greennet/pull/246), and to @shuette42 for [#247](https://github.com/kegelmeier/ha-opus-greennet/pull/247), [#248](https://github.com/kegelmeier/ha-opus-greennet/pull/248), [#249](https://github.com/kegelmeier/ha-opus-greennet/pull/249) and the [Becker blind tests](https://github.com/kegelmeier/ha-opus-greennet/issues/187#issuecomment-8026756101). Thanks to @haxx-voyager for [testing HTTPS and reconnects](https://github.com/kegelmeier/ha-opus-greennet/issues/202#issuecomment-8064882605).
+
+## [1.3.0b7] - 2026-12-23
 
 ### Optional blind travel time
 
