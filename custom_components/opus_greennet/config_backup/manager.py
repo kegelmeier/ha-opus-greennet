@@ -202,6 +202,7 @@ class BackupManager:
         self.open_parts = OpenParts(hass)
         self.job: dict[str, Any] | None = None
         self._task: asyncio.Task[None] | None = None
+        self._deleting = False
         self._listeners: set[Callable[[], None]] = set()
         self._notify_handle: asyncio.TimerHandle | None = None
         # The last gateway check: (job ID, entry ID, time, devices with plan).
@@ -237,8 +238,10 @@ class BackupManager:
 
     @property
     def running(self) -> bool:
-        """Whether a job is running."""
-        return self.job is not None and self.job["state"] == "running"
+        """Whether a job or deletion is in progress."""
+        return self._deleting or (
+            self.job is not None and self.job["state"] == "running"
+        )
 
     @callback
     def gateways(self) -> list[dict[str, Any]]:
@@ -356,7 +359,11 @@ class BackupManager:
         async def work(say: Say) -> JobResult:
             places = async_places(self.hass, entry_id)
             backup = await gateway_engine.read_gateway(
-                reader, radio=radio, progress=say, places=places
+                reader,
+                radio=radio,
+                progress=say,
+                places=places,
+                gateway_id=coordinator.eag_id,
             )
             # Also known when the gateway did not deliver its own information.
             backup["eurid"] = coordinator.eag_id
@@ -790,12 +797,19 @@ class BackupManager:
         """Delete one backup file."""
         if self.running:
             raise JobError(tr("Nothing can be deleted while a job is running."))
-        # A check of it is void from now on, also while the file is being deleted.
+
+        async def delete() -> None:
+            try:
+                await self.async_executor(self.store.delete, backup_id)
+                await self.open_parts.async_clear(backup_id)
+            finally:
+                self._deleting = False
+
+        # Invalidate the preview and block new jobs before yielding. Cancelling
+        # the caller cannot stop file deletion in the executor.
         self._gateway_check = None
-        await self.async_executor(self.store.delete, backup_id)
-        await self.open_parts.async_clear(backup_id)
-        # A check of it must not be written any more.
-        self._gateway_check = None
+        self._deleting = True
+        await asyncio.shield(self.hass.async_create_task(delete()))
 
     async def async_import(self, data: bytes, name: str = "") -> str:
         """Store an uploaded backup file; its name may tell when it was made."""

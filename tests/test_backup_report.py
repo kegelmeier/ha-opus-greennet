@@ -172,8 +172,9 @@ async def test_the_gateway_of_the_backup_names_its_devices(
     assert async_places(hass, other.entry_id)[DEVICE][0] == "Rollo Keller"
 
 
+@pytest.mark.parametrize("info_available", [True, False])
 async def test_the_gateway_is_not_counted_as_a_device(
-    hass: HomeAssistant, gateway: FakeGateway
+    hass: HomeAssistant, gateway: FakeGateway, info_available: bool
 ) -> None:
     """Some firmware lists the gateway itself, without a profile."""
     gateway.devices = [
@@ -181,6 +182,8 @@ async def test_the_gateway_is_not_counted_as_a_device(
         {"deviceId": gateway.eurid, "friendlyId": "Gateway", "operable": False},
     ]
     entry = await setup_bridge(hass, gateway)
+    if not info_available:
+        gateway.status["/system/info"] = 500
     manager = BackupManager(hass)
     manager.async_gateway_create(entry.entry_id, PASSWORD, radio=False)
     assert manager._task is not None

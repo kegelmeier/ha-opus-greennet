@@ -334,10 +334,30 @@ async def test_a_check_of_a_deleted_backup_is_void(
         manager.async_gateway_restore(check_id)
 
 
-async def test_nothing_is_written_while_the_backup_is_deleted(
+async def test_failed_delete_requires_a_new_check(
     hass: HomeAssistant, gateway: FakeGateway
 ) -> None:
-    """The check is void from the start, not only once the file is gone."""
+    """A failed unlink releases the job slot but never revives a preview."""
+    manager, entry_id, backup_id = await _gateway_backup(hass, gateway)
+    gateway.devices.append(_learned_again(gateway.eurid))
+    check_id, _ = await _check(manager, entry_id, backup_id)
+    with (
+        patch.object(manager.store, "delete", side_effect=OSError("read only")),
+        pytest.raises(OSError, match="read only"),
+    ):
+        await manager.async_delete(backup_id)
+    with pytest.raises(JobError):
+        manager.async_gateway_restore(check_id)
+    new_id, _ = await _check(manager, entry_id, backup_id)
+    assert new_id != check_id
+    assert _writes(gateway) == []
+
+
+@pytest.mark.parametrize("cancel_request", [False, True])
+async def test_nothing_is_written_while_the_backup_is_deleted(
+    hass: HomeAssistant, gateway: FakeGateway, cancel_request: bool
+) -> None:
+    """Reject the previous check and any new check until deletion finishes."""
     manager, entry_id, backup_id = await _gateway_backup(hass, gateway)
     gateway.devices.append(_learned_again(gateway.eurid))
     check_id, _ = await _check(manager, entry_id, backup_id)
@@ -352,13 +372,22 @@ async def test_nothing_is_written_while_the_backup_is_deleted(
     with patch.object(manager.store, "delete", side_effect=slow):
         deleting = hass.async_create_task(manager.async_delete(backup_id))
         try:
-            while not started.is_set():
-                await asyncio.sleep(0.01)
+            assert await hass.async_add_executor_job(started.wait, 5)
+            if cancel_request:
+                deleting.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await deleting
             with pytest.raises(JobError):
                 manager.async_gateway_restore(check_id)
+            with pytest.raises(JobError):
+                manager.async_gateway_check(entry_id, backup_id, PASSWORD, [DEVICE])
         finally:
             finish.set()
-            await deleting
+            await hass.async_block_till_done()
+    if not cancel_request:
+        await deleting
+    assert not manager.running
+    assert not (await manager.async_info())["backups"]
     assert _writes(gateway) == []
 
 

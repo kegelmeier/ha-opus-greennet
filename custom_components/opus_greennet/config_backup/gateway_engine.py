@@ -280,6 +280,7 @@ async def read_gateway(
     progress: Progress = print,
     pause: Callable[[float], Awaitable[None]] = asyncio.sleep,
     places: Places | None = None,
+    gateway_id: str | None = None,
 ) -> dict[str, Any]:
     """Read everything the gateway offers; radio reads only with ``radio``."""
     errors: list[dict[str, str]] = []
@@ -292,7 +293,9 @@ async def read_gateway(
         progress(GOOD + tr("System information read."))
     devices_doc = await client.get("/devices")
     devices, skipped = device_list(devices_doc)
-    count = len(_without_gateway(devices, source_eurid({"system_info": info})))
+    # The configured ID is available even when /system/info fails.
+    own = source_eurid({"eurid": gateway_id, "system_info": info})
+    count = len(_without_gateway(devices, own))
     progress(GOOD + tr("Device list read: {count} devices.", count=count))
     if skipped:
         text = tr("{count} entries without a valid device ID left out", count=skipped)
