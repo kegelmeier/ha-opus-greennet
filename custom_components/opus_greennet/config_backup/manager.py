@@ -28,6 +28,7 @@ from ..coordinator import OpusGreenNetCoordinator, mask_gateway_identifiers
 from ..write_access import setting_writes_allowed
 from . import gateway_engine, gateway_restore
 from .errors import async_error_text, left_unanswered, no_answer
+from .gateway_engine import source_eurid
 from .open_parts import OpenParts
 from .saved_device import (
     SavedDevice,
@@ -39,7 +40,6 @@ from .saved_device import (
     restore_title,
     saved_devices,
     saved_values,
-    source_eurid,
     unknown_receivers,
 )
 from .store import (
@@ -578,6 +578,7 @@ class BackupManager:
             return result, set(now.open), set(gateway_restore.PARTS)
         if not shown.changes:
             result["changes"], result["open"] = [], list(now.open.values())
+            result["wrong_code"] = now.wrong_code
             for line in _open_lines(now):
                 say(f"  {WARN}{line}")
             return result, set(now.open), set()
@@ -596,6 +597,7 @@ class BackupManager:
             now.changes = now.without([part]).changes
         # The links can have fallen silent right before they were sent.
         result["open"] = list(now.open.values())
+        result["wrong_code"] = now.wrong_code or after.wrong_code
         left = now.open.keys() | unread
         if after.errors:
             # Sent is not the same as arrived: claim nothing.
@@ -788,10 +790,10 @@ class BackupManager:
         """Delete one backup file."""
         if self.running:
             raise JobError(tr("Nothing can be deleted while a job is running."))
+        # A check of it must not be written any more, not even while it is deleted.
+        self._gateway_check = None
         await self.async_executor(self.store.delete, backup_id)
         await self.open_parts.async_clear(backup_id)
-        # A check of it must not be written any more.
-        self._gateway_check = None
 
     async def async_import(self, data: bytes, name: str = "") -> str:
         """Store an uploaded backup file; its name may tell when it was made."""

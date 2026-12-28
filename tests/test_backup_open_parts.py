@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -331,6 +332,97 @@ async def test_a_check_of_a_deleted_backup_is_void(
     await manager.async_delete(backup_id)
     with pytest.raises(JobError):
         manager.async_gateway_restore(check_id)
+
+
+async def test_nothing_is_written_while_the_backup_is_deleted(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """The check is void from the start, not only once the file is gone."""
+    manager, entry_id, backup_id = await _gateway_backup(hass, gateway)
+    gateway.devices.append(_learned_again(gateway.eurid))
+    check_id, _ = await _check(manager, entry_id, backup_id)
+    started, finish = threading.Event(), threading.Event()
+    delete = manager.store.delete
+
+    def slow(key: str) -> None:
+        started.set()
+        assert finish.wait(10)
+        delete(key)
+
+    with patch.object(manager.store, "delete", side_effect=slow):
+        deleting = hass.async_create_task(manager.async_delete(backup_id))
+        try:
+            while not started.is_set():
+                await asyncio.sleep(0.01)
+            with pytest.raises(JobError):
+                manager.async_gateway_restore(check_id)
+        finally:
+            finish.set()
+            await deleting
+    assert _writes(gateway) == []
+
+
+@pytest.mark.parametrize(
+    ("state", "wrong"),
+    [("WrongSecureCode", True), ("NoResponse", False), (None, False)],
+)
+async def test_a_wrong_secure_code_is_told_from_bad_reception(
+    hass: HomeAssistant, gateway: FakeGateway, state: str | None, wrong: bool
+) -> None:
+    """Both end in a 502, but only bad reception passes by waiting."""
+    manager, entry_id, backup_id = await _gateway_backup(hass, gateway)
+    device = _learned_again(gateway.eurid)
+    if state is not None:
+        device["remanState"] = state
+    gateway.devices.append(device)
+    gateway.status |= {LINKS: 502, f"{PATH}/configuration": 502}
+    check_id, plan = await _check(manager, entry_id, backup_id)
+    assert len(plan["open"]) == 2 and not plan["errors"]
+    assert plan["wrong_code"] is wrong
+    result = await _restore(manager, check_id)
+    assert len(result["open"]) == 2 and result["wrong_code"] is wrong
+
+
+@pytest.mark.parametrize("answer", ["listed", "failed", "unnamed"])
+async def test_a_wrong_code_that_the_check_itself_finds(
+    hass: HomeAssistant, gateway: FakeGateway, answer: str
+) -> None:
+    """The gateway lists the outcome of its last attempt, so ask once more."""
+    manager, entry_id, backup_id = await _gateway_backup(hass, gateway)
+    device = _learned_again(gateway.eurid) | {"remanState": "SuccessfullQueried"}
+    gateway.devices.append(device)
+    gateway.status[LINKS] = 502
+
+    async def refuse(method: str, path: str, body: Any) -> None:
+        if path != LINKS:
+            return
+        if answer == "listed":
+            device["remanState"] = "WrongSecureCode"
+        elif answer == "failed":
+            gateway.status[PATH] = 500
+        else:
+            device.pop("remanState", None)
+
+    gateway.on_request = refuse
+    _, plan = await _check(manager, entry_id, backup_id)
+    assert len(plan["open"]) == 1 and not plan["errors"]
+    assert plan["wrong_code"] is (answer == "listed")
+
+
+@pytest.mark.parametrize("paths", [[LINKS], [LINKS, f"{PATH}/configuration"]])
+async def test_a_wrong_code_since_the_check_is_named(
+    hass: HomeAssistant, gateway: FakeGateway, paths: list[str]
+) -> None:
+    """What is written back tells the reason of now, not that of the check."""
+    manager, entry_id, backup_id = await _gateway_backup(hass, gateway)
+    device = _learned_again(gateway.eurid) | {"friendlyId": "Rollo Süd"}
+    gateway.devices.append(device)
+    check_id, plan = await _check(manager, entry_id, backup_id)
+    assert not plan["open"] and plan["wrong_code"] is False
+    device["remanState"] = "WrongSecureCode"
+    gateway.status |= dict.fromkeys(paths, 502)
+    result = await _restore(manager, check_id)
+    assert len(result["open"]) == len(paths) and result["wrong_code"] is True
 
 
 async def test_links_changed_meanwhile_and_silent_afterwards(

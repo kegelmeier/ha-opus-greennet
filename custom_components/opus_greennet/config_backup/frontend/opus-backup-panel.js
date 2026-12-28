@@ -68,8 +68,10 @@ const GERMAN = {
   "Still open, because it could not be read:": "Noch offen, weil es sich nicht lesen ließ:",
   "Not everything can be written back.": "Nicht alles lässt sich zurückspielen.",
   "Something is still open.": "Es ist noch etwas offen.",
-  "What is open is not written. The device was out of reach, which can change within hours. The page remembers it: check again later.":
-    "Was offen ist, wird nicht geschrieben. Das Gerät war per Funk nicht erreichbar, das kann sich in Stunden ändern. Die Seite merkt es sich: Prüfe später noch einmal.",
+  "What is open is not written. If the device was only out of radio reach, that can change within hours. The page remembers it: check again later.":
+    "Was offen ist, wird nicht geschrieben. War das Gerät nur per Funk nicht erreichbar, kann sich das in Stunden ändern. Die Seite merkt es sich: Prüfe später noch einmal.",
+  "What is open is not written. The gateway lists a wrong secure code for {name}, so waiting will probably not help.":
+    "Was offen ist, wird nicht geschrieben. Das Gateway meldet für {name} einen falschen Sicherheitscode, Warten hilft dann wahrscheinlich nicht.",
   "Check what is open": "Offenes prüfen",
   "This has not been confirmed yet. The check first shows what is still different.":
     "Das ist noch nicht bestätigt. Die Prüfung zeigt zuerst, was noch abweicht.",
@@ -1330,13 +1332,16 @@ class OpusBackupPanel extends HTMLElement {
 
   _gatewayResult(job) {
     const { devices, missing } = job.result;
+    const open = devices.filter((device) => device.open?.length);
     return [
       ...missing.map((name) => this._note("warn", t("{name} is missing on the gateway. Learn the device in first.", { name }))),
       ...devices.map((device) => this._deviceResult(device, job.kind === "gateway_check")),
       job.kind === "gateway_restore" && this._info.open?.[job.backup_id] && devices.some((device) => device.errors.length) && this._note("info",
         t("What has not arrived is remembered with this backup under “Still open”, also after a restart. You can check and write it again there.")),
-      devices.some((device) => device.open?.length) &&
-        this._note("info", t("What is open is not written. The device was out of reach, which can change within hours. The page remembers it: check again later.")),
+      open.some((device) => !device.wrong_code) &&
+        this._note("info", t("What is open is not written. If the device was only out of radio reach, that can change within hours. The page remembers it: check again later.")),
+      ...open.filter((device) => device.wrong_code).map((device) =>
+        this._note("warn", t("What is open is not written. The gateway lists a wrong secure code for {name}, so waiting will probably not help.", { name: device.title || device.name }))),
     ];
   }
 
