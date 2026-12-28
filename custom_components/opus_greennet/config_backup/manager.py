@@ -790,10 +790,12 @@ class BackupManager:
         """Delete one backup file."""
         if self.running:
             raise JobError(tr("Nothing can be deleted while a job is running."))
-        # A check of it must not be written any more, not even while it is deleted.
+        # A check of it is void from now on, also while the file is being deleted.
         self._gateway_check = None
         await self.async_executor(self.store.delete, backup_id)
         await self.open_parts.async_clear(backup_id)
+        # A check of it must not be written any more.
+        self._gateway_check = None
 
     async def async_import(self, data: bytes, name: str = "") -> str:
         """Store an uploaded backup file; its name may tell when it was made."""

@@ -399,8 +399,8 @@ async def async_plan(
     """
     raw_id = str(present["deviceId"])
     plan = DevicePlan(raw_id, label or saved.name or raw_id, labels or {})
-    plan.open.update(skip or {})
     plan.wrong_code = _has_wrong_code(present)
+    plan.open.update(skip or {})
     if present.get("operable") is False:
         # Listed, but its own path still answers 404 until it has been read in.
         plan.errors.append(
