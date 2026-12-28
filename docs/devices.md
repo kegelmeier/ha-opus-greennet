@@ -826,6 +826,8 @@ the name, and nothing else (REST API 5.4; any other field is refused with code
 
 - A device Home Assistant already has is never removed, even if the gateway
   later reports it as not operable.
+- An entry for the gateway itself (`deviceId` matching the gateway EURID) is
+  skipped and does not create a child device or a repair notice.
 - Gateways that do not report the field behave as before: every listed device
   is created.
 

@@ -303,3 +303,50 @@ async def test_access_revoked_in_radio_queue(hass, gateway, monkeypatch):
     result = await manager.async_configure(form["flow_id"], {"friendly_id": "Office"})
     assert result["reason"] == "write_access_disabled"
     assert not gateway.requests_to("POST", "/devices/NEW")
+
+
+async def test_gateway_self_entry_is_skipped_without_adoption_notice(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """A device list entry for the gateway itself creates neither child nor repair."""
+    gateway.devices = [
+        {
+            "deviceId": gateway.eurid,
+            "friendlyId": "Opus",
+            "operable": False,
+            "supported": True,
+            "states": [],
+        },
+        _humidity("PLAIN", 60),
+    ]
+    entry = await setup_bridge(hass, gateway)
+    await wait_for_entity(hass, "sensor", "AABB0011_PLAIN_humidity")
+    await hass.async_block_till_done()
+
+    coordinator = entry.runtime_data.coordinator
+    registry = ir.async_get(hass)
+    assert gateway.eurid not in coordinator.devices
+    assert (
+        registry.async_get_issue(DOMAIN, _issue_id(entry.entry_id, gateway.eurid))
+        is None
+    )
+
+    # Lowercase or operable=True single-device updates for the gateway EURID
+    # are skipped the same way.
+    for raw_id, operable in (
+        (gateway.eurid.lower(), False),
+        (gateway.eurid, True),
+    ):
+        payload: dict[str, Any] = {
+            "deviceId": raw_id,
+            "friendlyId": "Opus",
+            "operable": operable,
+            "states": [],
+        }
+        await gateway.push({"header": {"content": "device"}, "device": payload})
+        await hass.async_block_till_done()
+        assert gateway.eurid not in coordinator.devices
+        assert gateway.eurid.lower() not in coordinator.devices
+        assert (
+            registry.async_get_issue(DOMAIN, _issue_id(entry.entry_id, raw_id)) is None
+        )
