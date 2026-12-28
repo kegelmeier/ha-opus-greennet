@@ -1,13 +1,13 @@
 # Upgrading
 
-- [Testing 1.4.0 beta 2](#testing-140-beta-2)
+- [Testing 1.4.0 beta 3](#testing-140-beta-3)
 - [Switching to WebUI 2026](#switching-to-webui-2026)
 - [From an MQTT version (0.x)](#from-an-mqtt-version-0x)
 - [From the community test versions](#from-the-community-test-versions)
 
-## Testing 1.4.0 beta 2
+## Testing 1.4.0 beta 3
 
-Install **v1.4.0b2** in the Marketplace and restart Home Assistant. The
+Install **v1.4.0b3** in the Marketplace and restart Home Assistant. The
 [backup page](backup-page.md) appears for administrators. Run a standard
 backup first. Open it and choose **Check** to preview a restore without
 enabling writes. **Write back** changes device behavior and requires write
@@ -17,7 +17,7 @@ what is open** before continuing.
 
 Import [sun shading](examples.md#blueprints) separately. If you already
 use the beta 1 blueprint, you can select the rocker directly in the
-automation. Import from the beta 2 links to get the new setup hints.
+automation. The beta 2 blueprints work unchanged in beta 3.
 
 To return to **v1.3.1**, disable the new automation, reinstall that version
 and restart. Imported blueprints and encrypted files remain on disk, but
