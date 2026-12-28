@@ -40,6 +40,16 @@ def parse_json(text: str | bytes | bytearray) -> JsonValue:
     return value
 
 
+def sendable[T](value: T) -> T:
+    """Replace half of an emoji, which a name the gateway cut off can end with.
+
+    Home Assistant cannot send it to the browser.
+    """
+    text = json.dumps(value, ensure_ascii=False).encode(errors="replace")
+    result: T = json.loads(text)
+    return result
+
+
 # Bounds for a request body that a caller (not the integration) composes. The
 # gateway documents no limit; these are generous for any configuration document
 # and exist so a malformed or runaway value fails before it reaches the radio.

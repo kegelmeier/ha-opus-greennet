@@ -24,6 +24,7 @@ from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 from homeassistant.util import dt as dt_util
 
 from ..coordinator import mask_gateway_identifiers
+from ..wire import sendable
 from . import gateway_engine, ha_engine, undo_home
 from .texts import LANGUAGE, tr
 
@@ -380,7 +381,7 @@ class BackupStore:
             if path != self.path(path.stem):
                 continue
             # An impossible date, or deleted just now: the others still count.
-            with suppress(ValueError, OSError):
+            with suppress(ValueError, OverflowError, OSError):
                 stat = path.stat()
                 key = (path.stem, stat.st_mtime_ns, stat.st_size, LANGUAGE.get())
                 found[key] = self._described.get(key) or self._describe(
@@ -410,9 +411,9 @@ class BackupStore:
             backup = parse_ha_backup(self.read(backup_id))
         except BackupFileError as err:
             return {**info, "error": str(err)}
-        return {
+        described = {
             **info,
-            "created_at": backup.get("created_at"),
+            "created_at": gateway_engine.as_text(backup.get("created_at")),
             "ha_version": gateway_engine.as_text(backup.get("ha_version")),
             "gateways": [
                 mask_gateway_identifiers(
@@ -430,3 +431,5 @@ class BackupStore:
                 "dashboards": len(backup.get("dashboards") or []),
             },
         }
+        # One value that cannot be sent would cost the page its whole list.
+        return sendable(described)

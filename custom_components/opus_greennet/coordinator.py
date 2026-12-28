@@ -298,12 +298,14 @@ def mask_gateway_identifiers(text: str, *identifiers: object) -> str:
     screenshot that is shared for support (the EURID is the default password
     of gateways before WebUI 2026). Identifiers that are not text are skipped.
     """
-    for identifier in identifiers:
-        if isinstance(identifier, str) and identifier:
-            text = re.sub(
-                re.escape(identifier), "<gateway-id>", text, flags=re.IGNORECASE
-            )
-    return text
+    known = {each for each in identifiers if isinstance(each, str) and each}
+    if not known:
+        return text
+    # In one go: one after the other, a short one from a file would match in what
+    # stands for the others, and the text would grow without end.
+    longest_first = sorted(known, key=lambda each: (-len(each), each))
+    pattern = "|".join(map(re.escape, longest_first))
+    return re.sub(pattern, "<gateway-id>", text, flags=re.IGNORECASE)
 
 
 # A request the gateway rejected: the general message and the messages of the

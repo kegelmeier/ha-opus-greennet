@@ -1207,7 +1207,7 @@ class BackupManager:
         """Return the names of what a Home Assistant backup holds."""
         saved, _ = await self._async_load(backup_id)
         shown = {"contents": _contents(saved), "skipped": saved.get("skipped") or []}
-        return _masked(shown, self._ha_mask(saved))
+        return _sendable(_masked(shown, self._ha_mask(saved)))
 
     async def async_gateway_show(
         self, backup_id: str, password: str, entry_id: str | None = None
