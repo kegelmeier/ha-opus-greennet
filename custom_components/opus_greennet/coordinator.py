@@ -3949,10 +3949,16 @@ class OpusGreenNetCoordinator:
         """Write the link tables of a device; sent once, never repeated.
 
         Each list in ``tables`` has to be complete and unmasked: the gateway
-        replaces the lists it gets and keeps one that is left out. Only used by
-        the gateway restore of the backup page.
+        replaces the lists it gets and keeps one that is left out. An empty list
+        is refused: some actuators may answer wrongly after it. Only used by the
+        gateway restore of the backup page.
         """
         self._require_write_access(device_id)
+        if not all(tables.values()):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="empty_link_table",
+            )
         path = OpusGatewayClient.device_path(device_id, "linkTables")
         body = {"linkTables": tables}
         await self._async_radio_request(

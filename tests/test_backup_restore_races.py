@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from custom_components.opus_greennet.api import OpusApiError
 from custom_components.opus_greennet.config_backup import store
@@ -243,6 +243,18 @@ async def test_write_access_turned_off_stops_waiting_requests(
     coordinator._radio_queue.release()
     results = await asyncio.gather(*waiting, return_exceptions=True)
     assert all(isinstance(result, HomeAssistantError) for result in results)
+    assert _writes(gateway) == []
+
+
+async def test_an_empty_list_of_links_is_never_sent(
+    gateway: FakeGateway, checked: Checked
+) -> None:
+    """Whatever wants to write it: the request does not leave Home Assistant."""
+    _, coordinator, _ = checked
+    for tables in ({"inbound": []}, {"inbound": [], "outbound": [LINK]}):
+        with pytest.raises(ServiceValidationError) as error:
+            await coordinator.async_set_device_link_tables(DEVICE, tables)
+        assert error.value.translation_key == "empty_link_table"
     assert _writes(gateway) == []
 
 
@@ -535,7 +547,7 @@ async def test_a_check_and_a_restore_never_show_the_id_of_another_gateway(
             "inbound": [],
         }
     text = json.dumps(backup).encode()
-    other = manager.store.write(store.encrypt(text, PASSWORD))
+    other = manager.store.write("gateway", store.encrypt(text, PASSWORD))
     (listed,) = manager.gateways()
     manager.async_gateway_check(listed["entry_id"], other, PASSWORD, [DEVICE])
     job = await _finish(manager)

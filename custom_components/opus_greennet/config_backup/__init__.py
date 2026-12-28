@@ -1,7 +1,7 @@
 """Backup page in the Home Assistant sidebar (administrators only).
 
-``gateway_engine.py`` reads the gateway, ``store.py`` encrypts and keeps the files
-and ``gateway_restore.py`` writes back to devices that were learned in again.
+``ha_engine.py`` saves, compares and restores what Home Assistant keeps,
+``gateway_engine.py`` reads the gateway and ``gateway_restore.py`` writes back.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ STATIC_URL = f"/{DOMAIN}_static/{PANEL_ELEMENT}.js"
 
 @callback
 def _async_page_wanted(hass: HomeAssistant) -> bool:
-    """Return whether a gateway is set up; the page itself only reads."""
+    """Return whether a gateway is set up."""
     return bool(
         hass.config_entries.async_entries(
             DOMAIN, include_ignore=False, include_disabled=False
@@ -46,9 +46,10 @@ async def async_setup_backup_page(hass: HomeAssistant) -> None:
 
     The sidebar entry appears with the first gateway and goes with the last one,
     without a restart. Whether a gateway may be written to does not matter.
-    Without the frontend there is no page.
+    Without the frontend (or without the ``config`` component it works through)
+    there is no page.
     """
-    if DATA_MANAGER in hass.data or not {"frontend", "http"}.issubset(
+    if DATA_MANAGER in hass.data or not {"config", "frontend", "http"}.issubset(
         hass.config.components
     ):
         return

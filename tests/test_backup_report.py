@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
 import pytest
+from homeassistant.auth.models import User
 from homeassistant.config_entries import SOURCE_IGNORE, ConfigEntry
+from homeassistant.const import __version__
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
@@ -19,6 +22,7 @@ from custom_components.opus_greennet.config_backup.store import BackupStore
 from custom_components.opus_greennet.const import DOMAIN
 from tests.fake_gateway import FakeGateway, device_object
 from tests.ha_helpers import setup_bridge
+from tests.test_config_backup import admin  # noqa: F401
 
 PASSWORD = "correct horse battery"
 DEVICE = "0511A001"
@@ -90,7 +94,7 @@ async def test_a_backup_shows_the_firmware_of_its_gateway(
     shown = await jobs.async_gateway_show(backup_id, PASSWORD)
     assert shown["firmware"] == "1.21.30"
     # The check before writing back names it even if the file name does not.
-    old = jobs.store.write(jobs.store.read(backup_id))
+    old = jobs.store.write("gateway", jobs.store.read(backup_id))
     assert "-v" not in old
     jobs.async_gateway_check(entry.entry_id, old, PASSWORD, [shown["devices"][0]["id"]])
     assert jobs._task is not None
@@ -192,3 +196,26 @@ async def test_an_id_does_not_count_as_a_name(
     lines = gateway_engine.summary(backup, places)
     (line,) = (line for line in lines if line.endswith(": 502"))
     assert line.count(DEVICE) == 1 and "(Bad)" in line
+
+
+async def test_a_backup_shows_the_version_of_home_assistant(
+    admin: User,  # noqa: F811
+    hass: HomeAssistant,
+    gateway: FakeGateway,
+) -> None:
+    """The one it was made with, and the present one to compare with."""
+    await setup_bridge(hass, gateway)
+    jobs = BackupManager(hass)
+    jobs.async_create(admin, everything=False)
+    assert jobs._task is not None
+    await jobs._task
+    info = await jobs.async_info()
+    (listed,) = info["backups"]
+    assert listed["ha_version"] == info["ha_version"] == __version__
+
+    content = json.loads(jobs.store.read(listed["id"]))
+    for foreign in ({"a": 1}, 5, " ", None):
+        data = json.dumps({**content, "ha_version": foreign}).encode()
+        jobs.store.delete(jobs.store.describe_all()[0]["id"])
+        jobs.store.import_file(data)
+        assert jobs.store.describe_all()[0]["ha_version"] is None

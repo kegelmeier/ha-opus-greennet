@@ -935,6 +935,9 @@
     "invalid_auth": {
       "message": "Das OPUS-Gateway hat die konfigurierten Zugangsdaten abgelehnt."
     },
+    "empty_link_table": {
+      "message": "Eine leere Verknüpfungsliste wird nicht geschrieben, weil manche Aktoren danach falsch antworten könnten."
+    },
     "link_table_capacity_not_supported": {
       "message": "Die Kapazität der Linktabellen lässt sich erst ab Gateway-Firmware 2.1.002 lesen."
     },

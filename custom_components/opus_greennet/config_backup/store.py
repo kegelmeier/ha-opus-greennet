@@ -7,34 +7,44 @@ survive deleting the gateway, and they are part of a full Home Assistant backup.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import secrets
 import time
+from collections.abc import Callable
 from contextlib import suppress
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 from homeassistant.util import dt as dt_util
 
-from . import gateway_engine
-from .texts import tr
+from ..coordinator import mask_gateway_identifiers
+from . import gateway_engine, ha_engine, undo_home
+from .texts import LANGUAGE, tr
+
+type BackupKind = Literal["ha", "gateway"]
+type Seal = Callable[[bytes], bytes]
 
 FOLDER = "opus_greennet_backups"
-SUFFIX = ".ogwp"
+SUFFIX: dict[BackupKind, str] = {"ha": ".json", "gateway": ".ogwp"}
 # An uploaded file whose name does not tell when it was made ends in "-upload".
 UPLOADED = "-upload"
 # The list cannot look into the file, so its name tells that it is incomplete.
 PARTIAL = "-partial"
+# Made by the page itself, right before it wrote something. Tidying up has to keep
+# such a backup for so many days, see ``keep_until``.
+SAFETY = "-before"
+SAFETY_DAYS = 30
 # The same goes for the firmware the gateway had.
 FIRMWARE = r"-v(\d{1,4}(?:\.\d{1,4}){1,3})"
 ID_RE = re.compile(
-    rf"gateway-\d{{8}}-\d{{6}}-[0-9a-f]{{4}}(?:{FIRMWARE})?"
-    rf"(?:{PARTIAL})?(?:{UPLOADED})?",
+    rf"(ha|gateway)-\d{{8}}-\d{{6}}-[0-9a-f]{{4}}(?:{FIRMWARE})?"
+    rf"(?:{PARTIAL})?(?:{SAFETY})?(?:{UPLOADED})?",
     re.ASCII,
 )
 NAME_RE = re.compile(
@@ -47,7 +57,13 @@ FIRMWARE_NAME_RE = re.compile(
 PARTIAL_NAME_RE = re.compile(
     rf"gateway-[\d-]+-[0-9a-f]{{4}}(?:{FIRMWARE})?{PARTIAL}", re.ASCII
 )
+SAFETY_NAME_RE = re.compile(
+    rf"gateway-[\d-]+-[0-9a-f]{{4}}(?:{FIRMWARE})?(?:{PARTIAL})?{SAFETY}"
+    rf"(?:{UPLOADED})?(?![-\w])",
+    re.ASCII,
+)
 STAMP = "%Y%m%d-%H%M%S"
+KNOWN_YEARS = range(1970, 9999)
 MAX_FILE_BYTES = 64 * 1024 * 1024
 # An unfinished file this old belongs to no running backup or upload any more.
 PART = ".part"
@@ -60,6 +76,28 @@ SALT_BYTES = 16
 NONCE_BYTES = 12
 TAG_BYTES = 16
 MIN_PASSWORD_LENGTH = 12
+
+
+# What the engine reads without asking, per list of a Home Assistant backup.
+REQUIRED_FIELDS: dict[str, dict[str, type]] = {
+    "gateways": {"title": str},
+    "floors": {"floor_id": str, "name": str},
+    "areas": {"area_id": str, "name": str},
+    "labels": {"label_id": str, "name": str},
+    "devices": {"id": str, "keys": list},
+    "entities": {"entity_id": str},
+    "entry_helpers": {
+        "domain": str,
+        "title": str,
+        "entity_ids": list,
+        "options": dict,
+    },
+    "storage_helpers": {"entity_id": str, "domain": str, "item": dict},
+    "configs": {"entity_id": str, "kind": str, "key": str, "config": dict},
+    "blueprints": {"domain": str, "path": str},
+    "dashboards": {"config": dict},
+}
+REQUIRED_LISTS = ("gateways", "areas", "devices", "entities")
 
 
 class BackupFileError(Exception):
@@ -79,10 +117,23 @@ def encrypt(data: bytes, password: str) -> bytes:
                 min_password_length=MIN_PASSWORD_LENGTH,
             )
         )
+    return sealer(password)(data)
+
+
+def sealer(password: str) -> Seal:
+    """Return what encrypts with a password, without keeping the password.
+
+    For what is saved later than the password was entered. The key only opens what
+    was encrypted with this very sealer, not the backup the password came with.
+    """
     header = MAGIC + secrets.token_bytes(SALT_BYTES)
-    nonce = secrets.token_bytes(NONCE_BYTES)
-    key = _key(password, header[len(MAGIC) :])
-    return header + nonce + AESGCM(key).encrypt(nonce, data, header)
+    cipher = AESGCM(_key(password, header[len(MAGIC) :]))
+
+    def seal(data: bytes) -> bytes:
+        nonce = secrets.token_bytes(NONCE_BYTES)
+        return header + nonce + cipher.encrypt(nonce, data, header)
+
+    return seal
 
 
 def _is_encrypted(data: bytes) -> bool:
@@ -105,8 +156,61 @@ def decrypt(data: bytes, password: str) -> bytes:
         raise BackupFileError(tr("Wrong password, or the file is damaged.")) from err
 
 
-def _is_list_of_objects(value: Any) -> bool:
-    return isinstance(value, list) and all(isinstance(item, dict) for item in value)
+def parse_ha_backup(data: bytes) -> dict[str, Any]:
+    """Decode a Home Assistant backup and check what the engine relies on."""
+    try:
+        backup = json.loads(data)
+    except (ValueError, RecursionError) as err:
+        raise BackupFileError(tr("The file is not valid JSON.")) from err
+    if not isinstance(backup, dict) or backup.get("format") != ha_engine.FORMAT_NAME:
+        raise BackupFileError(tr("The file is not an OPUS backup."))
+    version = backup.get("format_version")
+    if not isinstance(version, int) or version > ha_engine.FORMAT_VERSION:
+        raise BackupFileError(tr("The backup comes from a newer version."))
+    if backup.get("integration") != ha_engine.DEFAULT_INTEGRATION:
+        raise BackupFileError(tr("The backup belongs to another integration."))
+    for key, fields in REQUIRED_FIELDS.items():
+        if key not in backup and key not in REQUIRED_LISTS:
+            continue
+        if not _is_list_of(backup.get(key), fields):
+            raise BackupFileError(tr("The backup is incomplete ({key}).", key=key))
+    categories = backup.get("categories", {})
+    if not isinstance(categories, dict) or not all(
+        _is_list_of(items, {"category_id": str, "name": str})
+        for items in categories.values()
+    ):
+        raise BackupFileError(tr("The backup is damaged (categories)."))
+    for key in ("skipped", "warnings", "present_helpers", "unread"):
+        value = backup.get(key, [])
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise BackupFileError(tr("The backup is incomplete ({key}).", key=key))
+    if any(c["kind"] not in ha_engine.CONFIG_KINDS for c in backup.get("configs", [])):
+        raise BackupFileError(tr("The backup is damaged (configs)."))
+    if not all(_valid_blueprint(b) for b in backup.get("blueprints", [])):
+        raise BackupFileError(tr("The backup is damaged (blueprints)."))
+    if any(
+        not ha_engine.valid_storage_helper(h)
+        or not isinstance(h["item"].get("id"), str)
+        for h in backup.get("storage_helpers", [])
+    ):
+        raise BackupFileError(tr("The backup is damaged (storage_helpers)."))
+    return backup
+
+
+def _valid_blueprint(record: dict[str, Any]) -> bool:
+    return ha_engine.valid_blueprint_path(record["domain"], record["path"]) and all(
+        isinstance(record.get(key), (str, type(None)))
+        for key in ("content", "source_url")
+    )
+
+
+def _is_list_of(value: Any, fields: dict[str, type]) -> bool:
+    """Whether ``value`` is a list of objects that all have ``fields``."""
+    return isinstance(value, list) and all(
+        isinstance(item, dict)
+        and all(isinstance(item.get(name), kind) for name, kind in fields.items())
+        for item in value
+    )
 
 
 def parse_gateway_backup(data: bytes, password: str) -> dict[str, Any]:
@@ -116,8 +220,8 @@ def parse_gateway_backup(data: bytes, password: str) -> dict[str, Any]:
         backup = gateway_engine.decode_backup(plain)
     except (gateway_engine.GatewayError, ValueError, RecursionError) as err:
         raise BackupFileError(tr("The content is not a gateway backup.")) from err
-    if not _is_list_of_objects(backup.get("devices")) or not _is_list_of_objects(
-        backup.get("errors", [])
+    if not _is_list_of(backup.get("devices"), {}) or not _is_list_of(
+        backup.get("errors", []), {}
     ):
         raise BackupFileError(tr("The gateway backup is damaged."))
     return backup
@@ -128,18 +232,35 @@ def firmware_mark(firmware: str | None) -> str:
     return f"-v{firmware}" if firmware else ""
 
 
+def _made(backup_id: str) -> datetime:
+    """Return the local time in a backup ID."""
+    return datetime.strptime("-".join(backup_id.split("-")[1:3]), STAMP)
+
+
+def keep_until(backup_id: str) -> datetime | None:
+    """Return until when (local time) only the user may delete a backup.
+
+    None if it was not made right before writing: then there is no such time.
+    """
+    if SAFETY not in backup_id:
+        return None
+    return _made(backup_id) + timedelta(days=SAFETY_DAYS)
+
+
 class BackupStore:
     """Synchronous access to the backup folder; call it in the executor."""
 
     def __init__(self, folder: Path) -> None:
         """Use ``folder``; it is created with the first backup."""
         self.folder = folder
+        self._described: dict[tuple[str, int, int, str], dict[str, Any]] = {}
 
     def path(self, backup_id: str) -> Path:
         """Return the file of a backup ID; anything else than an ID is refused."""
-        if ID_RE.fullmatch(backup_id) is None:
+        if (match := ID_RE.fullmatch(backup_id)) is None:
             raise BackupFileError(tr("Unknown backup."))
-        return self.folder / f"{backup_id}{SUFFIX}"
+        kind: BackupKind = "ha" if match[1] == "ha" else "gateway"
+        return self.folder / f"{backup_id}{SUFFIX[kind]}"
 
     def read(self, backup_id: str) -> bytes:
         """Return the content of one backup."""
@@ -151,19 +272,40 @@ class BackupStore:
         except FileNotFoundError as err:
             raise BackupFileError(tr("The backup no longer exists.")) from err
 
-    def write(self, data: bytes, stamp: str | None = None, mark: str = "") -> str:
+    def write(
+        self,
+        kind: BackupKind,
+        data: bytes,
+        made: datetime | None = None,
+        mark: str = "",
+    ) -> str:
         """Store a new backup completely or not at all; owner access only."""
         if len(data) > MAX_FILE_BYTES:
             # It could not be opened again.
             raise BackupFileError(tr("The backup is too large to be stored."))
         self.folder.mkdir(mode=0o700, exist_ok=True)
         self._remove_unfinished()
-        stamp = stamp or dt_util.now().strftime(STAMP)
+        stamp = (made or dt_util.now()).strftime(STAMP)
         while True:
-            backup_id = f"gateway-{stamp}-{secrets.token_hex(2)}{mark}"
+            backup_id = f"{kind}-{stamp}-{secrets.token_hex(2)}{mark}"
             target = self.path(backup_id)
             if not target.exists():
                 break
+        self._put(target, data)
+        return backup_id
+
+    def replace(self, backup_id: str, data: bytes) -> None:
+        """Give an existing backup another content, completely or not at all."""
+        target = self.path(backup_id)
+        if not target.exists():
+            raise BackupFileError(tr("The backup no longer exists."))
+        # Left behind by a power cut. Nothing else writes this backup: it is there
+        # already, and only one job runs at a time.
+        target.with_suffix(PART).unlink(missing_ok=True)
+        self._put(target, data)
+
+    @staticmethod
+    def _put(target: Path, data: bytes) -> None:
         part = target.with_suffix(PART)
         fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
@@ -175,7 +317,6 @@ class BackupStore:
         except BaseException:
             part.unlink(missing_ok=True)
             raise
-        return backup_id
 
     def _remove_unfinished(self) -> None:
         """Remove what a power cut in the middle of writing has left behind."""
@@ -188,23 +329,38 @@ class BackupStore:
     def import_file(self, data: bytes, name: str = "") -> str:
         """Store an uploaded backup after checking what it is.
 
-        It keeps the time in its file name. Without one it is marked as uploaded,
+        It keeps the time it was made: a Home Assistant backup holds it, the
+        name of a gateway backup tells it. Without one it is marked as uploaded,
         so that an old backup does not pass for a new one.
         """
-        if not _is_encrypted(data):
+        kind: BackupKind = "gateway" if _is_encrypted(data) else "ha"
+        if kind == "ha" and data.startswith(MAGIC):
             raise BackupFileError(tr("This is not an encrypted gateway backup."))
-        version = FIRMWARE_NAME_RE.search(name)
-        mark = firmware_mark(version[1] if version else None)
+        found = FIRMWARE_NAME_RE.search(name) if kind == "gateway" else None
+        mark = firmware_mark(found[1] if found else None)
         mark += PARTIAL if PARTIAL_NAME_RE.search(name) else ""
-        if (match := NAME_RE.search(name)) is not None:
-            try:
+        if kind == "gateway" and SAFETY_NAME_RE.search(name):
+            mark += SAFETY
+        made: datetime | None = None
+        if kind == "ha":
+            backup = parse_ha_backup(data)
+            mark += SAFETY if undo_home.KEY in backup else ""
+            created_at = str(backup.get("created_at"))
+            with suppress(ValueError):
+                made = dt_util.parse_datetime(created_at)
+        elif (match := NAME_RE.search(name)) is not None:
+            with suppress(ValueError):
                 made = datetime.strptime(match[1], STAMP)
-            except ValueError:
-                pass
-            else:
-                if made <= dt_util.now().replace(tzinfo=None):
-                    return self.write(data, match[1], mark=mark)
-        return self.write(data, mark=mark + UPLOADED)
+        # The first and the last years cannot be converted to another time zone.
+        if made is not None and made.year in KNOWN_YEARS:
+            made = dt_util.as_local(made)
+        else:
+            made = None
+        # One from before writing is always marked: an undo does more than a
+        # restore, so the page says that this one did not come from here.
+        if made is None or made > dt_util.now() or SAFETY in mark:
+            return self.write(kind, data, mark=mark + UPLOADED)
+        return self.write(kind, data, made, mark=mark)
 
     def delete(self, backup_id: str) -> None:
         """Delete one backup."""
@@ -217,28 +373,60 @@ class BackupStore:
         """Describe all backups, newest first."""
         if not self.folder.is_dir():
             return []
-        found = []
+        found: dict[tuple[str, int, int, str], dict[str, Any]] = {}
         for path in self.folder.iterdir():
-            if (
-                ID_RE.fullmatch(path.stem)
-                and path.suffix == SUFFIX
-                and not path.is_symlink()
-            ):
-                # An impossible date, or deleted just now: the others still count.
-                with suppress(ValueError, OSError):
-                    found.append(self._describe(path))
-        return sorted(found, key=lambda backup: backup["id"], reverse=True)
+            if (match := ID_RE.fullmatch(path.stem)) is None or path.is_symlink():
+                continue
+            if path != self.path(path.stem):
+                continue
+            # An impossible date, or deleted just now: the others still count.
+            with suppress(ValueError, OSError):
+                stat = path.stat()
+                key = (path.stem, stat.st_mtime_ns, stat.st_size, LANGUAGE.get())
+                found[key] = self._described.get(key) or self._describe(
+                    path.stem, match[1], stat.st_size
+                )
+        self._described = found
+        return sorted(found.values(), key=lambda b: b["id"].split("-", 1)[1])[::-1]
 
-    @staticmethod
-    def _describe(path: Path) -> dict[str, Any]:
-        created = datetime.strptime("-".join(path.stem.split("-")[1:3]), STAMP)
-        version = FIRMWARE_NAME_RE.match(path.stem)
-        return {
-            "id": path.stem,
-            "kind": "gateway",
-            "size": path.stat().st_size,
+    def _describe(self, backup_id: str, kind: str, size: int) -> dict[str, Any]:
+        created = _made(backup_id)
+        kept = keep_until(backup_id)
+        info: dict[str, Any] = {
+            "id": backup_id,
+            "kind": kind,
+            "size": size,
             "stored_at": created.isoformat(),
-            "uploaded": path.stem.endswith(UPLOADED),
-            "partial": PARTIAL in path.stem,
-            "firmware": version[1] if version else None,
+            "uploaded": backup_id.endswith(UPLOADED),
+            "partial": PARTIAL in backup_id,
+            # Made right before writing, and until when it is kept in any case.
+            "safety": kept is not None,
+            "keep_until": kept.isoformat() if kept else None,
+        }
+        if kind != "ha":
+            version = FIRMWARE_NAME_RE.match(backup_id)
+            return {**info, "firmware": version[1] if version else None}
+        try:
+            backup = parse_ha_backup(self.read(backup_id))
+        except BackupFileError as err:
+            return {**info, "error": str(err)}
+        return {
+            **info,
+            "created_at": backup.get("created_at"),
+            "ha_version": gateway_engine.as_text(backup.get("ha_version")),
+            "gateways": [
+                mask_gateway_identifiers(
+                    str(g.get("title")), *ha_engine.gateway_ids(backup)
+                )
+                for g in backup["gateways"]
+            ],
+            "skipped": [str(part) for part in backup.get("skipped") or []],
+            "counts": {
+                "devices": len(backup["devices"]),
+                "entities": len(backup["entities"]),
+                "helpers": len(backup.get("entry_helpers") or [])
+                + len(backup.get("storage_helpers") or []),
+                "configs": len(backup.get("configs") or []),
+                "dashboards": len(backup.get("dashboards") or []),
+            },
         }

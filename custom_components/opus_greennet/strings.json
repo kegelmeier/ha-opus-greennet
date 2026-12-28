@@ -935,6 +935,9 @@
     "invalid_auth": {
       "message": "The OPUS gateway rejected the configured credentials."
     },
+    "empty_link_table": {
+      "message": "An empty list of links is not written, because some actuators may answer wrongly after it."
+    },
     "link_table_capacity_not_supported": {
       "message": "The capacity of the link tables can only be read from gateway firmware 2.1.002 on."
     },
