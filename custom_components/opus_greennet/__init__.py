@@ -661,7 +661,9 @@ def _register_services(hass: HomeAssistant) -> None:
                 translation_key="invalid_configuration",
                 translation_placeholders={"device_id": device_id, "reason": problem},
             )
-        await coordinator.async_set_device_configuration(device_id, configuration)
+        # One after the other with entities and a restore of the backup page.
+        async with coordinator.setting_lock(device_id):
+            await coordinator.async_set_device_configuration(device_id, configuration)
 
     async def handle_get_device_parameters(call: ServiceCall) -> ServiceResponse:
         coordinator = _coordinator_for_call(hass, call)

@@ -92,14 +92,14 @@ async def login(hass: HomeAssistant, manager: BackupManager) -> AsyncIterator[Lo
     await hass.http.stop()
 
 
-async def test_the_page_saves_shows_and_deletes(
+async def test_the_page_saves_and_writes_back_the_gateway(
     hass: HomeAssistant,
     gateway: FakeGateway,
     admin: User,  # noqa: F811
     manager: BackupManager,
     login: Login,
 ) -> None:
-    """Every command works over the connection."""
+    """Every command for the gateway side works over the connection."""
     gateway.devices = [device_object(DEVICE, "D2-01-0E", friendly_id="Before")]
     entry = await setup_bridge(hass, gateway)
     browser = await login(admin)
@@ -119,6 +119,23 @@ async def test_the_page_saves_shows_and_deletes(
         wrong = await call("gateway_show", backup_id=backup_id, password="x" * 12)
         assert "Wrong password" in wrong["error"]["message"]
 
+        gateway.devices[0]["friendlyId"] = "After"
+        check = await call(
+            "gateway_check",
+            entry_id=entry.entry_id,
+            backup_id=backup_id,
+            password=PASSWORD,
+            devices=[DEVICE],
+        )
+        (plan,) = (await _finish(manager))["result"]["devices"]
+        assert plan["changes"] == ["Name: After → Before"]
+        assert (await call("gateway_restore", check_id=check["result"]))["success"]
+        (result,) = (await _finish(manager))["result"]["devices"]
+        assert result["errors"] == []
+        assert gateway.devices[0]["friendlyId"] == "Before"
+
+        forget = {"backup_id": backup_id, "devices": [DEVICE]}
+        assert (await call("open_forget", **forget))["success"]
         assert (await call("delete", backup_id=backup_id))["success"]
         gone = await call("gateway_show", backup_id=backup_id, password=PASSWORD)
         assert gone["error"] == {
@@ -223,8 +240,19 @@ async def test_only_administrators_reach_the_backups(
         for name, fields in (
             ("info", {}),
             ("delete", {"backup_id": backup_id}),
+            ("open_forget", {"backup_id": backup_id, "devices": []}),
             ("gateway_create", {"entry_id": "x", "password": PASSWORD}),
             ("gateway_show", {"backup_id": backup_id, "password": PASSWORD}),
+            (
+                "gateway_check",
+                {
+                    "entry_id": "x",
+                    "backup_id": backup_id,
+                    "password": PASSWORD,
+                    "devices": [DEVICE],
+                },
+            ),
+            ("gateway_restore", {"check_id": "x"}),
             ("subscribe", {}),
         ):
             answer = await call(name, **fields)

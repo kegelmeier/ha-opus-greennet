@@ -43,8 +43,8 @@ Works with both OPUS gateways, the black **OPUS greenNet gateway** and the newer
 - **Diagnostics** with redacted downloads, plus actions for device
   configuration (ReCom) and [on-demand status queries](docs/examples.md#request-a-device-status-update).
 - **Backup of the gateway.** An encrypted copy of names, rooms, settings and
-  links of every device, to look them up after a deleted device was learned in
-  again; see [Backup page](docs/backup-page.md).
+  links of every device, and a way to write most of it back after a deleted
+  device was learned in again; see [Backup page](docs/backup-page.md).
 - **UI setup** with re-authentication and reconfiguration; English and German.
 
 ## Supported devices

@@ -40,15 +40,18 @@ from custom_components.opus_greennet.config_backup import (
     PANEL_URL_PATH,
     errors,
     gateway_engine,
+    gateway_restore,
     manager,
     store,
 )
 from custom_components.opus_greennet.config_backup.errors import async_error_text
+from custom_components.opus_greennet.config_backup.gateway_restore import DevicePlan
 from custom_components.opus_greennet.config_backup.manager import (
     BackupManager,
     JobError,
 )
 from custom_components.opus_greennet.config_backup.saved_device import (
+    SavedDevice,
     saved_devices,
     saved_values,
 )
@@ -64,10 +67,13 @@ from tests.fake_gateway import FakeGateway, device_object
 from tests.ha_helpers import setup_bridge
 from tests.test_config_backup import (
     DEVICE,
+    LINK,
     PASSWORD,
     _finish,
     _gateway_backup,
+    _learned_again,
     _no_rests,
+    _writes,
     admin,
 )
 
@@ -301,6 +307,58 @@ async def test_an_unexpected_read_error_is_logged_and_reported(
     with pytest.raises(gateway_engine.GatewayError, match="^odd$"):
         await reader.get("/devices")
     assert "Gateway request of the backup page failed" in caplog.text
+
+
+async def test_a_gateway_check_stops_on_a_wrong_choice_or_a_dead_gateway(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """Neither leaves a check behind that could be written back."""
+    jobs, entry_id, backup_id = await _gateway_backup(hass, gateway)
+    check_id = jobs.async_gateway_check(entry_id, backup_id, PASSWORD, ["0511FFFF"])
+    job = await _finish(jobs)
+    assert job["error"] == "A selected device is not in the backup."
+    gateway.drop_connection.add("/devices")
+    second = jobs.async_gateway_check(entry_id, backup_id, PASSWORD, [DEVICE])
+    job = await _finish(jobs)
+    assert job["error"] == "The gateway does not answer."
+    for failed in (check_id, second):
+        with pytest.raises(JobError, match="Please check first"):
+            jobs.async_gateway_restore(failed)
+
+
+async def test_a_device_that_vanished_after_the_check_is_not_written(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """An answer without the device says that it is gone."""
+    jobs, entry_id, backup_id = await _gateway_backup(hass, gateway)
+    gateway.devices.append(_learned_again(gateway.eurid))
+    check_id = jobs.async_gateway_check(entry_id, backup_id, PASSWORD, [DEVICE])
+    assert (await _finish(jobs))["result"]["devices"][0]["changes"]
+    gateway.responses[f"/devices/{DEVICE}"] = {"header": {"httpStatus": 200}}
+    jobs.async_gateway_restore(check_id)
+    (result,) = (await _finish(jobs))["result"]["devices"]
+    assert result["changes"] == []
+    assert result["errors"] == [
+        "The gateway does not know the device any more.",
+        "Nothing is written to this device. Please check again.",
+    ]
+    assert _writes(gateway) == []
+
+
+async def test_an_unchanged_device_is_not_mentioned_after_a_restore(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """Without differences there is nothing to write and nothing to show."""
+    gateway.devices = [device_object(DEVICE, "D2-01-0E", friendly_id="Lamp")]
+    entry = await setup_bridge(hass, gateway)
+    jobs = BackupManager(hass)
+    jobs.async_gateway_create(entry.entry_id, PASSWORD, radio=False)
+    backup_id = (await _finish(jobs))["result"]["backup_id"]
+    check_id = jobs.async_gateway_check(entry.entry_id, backup_id, PASSWORD, [DEVICE])
+    await _finish(jobs)
+    jobs.async_gateway_restore(check_id)
+    assert (await _finish(jobs))["result"]["devices"] == []
+    assert _writes(gateway) == []
 
 
 async def test_a_backup_too_large_to_open_ends_as_an_error(
@@ -556,10 +614,10 @@ def test_an_answer_that_turns_a_read_down_is_not_a_silent_device(
     error: Exception, unanswered: bool
 ) -> None:
     """Else an expired login would have the device left alone for the backup."""
-    assert manager._left_unanswered(error) is unanswered
+    assert errors.left_unanswered(error) is unanswered
     wrapped = RuntimeError("odd")
     wrapped.__cause__ = error
-    assert manager._left_unanswered(wrapped) is unanswered
+    assert errors.left_unanswered(wrapped) is unanswered
 
 
 class _Everything(set[str]):
@@ -651,6 +709,11 @@ async def test_one_device_without_an_answer_does_not_end_the_backup(
     assert job["result"]["outcome"] == "note"
     assert len(gateway.requests_to("GET", lost)) == 1
     assert "Radio readout: 1 of 2 actuators complete" in job["lines"]
+    assert job["lines"][-1].startswith("! Result: successful, with a note.")
+    # What the device lacks stands below that line, marked as well.
+    assert [
+        line for line in job["lines"] if line.startswith("  ! ") and "Not read" in line
+    ]
     assert (await jobs.async_info())["backups"][0]["partial"] is False
 
 
@@ -965,6 +1028,56 @@ def test_the_summary_tells_a_plain_backup_from_a_full_one() -> None:
     assert lines[-1] == "Result: incomplete. Missing: /devices/states"
 
 
+# -- comparing and writing one device ------------------------------------------------
+
+
+def _saved(**changes: Any) -> SavedDevice:
+    fields: dict[str, Any] = {
+        "device_id": DEVICE,
+        "name": "Lamp",
+        "location": "Bath",
+        "eep": "D2-01-0E",
+        "actuator": True,
+        "parameters": {},
+        "links": {"inbound": [], "outbound": []},
+        **changes,
+    }
+    return SavedDevice(**fields)
+
+
+PRESENT = {
+    "deviceId": DEVICE,
+    "friendlyId": "Lamp",
+    "location": "Bath",
+    "eeps": [{"eep": "D2-01-0E"}],
+}
+
+
+def _settings(**values: Any) -> dict[str, Any]:
+    rows = [{"key": key, "value": value} for key, value in values.items()]
+    return {"configuration": {"parameters": rows}}
+
+
+def _coordinator(**answers: Any) -> Any:
+    """Return a coordinator that answers with the given documents or errors."""
+    names = (
+        "async_read_and_show_settings",
+        "async_get_device_parameters",
+        "async_get_device_link_tables",
+        "async_rename_gateway_device",
+        "async_set_device_configuration",
+        "async_set_device_link_tables",
+    )
+    mocks = {}
+    for name in names:
+        answer = answers.get(name.removeprefix("async_"))
+        failed = isinstance(answer, Exception)
+        mocks[name] = (
+            AsyncMock(side_effect=answer) if failed else AsyncMock(return_value=answer)
+        )
+    return SimpleNamespace(hass=None, mask_gateway_identifiers=str, **mocks)
+
+
 def test_the_summary_survives_odd_devices() -> None:
     """The file is written already; it has to open again."""
     devices = [{"eeps": ["D2-01-01"], "configuration": []}, {"eeps": {}}]
@@ -1006,8 +1119,167 @@ def test_no_channel_hides_the_settings_of_another_one() -> None:
 
 def test_a_device_without_a_valid_id_is_left_out_of_the_list() -> None:
     """Its ID would end up in a path of the gateway."""
-    devices = [{"deviceId": "../x"}, {"deviceId": DEVICE}]
+    devices = [{"deviceId": "../x"}, PRESENT]
     assert list(saved_devices({"devices": devices})) == [DEVICE]
+
+
+def test_a_link_without_parameters_is_written_without_them() -> None:
+    """Nothing is added that the backup does not hold."""
+    link = {"deviceId": "FEF00001", "eep": "D2-01-0E"}
+    merged, _, manual = gateway_restore.merge_links([], [link])
+    assert merged == [link] and not manual
+
+
+async def test_a_sensor_is_left_to_the_user() -> None:
+    """It sleeps, so its settings are not read over the radio."""
+    coordinator = _coordinator()
+    saved = _saved(actuator=False, parameters={"interval": 5})
+    plan = await gateway_restore.async_plan(coordinator, saved, PRESENT)
+    assert not plan.changes and "sensor" in plan.manual["settings"]
+    plan = await gateway_restore.async_plan(
+        coordinator, _saved(actuator=False), PRESENT
+    )
+    assert not (plan.changes or plan.manual or plan.errors)
+    coordinator.async_read_and_show_settings.assert_not_called()
+
+
+async def test_a_device_that_is_not_ready_yet_is_left_alone() -> None:
+    """The gateway lists it already, but answers 404 when asked for it."""
+    coordinator = _coordinator()
+    now = {**PRESENT, "operable": False, "friendlyId": "Other"}
+    plan = await gateway_restore.async_plan(coordinator, _saved(name="Saved"), now)
+    assert not plan.changes and plan.name is None
+    assert "still reading in" in plan.errors[0]
+    coordinator.async_read_and_show_settings.assert_not_called()
+
+
+async def test_a_device_without_saved_settings_is_not_asked_for_them() -> None:
+    """Nothing to compare means no radio traffic."""
+    coordinator = _coordinator()
+    plan = await gateway_restore.async_plan(coordinator, _saved(), PRESENT)
+    assert not (plan.changes or plan.manual or plan.errors)
+    coordinator.async_read_and_show_settings.assert_not_called()
+    coordinator.async_get_device_link_tables.assert_not_called()
+
+
+async def test_equal_settings_need_no_list_of_allowed_values() -> None:
+    """The second radio read is saved when nothing differs."""
+    coordinator = _coordinator(read_and_show_settings=_settings(timer=5))
+    saved = _saved(parameters={"timer": 5, "lastVerticalMovementTime": 9})
+    plan = await gateway_restore.async_plan(coordinator, saved, PRESENT)
+    assert not (plan.changes or plan.manual or plan.errors)
+    coordinator.async_get_device_parameters.assert_not_called()
+
+
+async def test_only_allowed_and_really_different_values_are_written() -> None:
+    """Rounding by the device is no difference, an unknown value no write."""
+    coordinator = _coordinator(
+        read_and_show_settings=_settings(
+            ledColor="red", timer=5.0, rampingTime=1.0, dimmerMode="a"
+        ),
+        get_device_parameters={
+            "parameters": [
+                {"key": "ledColor", "values": [{"value": "red"}, {"value": "green"}]},
+                {
+                    "key": "timer",
+                    "values": [{"range": {"min": 0, "max": 9, "step": 0.5}}],
+                },
+                {"key": "rampingTime", "values": [{"range": {"min": 0, "max": 9}}]},
+                {"key": "dimmerMode", "values": [{"value": "a"}]},
+            ]
+        },
+    )
+    parameters = {
+        "ledColor": "green",
+        "timer": 5.1,
+        "rampingTime": 2.0,
+        "dimmerMode": "b",
+        "gone": 1,
+    }
+    plan = await gateway_restore.async_plan(
+        coordinator, _saved(parameters=parameters), PRESENT
+    )
+    assert plan.parameters == {"ledColor": "green", "rampingTime": 2.0}
+    assert list(plan.changes.values()) == [
+        "LED colour: Red → Green",
+        "Dimming ramp: 1.0 → 2.0",
+    ]
+    assert [line.split(":")[0] for line in plan.manual.values()] == [
+        "Dimming mode = b",
+        "gone = 1",
+    ]
+
+
+async def test_settings_of_single_channels_are_left_to_the_user() -> None:
+    """A written value would not say which channel it is for."""
+    rows = [("timer", 1), ("channel", 1), ("timer", 2)]
+    parameters = [{"key": key, "value": value} for key, value in rows]
+    coordinator = _coordinator(
+        read_and_show_settings={"configuration": {"parameters": parameters}},
+        get_device_parameters={"parameters": []},
+    )
+    saved = _saved(parameters={"timer": 1, "timer#1": 5})
+    plan = await gateway_restore.async_plan(coordinator, saved, PRESENT)
+    assert plan.parameters == {} and not plan.errors
+    (line,) = plan.manual.values()
+    assert line.startswith("Timer (channel 1) = 5: the device has settings for each")
+
+
+async def test_a_side_the_device_did_not_name_is_not_sent_empty() -> None:
+    """It is unknown, so it is only sent when a saved link is added."""
+    coordinator = _coordinator(
+        get_device_link_tables={"linkTables": {"outbound": [LINK]}}
+    )
+    present = {"device": {**PRESENT, "linkTables": {}}}
+    coordinator.client = AsyncMock(async_get=AsyncMock(return_value=present))
+    for inbound, sides in (([LINK], {"inbound", "outbound"}), ([], {"outbound"})):
+        links = {"inbound": inbound, "outbound": [{**LINK, "deviceId": "FEF00002"}]}
+        saved = _saved(links=links)
+        plan = await gateway_restore.async_plan(coordinator, saved, PRESENT)
+        assert plan.tables is not None and plan.tables.keys() == sides
+
+
+async def test_what_a_device_does_not_answer_stays_open() -> None:
+    """Settings and links on their own; the name is known without the radio."""
+    down = OpusConnectionError("down")
+    coordinator = _coordinator(read_and_show_settings=down, get_device_link_tables=down)
+    coordinator.available, coordinator.client = True, AsyncMock()
+    links = {"inbound": [LINK], "outbound": []}
+    saved = _saved(name="Saved", parameters={"timer": 5}, links=links)
+    plan = await gateway_restore.async_plan(coordinator, saved, PRESENT)
+    assert plan.writes == ("Saved", {}, None) and not plan.errors
+    assert plan.open == {
+        "settings": "Settings cannot be read: The gateway does not answer.",
+        "links": "Links cannot be read: The gateway does not answer.",
+    }
+    # What is open already is not asked again.
+    coordinator.async_read_and_show_settings.reset_mock()
+    again = await gateway_restore.async_plan(
+        coordinator, saved, PRESENT, skip=plan.open
+    )
+    assert again.open == plan.open
+    coordinator.async_read_and_show_settings.assert_not_called()
+
+
+async def test_only_what_was_planned_is_sent() -> None:
+    """Each part of a plan is written on its own."""
+    calls = {
+        "name": "async_rename_gateway_device",
+        "parameters": "async_set_device_configuration",
+        "tables": "async_set_device_link_tables",
+    }
+    values: dict[str, Any] = {
+        "name": "Lamp",
+        "parameters": {"timer": 5},
+        "tables": {"inbound": [LINK], "outbound": []},
+    }
+    for part, wanted in calls.items():
+        table = {"inbound": [], "outbound": []}
+        coordinator = _coordinator(get_device_link_tables={"linkTables": table})
+        plan = DevicePlan(DEVICE, "Lamp", links=table, **{part: values[part]})
+        assert await gateway_restore.async_apply(coordinator, plan, print) == []
+        sent = {name for name in calls.values() if getattr(coordinator, name).called}
+        assert sent == {wanted}
 
 
 # -- third review --------------------------------------------------------------------
@@ -1085,3 +1357,55 @@ def test_no_backup_takes_the_place_of_another(
     backups = BackupStore(tmp_path)
     ids = [backups.write(data, "20260101-000000") for data in (b"1", b"2")]
     assert [backups.read(backup_id) for backup_id in ids] == [b"1", b"2"]
+
+
+@pytest.mark.parametrize(
+    ("current", "saved", "allowed", "written"),
+    [
+        # Both can be written, or only the one that does no harm.
+        ((50, 60), (70, 80), ("lowerLimit", "upperLimit"), (70, 80)),
+        ((50, 60), (55, 80), ("lowerLimit",), (55, None)),
+        # The upper limit cannot be written, and the lower one would be above it.
+        ((50, 60), (70, 80), ("lowerLimit",), (None, None)),
+        ((70, 80), (50, 60), ("upperLimit",), (None, None)),
+        # It was like that before, and it gets better.
+        ((80, 50), (60, 70), ("lowerLimit",), (60, None)),
+        # Saved like this together.
+        ((50, 60), (80, 70), ("lowerLimit", "upperLimit"), (80, 70)),
+    ],
+)
+async def test_two_limits_are_not_written_against_each_other(
+    current: tuple[int, int],
+    saved: tuple[int, int],
+    allowed: tuple[str, ...],
+    written: tuple[int | None, int | None],
+) -> None:
+    """The user sets both if only one of them could be written."""
+    keys = ("lowerLimit", "upperLimit")
+    values = [{"range": {"min": 0, "max": 100, "step": 1}}]
+    coordinator = _coordinator(
+        read_and_show_settings=_settings(**dict(zip(keys, current, strict=True))),
+        get_device_parameters={
+            "parameters": [{"key": key, "values": values} for key in allowed]
+        },
+    )
+    device = _saved(parameters=dict(zip(keys, saved, strict=True)))
+    plan = await gateway_restore.async_plan(coordinator, device, PRESENT)
+    assert plan.parameters == {
+        key: value for key, value in zip(keys, written, strict=True) if value
+    }
+    texts = " ".join(plan.manual.values())
+    assert len(plan.changes) + len(plan.manual) == 2
+    assert ("does not go together" in texts) is (written == (None, None))
+
+
+@pytest.mark.parametrize("number", ["NaN", "-Infinity", "1e999", "9" * 5000])
+def test_an_impossible_number_counts_as_no_value(number: str) -> None:
+    """It could not be compared with what the device has."""
+    text = (
+        f'{{"format": "{gateway_engine.FORMAT_NAME}", "version": 1, "devices": ['
+        f'{{"deviceId": "{DEVICE}", "configuration": {{"parameters": ['
+        f'{{"key": "timer", "value": {number}}}, {{"key": "a", "value": 1.5}}]}}}}]}}'
+    )
+    backup = gateway_engine.decode_backup(text.encode())
+    assert saved_devices(backup)[DEVICE].parameters == {"a": 1.5}

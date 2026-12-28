@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from contextvars import copy_context
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from time import monotonic
 from typing import Any
 from uuid import uuid4
 
@@ -21,17 +22,21 @@ from ..api import (
     REQUEST_TIMEOUT,
     OpusApiError,
     OpusConnectionError,
-    OpusNotReadyError,
-    OpusRateLimitedError,
-    OpusTokenExpiredError,
 )
 from ..const import CONF_EAG_ID, DOMAIN
 from ..coordinator import OpusGreenNetCoordinator, mask_gateway_identifiers
-from . import gateway_engine
-from .errors import async_error_text
+from ..write_access import setting_writes_allowed
+from . import gateway_engine, gateway_restore
+from .errors import async_error_text, left_unanswered, no_answer
+from .open_parts import OpenParts
 from .saved_device import (
+    SavedDevice,
     async_places,
     async_present_devices,
+    device_labels,
+    links_of,
+    restore_label,
+    restore_title,
     saved_devices,
     saved_values,
     source_eurid,
@@ -47,12 +52,15 @@ from .store import (
     firmware_mark,
     parse_gateway_backup,
 )
-from .texts import tr
+from .texts import BAD, GOOD, LANGUAGE, WARN, tr
 
 _LOGGER = logging.getLogger(__name__)
 
 MAX_LINES = 10_000
+OUTCOME_MARKS = {"successful": GOOD, "note": WARN, "incomplete": BAD}
 NOTIFY_SECONDS = 0.2
+# A check is only good for writing this long.
+CHECK_SECONDS = 900
 RADIO_PATHS: dict[str, Callable[..., Awaitable[Any]]] = {
     "calendar": OpusGreenNetCoordinator.async_get_device_calendar,
     "configuration": OpusGreenNetCoordinator.async_get_device_configuration,
@@ -64,26 +72,20 @@ type JobResult = dict[str, Any]
 type Say = Callable[[str], None]
 
 
+type GatewayCheck = tuple[
+    str,
+    str,
+    float,
+    list[tuple[SavedDevice, gateway_restore.DevicePlan]],
+    list[str],  # chosen devices that are missing on the gateway
+    str,  # language of the texts in the plans
+    str,  # the backup
+    Callable[[str], str],  # hides the IDs of the gateways
+]
+
+
 class JobError(Exception):
     """A job cannot start or finish; the text is meant for the user."""
-
-
-def _no_answer(err: Exception) -> bool:
-    """Tell a request without any answer from one the gateway refused."""
-    cause = err if isinstance(err, OpusApiError) else err.__cause__
-    return isinstance(cause, OpusConnectionError)
-
-
-def _left_unanswered(err: Exception) -> bool:
-    """Tell a read the gateway never answered from one it turned down at once.
-
-    An expired token, a login that has to wait and a gateway that is starting
-    are answers. They say nothing about the device that was asked.
-    """
-    cause = err if isinstance(err, OpusApiError) else err.__cause__
-    return _no_answer(err) and not isinstance(
-        cause, (OpusTokenExpiredError, OpusRateLimitedError, OpusNotReadyError)
-    )
 
 
 class _GatewayReader:
@@ -117,7 +119,7 @@ class _GatewayReader:
             text = await async_error_text(self._hass, self._coordinator, err)
             if await self._offline(err):
                 raise gateway_engine.GatewayOfflineError(text) from err
-            if _left_unanswered(err):
+            if left_unanswered(err):
                 raise gateway_engine.GatewayNoAnswerError(text) from err
             raise gateway_engine.GatewayError(text) from err
 
@@ -127,7 +129,7 @@ class _GatewayReader:
         if not coordinator.available or coordinator.outages != self._outages:
             # Also if it is back already: it has restarted meanwhile.
             return True
-        if not _no_answer(err):
+        if not no_answer(err):
             return False
         # No answer in time can also be the device: ask the gateway itself.
         try:
@@ -173,6 +175,23 @@ def _masked[T](value: T, mask: Callable[[str], str]) -> T:
     return shown
 
 
+def _open_lines(plan: gateway_restore.DevicePlan) -> list[str]:
+    """Name for the log what stays open because it could not be read."""
+    return [tr("Still open: {reason}", reason=text) for text in plan.open.values()]
+
+
+def _say_plan(say: Say, plan: gateway_restore.DevicePlan) -> None:
+    """Write what a check has found about one device to the log."""
+    for line in plan.changes.values():
+        say(f"  {line}")
+    for line in (*plan.manual.values(), *_open_lines(plan)):
+        say(f"  {WARN}{line}")
+    for line in plan.errors:
+        say(f"  {BAD}{line}")
+    if not (plan.changes or plan.manual or plan.open or plan.errors):
+        say(f"  {GOOD}{tr('Nothing to write')}")
+
+
 class BackupManager:
     """Everything the page can do."""
 
@@ -180,10 +199,13 @@ class BackupManager:
         """Prepare the store; nothing is written before the first backup."""
         self.hass = hass
         self.store = BackupStore(Path(hass.config.path(FOLDER)))
+        self.open_parts = OpenParts(hass)
         self.job: dict[str, Any] | None = None
         self._task: asyncio.Task[None] | None = None
         self._listeners: set[Callable[[], None]] = set()
         self._notify_handle: asyncio.TimerHandle | None = None
+        # The last gateway check: (job ID, entry ID, time, devices with plan).
+        self._gateway_check: GatewayCheck | None = None
 
     async def async_executor[**P, T](
         self, target: Callable[P, T], *args: P.args, **kwargs: P.kwargs
@@ -228,6 +250,12 @@ class BackupManager:
                 "host": entry.data.get(CONF_HOST),
                 "loaded": (loaded := entry.state is ConfigEntryState.LOADED),
                 "available": loaded and entry.runtime_data.coordinator.available,
+                "writes_allowed": setting_writes_allowed(entry),
+                "firmware": gateway_engine.firmware_text(
+                    {"systemInfo": entry.runtime_data.coordinator.gateway_info}
+                )
+                if loaded
+                else None,
             }
             for entry in self.hass.config_entries.async_entries(
                 DOMAIN, include_ignore=False, include_disabled=False
@@ -238,7 +266,8 @@ class BackupManager:
         """Return everything the page shows besides the job."""
         return {
             "gateways": self.gateways(),
-            "backups": await self.async_executor(self.store.describe_all),
+            "backups": (backups := await self.async_executor(self.store.describe_all)),
+            "open": await self.open_parts.async_all(backup["id"] for backup in backups),
             "folder": str(self.store.folder),
             "min_password_length": MIN_PASSWORD_LENGTH,
         }
@@ -250,6 +279,7 @@ class BackupManager:
         self,
         kind: str,
         work: Callable[[Say], Awaitable[JobResult]],
+        backup_id: str | None = None,
     ) -> str:
         if self.running:
             raise JobError(
@@ -258,6 +288,7 @@ class BackupManager:
         job: dict[str, Any] = {
             "id": uuid4().hex,
             "kind": kind,
+            "backup_id": backup_id,
             "state": "running",
             "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "lines": [],
@@ -266,7 +297,7 @@ class BackupManager:
         }
         self.job = job
         # Owned by Home Assistant, not by the browser: closing the page or
-        # losing the connection does not stop a backup halfway.
+        # losing the connection does not stop a restore halfway.
         self._task = self.hass.async_create_background_task(
             self._async_run(job, work), f"{DOMAIN} backup {kind}"
         )
@@ -340,14 +371,17 @@ class BackupManager:
                 )
 
             backup_id = await self.async_executor(save)
-            summary = gateway_engine.summary(backup, places)
+            outcome = gateway_engine.report(backup)[0]
+            *summary, result = gateway_engine.summary(backup, places)
             for line in summary:
-                say(line)
+                # Indented is what one device lacks.
+                say(f"  {WARN}{line.strip()}" if line.startswith(" ") else line)
+            say(f"{OUTCOME_MARKS[outcome]}{result}")
             return {
                 "backup_id": backup_id,
                 "errors": len(backup["errors"]),
                 "partial": partial,
-                "outcome": gateway_engine.report(backup)[0],
+                "outcome": outcome,
             }
 
         return self._start("gateway_create", work)
@@ -362,6 +396,291 @@ class BackupManager:
             raise JobError(tr("The gateway is not connected."))
         coordinator: OpusGreenNetCoordinator = entry.runtime_data.coordinator
         return coordinator
+
+    def _mask(
+        self, coordinator: OpusGreenNetCoordinator, *others: str | None
+    ) -> Callable[[str], str]:
+        """Return what hides the gateways' IDs, which are their passwords.
+
+        A device can still be linked to the gateway of the backup or to another
+        one that is set up here.
+        """
+        mask = self._gateway_mask(*others)
+        return lambda text: mask(coordinator.mask_gateway_identifiers(text))
+
+    @callback
+    def async_gateway_check(
+        self, entry_id: str, backup_id: str, password: str, devices: list[str]
+    ) -> str:
+        """Compare the chosen devices with a gateway backup; writes nothing."""
+        coordinator = self._coordinator(entry_id)
+        if not devices:
+            raise JobError(tr("Select at least one device."))
+
+        def load() -> tuple[dict[str, SavedDevice], str | None, str | None]:
+            backup = parse_gateway_backup(self.store.read(backup_id), password)
+            firmware = gateway_engine.firmware(backup)
+            return saved_devices(backup), source_eurid(backup), firmware
+
+        async def work(say: Say) -> JobResult:
+            self._gateway_check = None
+            saved, source, firmware = await self.async_executor(load)
+            present = await self._async_gateway_call(
+                coordinator, async_present_devices(coordinator)
+            )
+            # Kept for the restore: writing a name can change one of them.
+            places = async_places(self.hass, self._entry_of(source) or entry_id)
+            labels = dict.fromkeys(present, "") | device_labels(saved, places)
+            tables = [links_of(device) for device in present.values()]
+            tables += [device.links for device in saved.values()]
+            mask = self._mask(coordinator, source, *unknown_receivers(tables, labels))
+            planned = []
+            missing = []
+            for number, key in enumerate(dict.fromkeys(devices), start=1):
+                if (device := saved.get(key.upper())) is None:
+                    raise JobError(tr("A selected device is not in the backup."))
+                label = mask(restore_label(device, places))
+                say(f"[{number}/{len(devices)}] {label}")
+                if (now := present.get(device.device_id)) is None:
+                    missing.append(label)
+                    text = tr("Missing on the gateway: learn it in first")
+                    say(f"  {BAD}{text}")
+                    await self.open_parts.async_set(
+                        backup_id, entry_id, device.device_id, ()
+                    )
+                    continue
+                plan = await gateway_restore.async_plan(
+                    coordinator, device, now, label=label, labels=labels
+                )
+                plan.title, plan.place = restore_title(device, places)
+                await self.open_parts.async_checked(backup_id, entry_id, plan)
+                planned.append((device, plan))
+                _say_plan(lambda line: say(mask(line)), plan)
+            assert self.job is not None
+            self._gateway_check = (
+                self.job["id"],
+                entry_id,
+                monotonic(),
+                planned,
+                missing,
+                LANGUAGE.get(),
+                backup_id,
+                mask,
+            )
+            return {
+                "entry_id": entry_id,
+                "devices": [_masked(plan.as_dict(), mask) for _, plan in planned],
+                "missing": missing,
+                # Also for a file whose name does not tell it.
+                "firmware": firmware,
+            }
+
+        return self._start("gateway_check", work, backup_id)
+
+    async def async_open_forget(self, backup_id: str, devices: list[str]) -> None:
+        """Stop reminding of what is open for these devices; nothing is written."""
+        if self.running:
+            raise JobError(
+                tr("Something is already running. Wait until it has finished.")
+            )
+        await self.open_parts.async_forget(backup_id, devices)
+
+    @callback
+    def async_gateway_restore(self, check_id: str) -> str:
+        """Write what the check with this ID showed, and read it back.
+
+        Each device is compared once more right before writing. If anything
+        moved since the check, that device is left alone.
+        """
+        check = self._gateway_check
+        if (
+            check is None
+            or check[0] != check_id
+            or monotonic() - check[2] > CHECK_SECONDS
+        ):
+            raise JobError(tr("Please check first, then write back."))
+        _, entry_id, _, planned, missing, language, backup_id, mask = check
+        coordinator = self._coordinator(entry_id)
+        entry = self.hass.config_entries.async_get_entry(entry_id)
+        if entry is None or not setting_writes_allowed(entry):
+            raise JobError(
+                tr(
+                    "Write access to devices is off. Turn it on under "
+                    "Settings > Devices & services > Opus GreenNet Bridge > "
+                    "Configure."
+                )
+            )
+
+        async def work(say: Say) -> JobResult:
+            # The result repeats texts of the check, so stay in its language.
+            LANGUAGE.set(language)
+            self._gateway_check = None
+            # Before the first write: what a restart or a power cut leaves out
+            # would otherwise be named nowhere.
+            await self.open_parts.async_add(
+                backup_id,
+                entry_id,
+                {
+                    plan.device_id.upper(): {
+                        *map(gateway_restore.part_of, plan.changes),
+                        *plan.open,
+                    }
+                    for _, plan in planned
+                    if plan.changes
+                },
+            )
+            results = []
+            for device, plan in planned:
+                if not plan.changes:
+                    # Nothing to write, but open steps stay on the screen.
+                    if plan.manual or plan.errors or plan.open:
+                        results.append(_masked(plan.as_dict(), mask))
+                    continue
+                say(plan.label)
+                # Settings that are changed in Home Assistant wait until this
+                # device is written and read back.
+                async with coordinator.setting_lock(plan.device_id):
+                    result, left, unsure = await self._async_restore_device(
+                        coordinator, device, plan, lambda line: say(mask(line))
+                    )
+                await self.open_parts.async_written(
+                    backup_id, entry_id, device.device_id, left, unsure
+                )
+                results.append(_masked(result, mask))
+            return {"devices": results, "missing": missing}
+
+        return self._start("gateway_restore", work, backup_id)
+
+    async def _async_restore_device(
+        self,
+        coordinator: OpusGreenNetCoordinator,
+        device: SavedDevice,
+        plan: gateway_restore.DevicePlan,
+        say: Say,
+    ) -> tuple[dict[str, Any], set[str], set[str]]:
+        """Compare one device again, write it and read it back.
+
+        Returns what the page shows, the parts that are still open and those
+        that are not known to be done.
+        """
+        result = plan.as_dict()
+        now = await self._async_replan(coordinator, device, plan, skip=plan.open)
+        # A part that has fallen silent since the check is left out.
+        shown = plan.without(now.open)
+        if now.errors or (now.writes, now.changes) != (shown.writes, shown.changes):
+            nothing = tr("Nothing is written to this device. Please check again.")
+            errors = now.errors or [tr("Changed since the check.")]
+            result["changes"] = []
+            result["errors"] = list(dict.fromkeys((*errors, nothing)))
+            for line in result["errors"]:
+                say(f"  {BAD}{line}")
+            return result, set(now.open), set(gateway_restore.PARTS)
+        if not shown.changes:
+            result["changes"], result["open"] = [], list(now.open.values())
+            for line in _open_lines(now):
+                say(f"  {WARN}{line}")
+            return result, set(now.open), set()
+        # Links that turn out to be unreadable are taken out of the plan.
+        unsure = {gateway_restore.part_of(key) for key in now.changes}
+        errors = await gateway_restore.async_apply(coordinator, now, say)
+        after = await self._async_replan(
+            coordinator, device, plan, now.parameters, skip=now.open
+        )
+        # Written, but it could not be read back.
+        unread = after.open.keys() - now.open.keys()
+        unread &= {gateway_restore.part_of(key) for key in now.changes}
+        for part in sorted(unread - now.sent):
+            unread.remove(part)
+            now.open[part] = after.open[part]
+            now.changes = now.without([part]).changes
+        # The links can have fallen silent right before they were sent.
+        result["open"] = list(now.open.values())
+        left = now.open.keys() | unread
+        if after.errors:
+            # Sent is not the same as arrived: claim nothing.
+            result["changes"] = []
+            nothing = tr("Nothing is written to this device. Please check again.")
+            errors.extend(line for line in after.errors if line != nothing)
+            errors.append(
+                tr(
+                    "The device could not be read afterwards. Possibly only a "
+                    "part has arrived. Please check again."
+                )
+            )
+        else:
+            # By key, not by text: the text names the value before. What is now
+            # up to the user was stored differently.
+            wrong = after.changes | {
+                key: line for key, line in after.manual.items() if key in now.changes
+            }
+            unsure = {gateway_restore.part_of(key) for key in wrong}
+            for key, line in wrong.items():
+                # What was not sent is not refused either: see side_effects.
+                if key not in now.changes and key in now.present:
+                    continue
+                if gateway_restore.part_of(key) in now.sent:
+                    errors.append(tr("Not accepted: {c}", c=line))
+                elif key not in now.changes:
+                    errors.append(
+                        tr("{name}: different now, but not written.", name=line)
+                    )
+            errors.extend(gateway_restore.unexpected_links(now, after))
+            errors.extend(gateway_restore.side_effects(now, after))
+            result["changes"] = [
+                line
+                for key, line in now.changes.items()
+                if key not in wrong and gateway_restore.part_of(key) not in unread
+            ]
+            errors.extend(
+                tr("{reason} Sent, but not confirmed.", reason=after.open[part])
+                for part in sorted(unread)
+            )
+        result["errors"] = errors
+        for line in errors:
+            say(f"  {BAD}{line}")
+        for line in _open_lines(now):
+            say(f"  {WARN}{line}")
+        if result["changes"] and not errors:
+            say(f"  {GOOD}{tr('Read back and confirmed')}")
+        return result, left, unsure
+
+    async def _async_gateway_call[T](
+        self, coordinator: OpusGreenNetCoordinator, call: Awaitable[T]
+    ) -> T:
+        try:
+            return await call
+        except OpusApiError as err:
+            text = await async_error_text(self.hass, coordinator, err)
+            raise JobError(text) from err
+
+    async def _async_replan(
+        self,
+        coordinator: OpusGreenNetCoordinator,
+        device: SavedDevice,
+        plan: gateway_restore.DevicePlan,
+        written: Iterable[str] = (),
+        *,
+        skip: Mapping[str, str],
+    ) -> gateway_restore.DevicePlan:
+        """Read a device again and compare it; a failure is an error of the plan."""
+        raw_id = plan.device_id
+        try:
+            now = await gateway_restore.async_present_device(coordinator, raw_id)
+        except OpusApiError as err:
+            error = await async_error_text(self.hass, coordinator, err)
+        else:
+            if now is not None:
+                return await gateway_restore.async_plan(
+                    coordinator,
+                    device,
+                    now,
+                    written,
+                    label=plan.label,
+                    labels=plan.labels,
+                    skip=skip,
+                )
+            error = tr("The gateway does not know the device any more.")
+        return gateway_restore.DevicePlan(raw_id, plan.label, errors=[error])
 
     @callback
     def _gateway_mask(self, *others: str | None) -> Callable[[str], str]:
@@ -422,17 +741,7 @@ class BackupManager:
             # chosen either.
             own = self._gateway_mask(eurid)
             found = {k: d for k, d in saved_devices(backup).items() if own(k) == k}
-            # A button may only be known here, a deleted device only in the backup.
-            labels = dict.fromkeys(places, "")
-            labels |= {
-                key: gateway_engine.place_text(device.name, device.location) or ""
-                for key, device in found.items()
-            }
-            labels |= {
-                key: label
-                for key, place in places.items()
-                if (label := gateway_engine.place_text(*place))
-            }
+            labels = device_labels(found, places)
             strangers = unknown_receivers((d.links for d in found.values()), labels)
             mask = self._gateway_mask(eurid, *strangers)
             saved = {key: (d, saved_values(d, labels)) for key, d in found.items()}
@@ -479,6 +788,9 @@ class BackupManager:
         if self.running:
             raise JobError(tr("Nothing can be deleted while a job is running."))
         await self.async_executor(self.store.delete, backup_id)
+        await self.open_parts.async_clear(backup_id)
+        # A check of it must not be written any more.
+        self._gateway_check = None
 
     async def async_import(self, data: bytes, name: str = "") -> str:
         """Store an uploaded backup file; its name may tell when it was made."""

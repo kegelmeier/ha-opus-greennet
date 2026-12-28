@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import json
 import re
+from itertools import chain
 from pathlib import Path
 from string import Formatter
 from types import SimpleNamespace
@@ -20,14 +21,22 @@ from custom_components.opus_greennet.config_backup.api import (
 )
 from custom_components.opus_greennet.config_backup.german import GERMAN
 from custom_components.opus_greennet.config_backup.manager import BackupManager
-from custom_components.opus_greennet.config_backup.saved_device import PARAMETER_NAMES
+from custom_components.opus_greennet.config_backup.saved_device import (
+    PARAMETER_NAMES,
+    VALUE_NAMES,
+)
 from custom_components.opus_greennet.config_backup.texts import (
     LANGUAGE,
     set_language,
     tr,
 )
+from tests.fake_gateway import FakeGateway
 from tests.test_config_backup import (
+    DEVICE,
     PASSWORD,
+    _finish,
+    _gateway_backup,
+    _learned_again,
 )
 
 FOLDER = (
@@ -96,7 +105,8 @@ def test_values_are_not_read_as_placeholders() -> None:
 
 def test_every_message_has_both_languages() -> None:
     """No text is missing, left over or has other placeholders."""
-    assert _python_texts() | set(PARAMETER_NAMES.values()) == set(GERMAN)
+    names = {*PARAMETER_NAMES.values(), *chain(*map(dict.values, VALUE_NAMES.values()))}
+    assert _python_texts() | names == set(GERMAN)
     for english, german in GERMAN.items():
         assert _fields(english) == _fields(german), english
         assert not GERMAN_LETTERS.search(english)
@@ -153,3 +163,46 @@ async def test_each_command_answers_in_its_own_language(
         for name, message in (("../x", error), (backup_id, damaged)):
             await call("gateway_show", backup_id=name, password=PASSWORD, **fields)
             connection.send_error.assert_called_with(1, "backup_error", message)
+
+
+async def test_gateway_check_and_restore_in_different_languages(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """What was refused is still recognised after a change of language."""
+    set_language("en")
+    manager, entry_id, backup_id = await _gateway_backup(hass, gateway)
+    gateway.devices.append(_learned_again(gateway.eurid))
+    check_id = manager.async_gateway_check(entry_id, backup_id, PASSWORD, [DEVICE])
+    (plan,) = (await _finish(manager))["result"]["devices"]
+    # The page shows these as a table, a link stays a line of its own.
+    assert plan["title"] == "Rollo Süd" and plan["place"].startswith("Bad")
+    assert plan["values"] == [
+        {
+            "text": f"{name}: {before} → {after}",
+            "name": name,
+            "before": before,
+            "after": after,
+        }
+        for name, before, after in (
+            ("Name", "Neues Gerät", "Rollo Süd"),
+            ("Travel time", "12.0", "25.5"),
+        )
+    ]
+    assert plan["changes"] == [
+        "Name: Neues Gerät → Rollo Süd",
+        "Travel time: 12.0 → 25.5",
+        "Button/sensor FEF00001 (F6-02-01, rocker A0AI): add",
+    ]
+
+    async def refuse(method: str, path: str, body: Any) -> None:
+        if method == "PUT" and path.endswith("/linkTables"):
+            gateway.status[path] = 400
+        else:
+            gateway.status.pop(f"/devices/{DEVICE}/linkTables", None)
+
+    gateway.on_request = refuse
+    set_language("de")
+    manager.async_gateway_restore(check_id)
+    (result,) = (await _finish(manager))["result"]["devices"]
+    assert f"Not accepted: {plan['changes'][2]}" in result["errors"]
+    assert result["changes"] == plan["changes"][:2]

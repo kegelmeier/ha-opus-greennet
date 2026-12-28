@@ -80,13 +80,22 @@ async def test_a_backup_shows_the_firmware_of_its_gateway(
     hass: HomeAssistant, gateway: FakeGateway
 ) -> None:
     gateway.system_info = {"version": REAL, "appVersion": "2.15.1.0"}
+    gateway.devices = [device_object(DEVICE, "D2-05-02")]
     entry = await setup_bridge(hass, gateway)
     jobs = BackupManager(hass)
     backup_id = await _backup(jobs, entry.entry_id)
     (listed,) = (await jobs.async_info())["backups"]
+    assert jobs.gateways()[0]["firmware"] == "1.21.30"
     assert listed["id"].endswith("-v1.21.30") and listed["firmware"] == "1.21.30"
     shown = await jobs.async_gateway_show(backup_id, PASSWORD)
     assert shown["firmware"] == "1.21.30"
+    # The check before writing back names it even if the file name does not.
+    old = jobs.store.write(jobs.store.read(backup_id))
+    assert "-v" not in old
+    jobs.async_gateway_check(entry.entry_id, old, PASSWORD, [shown["devices"][0]["id"]])
+    assert jobs._task is not None
+    await jobs._task
+    assert jobs.job is not None and jobs.job["result"]["firmware"] == "1.21.30"
 
 
 async def test_devices_carry_their_name_and_area_from_home_assistant(
