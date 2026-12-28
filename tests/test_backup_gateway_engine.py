@@ -137,7 +137,7 @@ async def test_a_missed_radio_read_is_repeated_once_at_the_end() -> None:
     ]
     assert set(backup["radio_reads"][ACTUATOR]) == set(gb.RADIO_PARTS)
     assert [error["path"] for error in backup["errors"]] == ["/devices"]
-    assert "  [1/1] Kueche-Licht (Kueche), Einstellungen: gelesen" in lines
+    assert "  ✓ [1/1] Kueche-Licht (Kueche), Einstellungen: gelesen" in lines
 
 
 async def test_a_device_listed_twice_does_not_end_the_backup() -> None:
@@ -211,7 +211,7 @@ async def test_nothing_is_asked_after_the_gateway_went_offline(
     assert len(backup["devices"]) == 2
     # The part that failed before the outage is still named.
     assert [e["path"] for e in backup["errors"][1:]] == ([lost] if again else [])
-    assert lines[-1].startswith("Das Gateway antwortet nicht mehr: weg")
+    assert lines[-1].startswith("✗ Das Gateway antwortet nicht mehr: weg")
     assert "Unvollständig" in gb.summary(backup)[1]
 
 
@@ -378,7 +378,7 @@ async def test_several_failed_reads_in_a_row_give_the_gateway_a_rest() -> None:
     assert waits.count(gb.FAILED_REST) == 1
     after_rest = gw.requests.index(f"/devices/{MANY[1]}/configuration") + 1
     assert gw.requests[after_rest] == "/system/info"
-    assert "Mehrere Abfragen sind fehlgeschlagen. 10 s Pause." in lines
+    assert "  ! Mehrere Abfragen sind fehlgeschlagen. 10 s Pause." in lines
     # All of it was read in the second attempt.
     assert backup["interrupted"] is None and backup["errors"] == []
 
@@ -415,7 +415,7 @@ async def test_a_device_the_gateway_does_not_answer_for_is_left_alone() -> None:
     backup, waits, lines = await _paced(gw)
     assert [path for path in gw.requests if MANY[1] in path] == [silent]
     assert waits.count(gb.NO_ANSWER_REST) == 1
-    assert "Das Gateway hat nicht rechtzeitig geantwortet. 60 s Pause." in lines
+    assert "  ! Das Gateway hat nicht rechtzeitig geantwortet. 60 s Pause." in lines
     assert backup["interrupted"] is None
     assert backup["errors"] == [{"path": silent, "error": "stumm"}]
     assert set(backup["radio_reads"][MANY[2]]) == set(gb.RADIO_PARTS)
@@ -586,7 +586,7 @@ def test_saved_values_are_shown_for_setting_them_by_hand() -> None:
         "devices": [device],
     }
     assert saved_values(saved_devices(backup)[ACTUATOR]) == {
-        "settings": ["LED-Farbe: green", "unknownKey: 3 s", "Repeater: off"],
+        "settings": ["LED-Farbe: Grün", "unknownKey: 3 s", "Repeater: off"],
         "inbound": ["FEF00001 (F6-02-01, Kanal 1, Wippe A0AI, centralOn = false)"],
         "outbound": ["…DD04"],
     }
@@ -716,7 +716,7 @@ async def test_the_log_shows_the_last_signal_of_an_actuator(
     backup = await gb.read_gateway(
         gw, radio=True, progress=lines.append, pause=_no_pause
     )
-    first = "  [1/1] Kueche-Licht: 2 Teile gelesen"
+    first = "  ! [1/1] Kueche-Licht: 2 Teile gelesen"
     assert (f"{first}, {text}" if text else first) in lines
     notes = [f"{NOT_BY_RADIO}Verknüpfungen (Stand unbekannt)"]
     assert gb.stored_notes(backup)[ACTUATOR] == [
@@ -814,8 +814,8 @@ async def test_the_log_names_devices_as_in_home_assistant() -> None:
         places=places,
     )
     label = "Deckenlampe (Küche unten, Gateway: Kueche-Licht)"
-    assert f"  [1/1] {label}: 2 Teile gelesen" in lines
-    assert f"  [1/1] {label}, Verknüpfungen: keine Antwort" in lines
+    assert f"  ! [1/1] {label}: 2 Teile gelesen" in lines
+    assert f"  ! [1/1] {label}, Verknüpfungen: keine Antwort" in lines
     text = gb.summary(backup, places)
     assert f"  {label}, {ACTUATOR}, Verknüpfungen: {path}: kaputt" in text
     assert text[-1].endswith(label)

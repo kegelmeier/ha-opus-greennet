@@ -330,6 +330,34 @@ class FakeGateway:
             if device is None:
                 return {"header": {"httpStatus": 404, "message": "unknown device"}}
             if len(parts) == 2:
+                if method == "POST":
+                    sent = (body or {}).get("device", {})
+                    # Seen on firmware 1.21.30 for a new name; not tried there
+                    # for taking over a device, so the strict reading.
+                    version = str(self.system_info.get("version", ""))
+                    if "deviceId" not in sent and (
+                        "1.21" in version
+                        or not (version.startswith("2.") or "operable" in sent)
+                    ):
+                        return {
+                            "header": {
+                                "httpStatus": 400,
+                                "message": "missing device ID",
+                            }
+                        }
+                    name = sent.get("friendlyId")
+                    # Seen on firmware 1.21.30: each name only once.
+                    if name is not None and any(
+                        d is not device and d.get("friendlyId") == name
+                        for d in self.devices
+                    ):
+                        return {
+                            "header": {
+                                "httpStatus": 400,
+                                "message": f"duplicated ID {name}",
+                            }
+                        }
+                    device.update(sent)
                 return {"header": {**ok, "content": "device"}, "device": device}
             if parts[2] == "configuration":
                 # The device's configuration: a PUT stores its parameters (like
@@ -353,6 +381,16 @@ class FakeGateway:
                 return {
                     "header": {**ok, "content": "configuration"},
                     "configuration": {"deviceId": parts[1], "parameters": stored},
+                }
+            if parts[2] == "linkTables" and "linkTables" in device:
+                # A PUT replaces the lists it names and keeps the others, as
+                # measured with firmware 1.21.30.
+                if method == "PUT":
+                    device["linkTables"] |= (body or {}).get("linkTables", {})
+                    return {"header": ok}
+                return {
+                    "header": {**ok, "content": "linkTables"},
+                    "linkTables": device["linkTables"],
                 }
             if method == "PUT":
                 return {"header": ok}

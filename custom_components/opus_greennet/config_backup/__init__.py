@@ -1,7 +1,7 @@
 """Backup page in the Home Assistant sidebar (administrators only).
 
-``gateway_engine.py`` reads the gateway and ``store.py`` encrypts and keeps the
-files. Nothing on this page writes to the gateway.
+``gateway_engine.py`` reads the gateway, ``store.py`` encrypts and keeps the files
+and ``gateway_restore.py`` writes back to devices that were learned in again.
 """
 
 from __future__ import annotations

@@ -34,6 +34,45 @@ GERMAN: dict[str, str] = {
         "Bitte noch einmal starten."
     ),
     "The gateway is not connected.": "Das Gateway ist nicht verbunden.",
+    "Select at least one device.": "Wähle mindestens ein Gerät aus.",
+    "A selected device is not in the backup.": "Ein gewähltes Gerät steht nicht in der Sicherung.",
+    "The gateway is still reading in this device. Wait about a minute, then "
+    "check again. If it stays like this, learn it in once more.": "Das Gateway "
+    "liest dieses Gerät noch ein. Warte etwa eine Minute und prüfe dann noch "
+    "einmal. Bleibt es dabei, lerne es noch einmal an.",
+    "Nothing is written to this device. Please check again.": "An dieses Gerät wird nichts geschrieben. Bitte noch einmal prüfen.",
+    "{name} = {value}: the device has settings for each channel, please set it by hand.": "{name} = {value}: Das Gerät hat Einstellungen je Kanal, bitte von Hand setzen.",
+    "Missing on the gateway: learn it in first": "Fehlt am Gateway: zuerst anlernen",
+    "Please check first, then write back.": "Bitte zuerst prüfen, dann zurückspielen.",
+    "The gateway does not know the device any more.": "Das Gateway kennt das Gerät nicht mehr.",
+    "Changed in the meantime, so they were not sent.": "Haben sich inzwischen geändert und wurden darum nicht gesendet.",
+    "Changed since the check.": "Hat sich seit dem Prüfen geändert.",
+    (
+        "The device could not be read afterwards. Possibly only a part has "
+        "arrived. Please check again."
+    ): (
+        "Das Gerät ließ sich danach nicht auslesen. Es kann sein, dass nur ein "
+        "Teil angekommen ist. Bitte neu prüfen."
+    ),
+    "Not accepted: {c}": "Nicht übernommen: {c}",
+    "Room": "Raum",
+    # What changed between two backups.
+    "{name} is now {new}, before it was {old}.": (
+        "{name} ist jetzt {new}, vorher war es {old}."
+    ),
+    (
+        "{name} = {value}: does not go together with {other}, please set both by hand."
+    ): "{name} = {value}: passt nicht zu {other}, bitte beide von Hand einstellen.",
+    "The link {link} was there before and is now missing.": (
+        "Die Verknüpfung {link} war vorher da und fehlt jetzt."
+    ),
+    "The link {link} is now there, but was not sent.": (
+        "Die Verknüpfung {link} ist jetzt da, wurde aber nicht gesendet."
+    ),
+    "The link {link} is now there more than once.": (
+        "Die Verknüpfung {link} ist jetzt mehrfach da."
+    ),
+    "Read back and confirmed": "Zurückgelesen und bestätigt",
     "Nothing can be deleted while a job is running.": "Während eines Vorgangs lässt sich nichts löschen.",
     "Not a gateway backup.": "Keine Gateway-Sicherung.",
     "Unknown version {version}.": "Unbekannte Version {version}.",
@@ -48,7 +87,7 @@ GERMAN: dict[str, str] = {
         "Funkabfrage bei {count} Aktoren, eine nach der anderen. Das dauert einige "
         "Minuten."
     ),
-    "  [{number}/{count}] {name}: {count_2} parts read": "  [{number}/{count}] {name}: {count_2} Teile gelesen",
+    "[{number}/{count}] {name}: {count_2} parts read": "[{number}/{count}] {name}: {count_2} Teile gelesen",
     "Asking once more for {count} parts.": "Noch einmal werden {count} Teile abgefragt.",
     "Asking once more for 1 part.": "Noch einmal wird 1 Teil abgefragt.",
     (
@@ -149,10 +188,72 @@ GERMAN: dict[str, str] = {
     "Repeater: {state}": "Repeater: {state}",
     "channel {channel}": "Kanal {channel}",
     "rocker {value}": "Wippe {value}",
+    "{deviceid} has unknown details, please link it by hand.": "{deviceid} enthält unbekannte Angaben, bitte von Hand verknüpfen.",
+    "{describe_link} is already linked with other values, please check by hand.": (
+        "{describe_link} ist schon mit anderen Werten verknüpft, bitte von Hand prüfen."
+    ),
+    "{describe_link}: add": "{describe_link} ergänzen",
+    (
+        "The device is learned in with another profile ({eep}) than in the backup "
+        "({eep_2}). Nothing is written."
+    ): (
+        "Das Gerät ist mit einem anderen Profil angelernt ({eep}) als in der "
+        "Sicherung ({eep_2}). Es wird nichts geschrieben."
+    ),
+    (
+        "Set the room “{location}” in the gateway by hand, the gateway does not "
+        "accept it here."
+    ): (
+        "Raum „{location}“ im Gateway von Hand setzen, das Gateway nimmt ihn hier "
+        "nicht an."
+    ),
+    (
+        "Check the settings of this sensor by hand: it sleeps most of the time and "
+        "cannot be reached reliably over the radio."
+    ): (
+        "Einstellungen dieses Sensors von Hand prüfen: Er schläft meist und ist "
+        "per Funk nicht verlässlich erreichbar."
+    ),
+    "Settings cannot be read: {err}": "Einstellungen nicht lesbar: {err}",
+    "{name} = {value}: the device does not accept this, please check by hand.": "{name} = {value}: nimmt das Gerät so nicht an, bitte von Hand prüfen.",
+    "Still open: {reason}": "Noch offen: {reason}",
+    "{reason} Sent, but not confirmed.": "{reason} Gesendet, aber nicht bestätigt.",
+    "in Home Assistant: {name}": "in Home Assistant: {name}",
+    "Links cannot be read: {err}": "Verknüpfungen nicht lesbar: {err}",
+    "unknown": "unbekannt",
+    "the answer leaves out links the gateway knows.": "In der Antwort fehlen Verknüpfungen, die das Gateway kennt.",
+    "{name}: different now, but not written.": "{name}: jetzt anders, aber nicht geschrieben.",
+    "unexpected answer.": "unerwartete Antwort.",
+    "Button/sensor": "Taster/Sensor",
+    "Receiver": "Empfänger",
+    "{title} sent": "{title} gesendet",
+    "Nothing to write": "Nichts zu schreiben",
+    "Settings": "Einstellungen",
+    "Links": "Verknüpfungen",
     "Timer": "Timer",
     "Routing": "Routing",
     "LED channel": "LED-Kanal",
     "LED colour": "LED-Farbe",
+    "Channel 1": "Kanal 1",
+    "Channel 2": "Kanal 2",
+    "Channel 1 + 2": "Kanal 1 + 2",
+    "Inactive": "Inaktiv",
+    "Trailing edge": "Phasenabschnitt",
+    "Leading edge": "Phasenanschnitt",
+    "Both": "Beide",
+    "Green": "Grün",
+    "Off": "Aus",
+    "Red": "Rot",
+    "Bottom on": "Unten EIN",
+    "Toggle": "Umschalten",
+    "Top on": "Oben EIN",
     "States: yes": "Zustände: ja",
     "States: no": "Zustände: nein",
+    (
+        "Write access to devices is off. Turn it on under Settings > Devices & "
+        "services > Opus GreenNet Bridge > Configure."
+    ): (
+        "Der Schreibzugriff auf Geräte ist aus. Schalte ihn unter Einstellungen > "
+        "Geräte & Dienste > Opus GreenNet Bridge > Konfigurieren ein."
+    ),
 }

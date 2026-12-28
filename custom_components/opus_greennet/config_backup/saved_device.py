@@ -15,6 +15,7 @@ from ..coordinator import OpusGreenNetCoordinator
 from ..protocol import MASKED_GATEWAY_ID, metadata_text
 from .gateway_engine import (
     DEVICE_ID_RE,
+    Places,
     as_object,
     as_objects,
     as_text,
@@ -22,6 +23,7 @@ from .gateway_engine import (
     device_list,
     first_eep,
     is_actuator,
+    place_text,
 )
 from .texts import tr
 
@@ -53,6 +55,31 @@ PARAMETER_NAMES = {
     "timerLong": "Timer after a long press",
     "upperLimit": "Upper dimming limit",
     "verticalMovementTime": "Travel time",
+}
+# What the gateway calls the values of the settings above; any other value is
+# shown as it is.
+ROCKER_VALUES = {
+    "channel1": "Channel 1",
+    "channel2": "Channel 2",
+    "channelsAll": "Channel 1 + 2",
+    "inactive": "Inactive",
+}
+VALUE_NAMES = {
+    "dimmerMode": {
+        "phaseControlLower": "Trailing edge",
+        "phaseControlUpper": "Leading edge",
+    },
+    "functionExternalInput": ROCKER_VALUES,
+    "functionRockerA": ROCKER_VALUES,
+    "functionRockerB": ROCKER_VALUES,
+    "ledChannel": ROCKER_VALUES,
+    "ledColor": {"all": "Both", "green": "Green", "off": "Off", "red": "Red"},
+    "operationMode": {
+        "bottomOn": "Bottom on",
+        "timer": "Timer",
+        "toggle": "Toggle",
+        "topOn": "Top on",
+    },
 }
 # Measured by the device itself, not a setting.
 READ_ONLY_PARAMETERS = frozenset({"lastVerticalMovementTime"})
@@ -124,7 +151,7 @@ def _has_links(document: Any) -> bool:
     return any(isinstance(block.get(side), list) for side in SIDES)
 
 
-def _links(document: Any) -> dict[str, list[Link]]:
+def links_of(document: Any) -> dict[str, list[Link]]:
     """Return both sides of a ``linkTables`` block."""
     block = as_object(as_object(document).get("linkTables"))
     return {
@@ -151,7 +178,7 @@ def saved_devices(backup: Mapping[str, Any]) -> dict[str, SavedDevice]:
             continue
         read = as_object(radio.get(key))
         tables = read.get("linkTables")
-        links = _links(tables if _has_links(tables) else device)
+        links = links_of(tables if _has_links(tables) else device)
         repeater = as_object(read.get("repeaterState")).get("repeaterState")
         found[key] = SavedDevice(
             device_id=key,
@@ -182,9 +209,23 @@ def link_parameters(link: Link) -> dict[str, Any]:
     }
 
 
+def is_unused(value: Any) -> bool:
+    """Tell a function of a link that is off: the gateway lists those as well."""
+    return value is False or (isinstance(value, str) and value.casefold() == "false")
+
+
 def value_text(value: Any) -> str:
     """Return a value as the gateway writes it: true, not True."""
     return str(value).lower() if isinstance(value, bool) else str(value)
+
+
+def setting_text(key: str, value: Any, units: Mapping[str, str] | None = None) -> str:
+    """Return the value of a setting as words, or as a number with its unit."""
+    names = VALUE_NAMES.get(key.partition("#")[0], {})
+    if isinstance(value, str) and value in names:
+        return tr(names[value])
+    text = value_text(value)
+    return f"{text} {units[key]}" if units and key in units else text
 
 
 def link_name(
@@ -244,8 +285,7 @@ def saved_values(
 ) -> dict[str, list[str]]:
     """Return settings and links as text, for setting them by hand."""
     settings = [
-        f"{parameter_name(key)}: {value_text(value)}"
-        + (f" {device.units[key]}" if key in device.units else "")
+        f"{parameter_name(key)}: {setting_text(key, value, device.units)}"
         for key, value in device.parameters.items()
         if key.partition("#")[0] not in READ_ONLY_PARAMETERS
     ]
@@ -255,6 +295,38 @@ def saved_values(
         side: [describe_link(link, labels, side) for link in device.links[side]]
         for side in SIDES
     }
+
+
+def device_labels(found: Mapping[str, SavedDevice], places: Places) -> dict[str, str]:
+    """Return name and room by ID, first as in Home Assistant.
+
+    A button may only be known there, a deleted device only in the backup. Without
+    a name the text is empty: ``link_name`` has to know the device all the same.
+    """
+    saved = {key: place_text(d.name, d.location) or "" for key, d in found.items()}
+    here = {key: place_text(*place) for key, place in places.items()}
+    named = {key: label for key, label in here.items() if label}
+    return dict.fromkeys(here, "") | saved | named
+
+
+def restore_title(device: SavedDevice, places: Places) -> tuple[str, str]:
+    """Return the saved name, and where the device is and its name here."""
+    name = device.name or device.device_id
+    here, area = places.get(device.device_id, (None, None))
+    notes = [device.location] if device.location else []
+    if here and here.strip() == name:
+        here = None
+    if area == device.location:
+        area = None
+    if other := place_text(here, area) if here else area:
+        notes.append(tr("in Home Assistant: {name}", name=other))
+    return name, ", ".join(notes)
+
+
+def restore_label(device: SavedDevice, places: Places) -> str:
+    """Name a device for writing it back: as saved, then as in Home Assistant."""
+    name, place = restore_title(device, places)
+    return f"{name} ({place})" if place else name
 
 
 @callback
