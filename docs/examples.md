@@ -25,8 +25,8 @@ through the Marketplace.
 | Window handle opened or tilted, send a notification | [![Import blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fkegelmeier%2Fha-opus-greennet%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fopus_greennet%2Fwindow_handle_notification.yaml) |
 | Window handle opened or tilted, blinds move up | [![Import blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fkegelmeier%2Fha-opus-greennet%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fopus_greennet%2Fwindow_handle_blind_up.yaml) |
 | Water leak, warn | [![Import blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fkegelmeier%2Fha-opus-greennet%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fopus_greennet%2Fwater_leak_warning.yaml) |
-| Sun shading for one blind (English) | [![Import blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fkegelmeier%2Fha-opus-greennet%2Fblob%2Fbeta%2F1.4.0b1%2Fblueprints%2Fautomation%2Fopus_greennet%2Fsimple_sun_shading.yaml) |
-| Sonnenschutz für einen Rollladen (Deutsch) | [![Import blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fkegelmeier%2Fha-opus-greennet%2Fblob%2Fbeta%2F1.4.0b1%2Fblueprints%2Fautomation%2Fopus_greennet%2Fsimple_sun_shading.de.yaml) |
+| Sun shading for one blind (English) | [![Import blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fkegelmeier%2Fha-opus-greennet%2Fblob%2Fbeta%2F1.4.0b2%2Fblueprints%2Fautomation%2Fopus_greennet%2Fsimple_sun_shading.yaml) |
+| Sonnenschutz für einen Rollladen (Deutsch) | [![Import blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fkegelmeier%2Fha-opus-greennet%2Fblob%2Fbeta%2F1.4.0b2%2Fblueprints%2Fautomation%2Fopus_greennet%2Fsimple_sun_shading.de.yaml) |
 
 - **Rocker button controls a light.** Toggles, switches on or off lights when
   the chosen button is pressed. Every press counts, also the same button twice
@@ -50,9 +50,10 @@ through the Marketplace.
   conditions end, the blind goes back to its start position only if the
   blueprint closed it and it is still at the shading position. A blind that another
   automation has already closed is never raised. A helper of type *Date* keeps
-  the pause across restarts. Only presses on the wall switch count as manual
-  operation, not moves from an app or dashboard. Any cover, sensor and rocker
-  can be chosen, not only Opus GreenNet ones.
+  the pause across restarts. Check which rocker the wall switch or actuator
+  button reports. A is the default. If the event type is `buttonBI_pressed`,
+  select B. Select both only if both operate the blind. Dashboard and app
+  moves do not trigger the pause.
 - **Water leak, warn.** Runs your warning actions when a leak sensor reports
   water and can repeat them every few minutes until the sensor reports dry. A
   gateway outage (*unavailable*) does not count as dry.

@@ -6,7 +6,7 @@ blueprint:
     **Set it up in section 1.** Everything else is optional:
     1. Pick the blind.
     2. Choose how far it stays open (0 % is closed, 100 % is open).
-    3. Pick the wall switch (or the buttons of the actuator) that operate this blind.
+    3. Pick the wall switch (or the buttons of the actuator) that operate this blind. Check which rocker the button reports. Some actuators report B.
     4. Pick a helper of type "Date" for the day pause. Its help text shows how to create it.
 
     By default it shades between 10:00 and 18:00. Check the times in section 2.
@@ -72,7 +72,7 @@ blueprint:
         manual_rockers:
           name: "Rocker of this blind"
           description: >-
-            A wall switch can have several rockers (A to D). Pick only the rocker or rockers that operate this blind. A press on a rocker you did not pick does not pause this blind.
+            Rocker A is selected by default. If the actuator button reports rocker B, select B. Select both A and B only if both operate this blind. A press on a rocker you did not pick does not pause this blind.
           default:
             - A
           selector:
