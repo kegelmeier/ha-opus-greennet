@@ -40,11 +40,12 @@ GERMAN: dict[str, str] = {
     "check again. If it stays like this, learn it in once more.": "Das Gateway "
     "liest dieses Gerät noch ein. Warte etwa eine Minute und prüfe dann noch "
     "einmal. Bleibt es dabei, lerne es noch einmal an.",
+    "The device profile is missing or invalid. Nothing is written.": "Das Geräteprofil fehlt oder ist ungültig. Es wird nichts geschrieben.",
     "Nothing is written to this device. Please check again.": "An dieses Gerät wird nichts geschrieben. Bitte noch einmal prüfen.",
     "{name} = {value}: the device has settings for each channel, please set it by hand.": "{name} = {value}: Das Gerät hat Einstellungen je Kanal, bitte von Hand setzen.",
     "Missing on the gateway: learn it in first": "Fehlt am Gateway: zuerst anlernen",
     "Please check first, then write back.": "Bitte zuerst prüfen, dann zurückspielen.",
-    "The gateway does not know the device any more.": "Das Gateway kennt das Gerät nicht mehr.",
+    "The gateway did not return the requested device.": "Das Gateway hat nicht das angeforderte Gerät gemeldet.",
     "Changed in the meantime, so they were not sent.": "Haben sich inzwischen geändert und wurden darum nicht gesendet.",
     "Changed since the check.": "Hat sich seit dem Prüfen geändert.",
     (

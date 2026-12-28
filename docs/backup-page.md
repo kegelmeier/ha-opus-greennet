@@ -125,8 +125,8 @@ Rules for writing back:
   that went away in the middle, the backup names what has not been confirmed. The same
   goes for a value a device refused. If you do not want a device to be named any more,
   press the cross next to it.
-- If the gateway itself fails or refuses access, that is an error and nothing is
-  written to the device.
+- If the gateway fails or refuses access during the pre-write check, the
+  device is skipped. A failure during writing can leave some changes applied.
 - If the answer of a device does not name a list of links, it counts as empty only if
   the gateway has none stored either. Otherwise the links stay open.
 - Every request is sent once and read back. What did not arrive is reported.
@@ -143,10 +143,12 @@ Rules for writing back:
   in) is left alone, with a notice to check again.
 - An actuator can keep its settings and links while it is deleted on the gateway.
   The check then shows nothing to write for them.
-- Another profile under the same device ID stops the device. A replacement
-  device has another ID and is not covered.
+- The device ID and profile must match the backup. A missing or invalid
+  profile blocks writing. The gateway itself is never a restore target.
+  Replacing a device changes its ID and requires manual setup.
 
-On real hardware (firmware 1.21.30), the name and one setting (LED colour) were
+The beta 2 restore changes were tested with a simulated gateway.
+During earlier hardware tests on firmware 1.21.30, the name and one setting (LED colour) were
 written back to one switch, also with the connection cut in the middle and
 finished afterwards. Room, other settings and links stayed as they were. A wall
 switch entry was added to the link table of another switch in the same way, also
@@ -158,8 +160,9 @@ afterwards, were written back. Other kinds of links and devices were not tried.
 ## When something goes wrong
 
 - A file that is not an encrypted gateway backup is refused on upload.
-- Power or network loss while writing: open the backup again, press **Check what is
-  open** and write once more. What already arrived is left alone, the rest is completed.
+- After a power or network interruption, wait for the gateway to recover.
+  Open the backup and choose **Check what is open**. Verify the current values
+  and review each remaining change before deciding whether to write again.
 - The gateway takes each name only once. A device whose name another one still has is
   reported and stays open; write it back once more when the other one has its own name
   again. If two devices have swapped their names, change one by hand first.

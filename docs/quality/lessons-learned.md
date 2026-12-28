@@ -36,6 +36,16 @@ Deleting a host on the gateway can remove its associated devices, settings, stat
 
 See [device removal behavior](../devices.md#removing-or-replacing-a-device) and [gateway deletion tests](../../tests/test_remove_device_on_gateway.py).
 
+## Match the device before restoring
+
+While testing [#257](https://github.com/kegelmeier/ha-opus-greennet/pull/257) for
+1.4.0 beta 2, the fake gateway returned another D2-05-02 blind during the
+final check. Both devices had identical settings. Comparing the proposed
+changes alone let the second blind receive the name, configuration and links.
+This was a simulated failure. The [restore tests](../../tests/test_backup_restore_races.py)
+now require no writes on an ID mismatch and no confirmation from a different
+device after a write. Two missing profiles cannot establish a match either.
+
 ## A scan coincided with an outage
 
 During one experimental thorough backup in [PR #242](https://github.com/kegelmeier/ha-opus-greennet/pull/242), the gateway went offline and its reported uptime reset. The first pass saw timeouts interspersed with successful reads. The large retry batch came **after** the disconnect. The observations do not establish that the scan caused a restart. Uptime alone cannot distinguish a gateway service restart from a full reboot.

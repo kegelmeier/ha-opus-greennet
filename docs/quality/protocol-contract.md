@@ -96,6 +96,12 @@ software, logs and recorded device lists of a gateway with firmware 1.21.30
 | `POST /devices` | Add by IoT label with write access on WebUI 2026 | Send once after checking a complete device list for the normalized ID, including devices awaiting adoption (REST API §5.4) **[Code][Test]** |
 | `POST /devices/{id}` | Taking over a found device (Repairs, with write access and after the user submits the form) | Body `{"device": {"operable": true, "friendlyId": "<name>"}}` and nothing else (REST API 5.4: any other field is code 2005); sent once, never repeated; the `device` object of the answer is applied like a list entry **[Ref][Code][Test]**; on firmware 1.21.x **[Assumption]** |
 
+Some gateways list their own EURID in the device inventory. Exclude that entry
+from discovery, adoption and restore targets. For restore, compare device IDs
+case-insensitively and require a matching, well-formed EEP. A single-device
+reply must identify the requested device before planning writes or confirming
+them. A different ID must never redirect a write. **[Code][Test]**
+
 The device object of `GET /devices` and of the stream snapshot carries the same
 `linkTables` block for actuators (37 of them in the recorded list), without a
 radio request; sensors list an empty object **[HW]**. The integration keeps
