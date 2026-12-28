@@ -2,6 +2,29 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.4.0b2] - Unreleased
+
+Beta 2 lets administrators preview and restore selected device settings from an encrypted gateway backup. Thanks to @fubu2k for the restore feature and beta 1 hardware reports, and to @shuette42 for fixing the gateway discovery notice.
+
+### Before you update
+
+- **Home Assistant 2026.11.0 or newer** is required. Choose **v1.4.0b2** under **Settings → Marketplace → Opus GreenNet Bridge → Install other version** and restart Home Assistant.
+- **Start with a preview.** Keep a copy of your encrypted backup and its password. Use HTTPS. Leave device settings write access off for read-only checks. You do not need to delete a device or run a thorough scan.
+- **Write back changes the gateway and can change device behavior.** Use a spare device for testing. A release rollback cannot undo gateway writes. To return to beta 1 or stable 1.3.1, reinstall that version and restart. Beta 1 can open backups. Stable 1.3.1 has no backup page.
+
+### What changed
+
+- **Gateway restore** by @fubu2k ([#257](https://github.com/kegelmeier/ha-opus-greennet/pull/257)). Open **Opus GreenNet Bridge** in the sidebar, open a backup, select a device and choose **Check**. Review the target gateway, name, settings and links. **Write back** requires administrator access, device settings write access and confirmation of a recent check. Existing links are preserved when adding saved links.
+- **Device matching.** The preview and final check require the same device ID and a valid matching profile. A reply for another device cannot confirm a write. If interrupted, use **Check what is open** and verify current values before deciding whether to continue.
+- **Sun shading** ([hardware report](https://github.com/kegelmeier/ha-opus-greennet/pull/184#issuecomment-8143609480)). Both [blueprints](https://github.com/kegelmeier/ha-opus-greennet/blob/beta/1.4.0b2/docs/examples.md#blueprints) now explain rocker selection. A remains the default. Choose B if your actuator reports B. Existing automations can be edited directly.
+- **Gateway discovery** by @shuette42 ([#258](https://github.com/kegelmeier/ha-opus-greennet/pull/258)). A gateway listing itself no longer produces a spurious new-device repair.
+
+### What to test
+
+- **Preview first.** Compare the proposed changes with a known device. For a supervised write on spare hardware, confirm the readback and check that existing button links still work. Report the firmware, device profile and any unconfirmed parts. Keep backups, passwords, logs with identifying data and device IDs private.
+- **Limits.** Deleted devices must be learned in again. Room, repeater mode, heating calendars and per-channel settings require manual setup. Home Assistant data restore is outside this beta. See the [backup guide](https://github.com/kegelmeier/ha-opus-greennet/blob/beta/1.4.0b2/docs/backup-page.md).
+- **Hardware evidence.** @fubu2k tested an earlier restore build on one-channel switches with firmware 1.21.30, including interrupted writes. The beta 2 restore changes have been tested with a simulated gateway only. Thorough backup remains optional and adds radio traffic. An earlier experimental scan coincided with a gateway outage of unknown cause.
+
 ## [1.4.0b1] - Unreleased
 
 This first 1.4 beta adds encrypted gateway backups and automatic sun shading for one blind. Thanks to @fubu2k for both features, the bilingual interfaces and the gateway tests.
