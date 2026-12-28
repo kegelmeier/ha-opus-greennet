@@ -6,7 +6,7 @@ blueprint:
     **Richte es in Abschnitt 1 ein.** Alles andere ist freiwillig:
     1. Wähle den Rollladen.
     2. Stelle ein, wie weit er offen bleibt (0 % ist zu, 100 % ist offen).
-    3. Wähle den Wandtaster (oder die Tasten des Aktors), mit dem du diesen Rollladen bedienst.
+    3. Wähle den Wandtaster (oder die Tasten des Aktors), mit dem du diesen Rollladen bedienst. Prüfe, welche Wippe das Gerät meldet. Aktortasten können Wippe B melden.
     4. Wähle einen Helfer vom Typ „Datum“ für die Tagespause. Im Hilfetext dort steht, wie du ihn anlegst.
 
     Standardmäßig wird zwischen 10:00 und 18:00 Uhr beschattet. Prüfe die Zeiten in Abschnitt 2.
@@ -72,7 +72,7 @@ blueprint:
         manual_rockers:
           name: "Wippe dieses Rollladens"
           description: >-
-            Ein Wandtaster kann mehrere Wippen haben (A bis D). Wähle nur die Wippe oder die Wippen, mit denen du diesen Rollladen bedienst. Ein Druck auf eine Wippe, die du nicht gewählt hast, pausiert diesen Rollladen nicht.
+            Voreingestellt ist Wippe A. Meldet die Taste des Aktors Wippe B, wähle B. Wähle A und B nur dann, wenn beide diesen Rollladen bedienen. Ein Druck auf eine Wippe, die du nicht gewählt hast, pausiert diesen Rollladen nicht.
           default:
             - A
           selector:

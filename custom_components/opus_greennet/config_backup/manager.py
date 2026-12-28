@@ -892,11 +892,12 @@ class BackupManager:
             mask = self._mask(coordinator, source, *unknown_receivers(tables, labels))
             planned = []
             missing = []
-            for number, key in enumerate(dict.fromkeys(devices), start=1):
-                if (device := saved.get(key.upper())) is None:
+            selected = dict.fromkeys(key.upper() for key in devices)
+            for number, key in enumerate(selected, start=1):
+                if (device := saved.get(key)) is None:
                     raise JobError(tr("A selected device is not in the backup."))
                 label = mask(restore_label(device, places))
-                say(f"[{number}/{len(devices)}] {label}")
+                say(f"[{number}/{len(selected)}] {label}")
                 if (now := present.get(device.device_id)) is None:
                     missing.append(label)
                     text = tr("Missing on the gateway: learn it in first")
@@ -1166,7 +1167,7 @@ class BackupManager:
                     labels=plan.labels,
                     skip=skip,
                 )
-            error = tr("The gateway does not know the device any more.")
+            error = tr("The gateway did not return the requested device.")
         return gateway_restore.DevicePlan(raw_id, plan.label, errors=[error])
 
     @callback

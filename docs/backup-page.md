@@ -197,8 +197,8 @@ Rules for writing back:
   goes for a value a device refused. If you do not want a device to be named any more,
   press the cross next to it. Once you have undone all that a run has written, the page
   does not remind you of its backup any more.
-- If the gateway itself fails or refuses access, that is an error and nothing is
-  written to the device.
+- If the gateway fails or refuses access during the pre-write check, the
+  device is skipped. A failure during writing can leave some changes applied.
 - If the answer of a device does not name a list of links, it counts as empty only if
   the gateway has none stored either. Otherwise the links stay open.
 - Every request is sent once and read back. What did not arrive is reported.
@@ -216,10 +216,12 @@ Rules for writing back:
   in) is left alone, with a notice to check again.
 - An actuator can keep its settings and links while it is deleted on the gateway.
   The check then shows nothing to write for them.
-- Another profile under the same device ID stops the device. A replacement
-  device has another ID and is not covered.
+- The device ID and profile must match the backup. A missing or invalid
+  profile blocks writing. The gateway itself is never a restore target.
+  Replacing a device changes its ID and requires manual setup.
 
-On real hardware (firmware 1.21.30), the name and one setting (LED colour) were
+The beta 2 restore changes were tested with a simulated gateway.
+During earlier hardware tests on firmware 1.21.30, the name and one setting (LED colour) were
 written back to one switch, also with the connection cut in the middle and
 finished afterwards. Room, other settings and links stayed as they were. A wall
 switch entry was added to the link table of another switch in the same way, also
@@ -286,6 +288,8 @@ written and set back. Everything else was tested with the simulated gateway only
 
 ## When something goes wrong
 
+- A file that is not an encrypted gateway backup or a Home Assistant backup is refused
+  on upload.
 - A damaged Home Assistant backup is refused on upload. One already in the folder
   is listed with its error, the other backups stay usable. Of a gateway backup only
   the format is checked: whether it is intact shows when it is opened with the
@@ -293,10 +297,11 @@ written and set back. Everything else was tested with the simulated gateway only
 - A saved helper is created only if Home Assistant lists its integration as a
   helper. The check already names any other integration, or one that is not
   installed. Its entry is left out, the rest is restored.
-- Power or network loss during a write or restore: open the backup again. For a gateway
-  backup press **Check what is open**, for a Home Assistant backup check all of it, and
-  write once more. What already arrived is left alone, the rest is completed. Each run
-  has its own undo; to get back to the very start, undo the newest one first.
+- After a power or network interruption, wait for the gateway to recover. Open the
+  backup again. For a gateway backup choose **Check what is open**, for a Home Assistant
+  backup check all of it. Verify the current values and review each remaining change
+  before deciding whether to write again. Each run has its own undo; to get back to
+  the very start, undo the newest one first.
 - The gateway takes each name only once. A device whose name another one still has is
   reported and stays open; write it back once more when the other one has its own name
   again. If two devices have swapped their names, change one by hand first.

@@ -432,7 +432,7 @@ async def test_a_device_that_vanished_after_the_check_is_not_written(
     (result,) = (await _finish(jobs))["result"]["devices"]
     assert result["changes"] == []
     assert result["errors"] == [
-        "The gateway does not know the device any more.",
+        "The gateway did not return the requested device.",
         "Nothing is written to this device. Please check again.",
     ]
     assert _writes(gateway) == []
@@ -1503,3 +1503,14 @@ def test_an_impossible_number_counts_as_no_value(number: str) -> None:
     )
     backup = gateway_engine.decode_backup(text.encode())
     assert saved_devices(backup)[DEVICE].parameters == {"a": 1.5}
+
+
+@pytest.mark.parametrize("profile", [None, "invalid"])
+async def test_restore_requires_a_known_profile(profile: str | None) -> None:
+    """Two missing or malformed profiles do not establish a match."""
+    coordinator = _coordinator()
+    saved = _saved(eep=profile, name="Saved")
+    present = {**PRESENT, "eeps": [{"eep": profile}]}
+    plan = await gateway_restore.async_plan(coordinator, saved, present)
+    assert plan.errors and not plan.changes
+    coordinator.async_read_and_show_settings.assert_not_called()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from time import monotonic
 from typing import Any
 from unittest.mock import patch
 
@@ -564,3 +565,95 @@ async def test_a_check_and_a_restore_never_show_the_id_of_another_gateway(
     manager.async_gateway_check(listed["entry_id"], other, PASSWORD, [DEVICE])
     missing = (await _finish(manager))["result"]["missing"]
     assert missing[0].startswith("To <gateway-id>")
+
+
+async def test_restore_refuses_substituted_device_on_recheck(
+    gateway: FakeGateway, checked: Checked
+) -> None:
+    """Matching profiles and values cannot authorize a different device."""
+    manager, _, check_id = checked
+    other = "CCDD0033"
+    gateway.devices.append({**_learned_again(gateway.eurid), "deviceId": other})
+    gateway.responses[PATH] = {
+        "header": {"httpStatus": 200, "content": "device"},
+        "device": gateway.devices[-1],
+    }
+    gateway.responses[f"/devices/{other}/parameters"] = gateway.responses[
+        f"{PATH}/parameters"
+    ]
+    gateway.requests.clear()
+    result = await _restore(manager, check_id)
+    assert _writes(gateway) == []
+    assert not any(other in path for _, path, _ in gateway.requests)
+    assert result["errors"] and not result["changes"]
+
+
+async def test_restore_checks_each_device_once_regardless_of_id_case(
+    gateway: FakeGateway, checked: Checked
+) -> None:
+    """A repeated selection must not schedule duplicate writes."""
+    manager, _, _ = checked
+    assert manager.job is not None
+    (entry,) = manager.hass.config_entries.async_entries(DOMAIN)
+    check_id = manager.async_gateway_check(
+        entry.entry_id, manager.job["backup_id"], PASSWORD, [DEVICE, DEVICE.lower()]
+    )
+    devices = (await _finish(manager))["result"]["devices"]
+    assert len(devices) == 1
+    assert not (await _restore(manager, check_id))["errors"]
+    assert len(_writes(gateway)) == 3
+
+
+async def test_restore_cannot_target_the_gateway_itself(
+    gateway: FakeGateway, checked: Checked
+) -> None:
+    """A gateway self-entry is never an actuator, even after a replacement."""
+    manager, coordinator, _ = checked
+    assert manager.job is not None
+    (entry,) = manager.hass.config_entries.async_entries(DOMAIN)
+    with patch.object(coordinator, "eag_id", DEVICE.lower()):
+        manager.async_gateway_check(
+            entry.entry_id, manager.job["backup_id"], PASSWORD, [DEVICE]
+        )
+        result = (await _finish(manager))["result"]
+    assert result["devices"] == []
+    assert _writes(gateway) == []
+
+
+async def test_old_restore_preview_is_rejected_without_writing(
+    gateway: FakeGateway, checked: Checked
+) -> None:
+    """The preview expires even if the user leaves the page open."""
+    manager, _, check_id = checked
+    with (
+        patch(
+            "custom_components.opus_greennet.config_backup.manager.monotonic",
+            return_value=monotonic() + 901,
+        ),
+        pytest.raises(JobError, match="Please check first"),
+    ):
+        manager.async_gateway_restore(check_id)
+    assert _writes(gateway) == []
+
+
+async def test_readback_from_another_device_cannot_confirm_writes(
+    gateway: FakeGateway, checked: Checked
+) -> None:
+    """A mismatched reply after sending must leave the restore unconfirmed."""
+    manager, _, check_id = checked
+
+    async def substitute(method: str, path: str, body: Any) -> None:
+        if method == "GET" and path == PATH and _writes(gateway):
+            gateway.responses[PATH] = {
+                "header": {"httpStatus": 200, "content": "device"},
+                "device": {**gateway.devices[0], "deviceId": "CCDD0033"},
+            }
+
+    gateway.on_request = substitute
+    result = await _restore(manager, check_id)
+    assert result["errors"] and not result["changes"]
+    assert _writes(gateway) == [
+        ("POST", PATH),
+        ("PUT", f"{PATH}/configuration"),
+        ("PUT", f"{PATH}/linkTables"),
+    ]

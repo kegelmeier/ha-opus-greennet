@@ -476,7 +476,13 @@ async def async_plan(
             )
         )
         return plan
-    if saved.eep != (eep := first_eep(present)):
+    eep = first_eep(present)
+    if not EEP_RE.fullmatch(eep or "") or not EEP_RE.fullmatch(saved.eep or ""):
+        plan.errors.append(
+            tr("The device profile is missing or invalid. Nothing is written.")
+        )
+        return plan
+    if saved.eep != eep:
         plan.errors.append(
             tr(
                 "The device is learned in with another profile ({eep}) than "
@@ -846,4 +852,5 @@ async def async_present_device(
         await coordinator.client.async_get(OpusGatewayClient.device_path(raw_id))
     )
     device = as_object(document.get("device"))
-    return device if device_id(device) else None
+    # Do not let a stale reply redirect a write or confirm the wrong device.
+    return device if device_id(device) == raw_id.upper() else None

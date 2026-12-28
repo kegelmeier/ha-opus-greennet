@@ -387,4 +387,8 @@ async def async_present_devices(
     An answer without a device list raises; it does not mean "no devices".
     """
     devices, _ = device_list(await coordinator.client.async_get("/devices"))
-    return {key: device for device in devices if (key := device_id(device))}
+    # Some firmware lists the gateway itself. It is never a restore target.
+    own = coordinator.eag_id.upper()
+    return {
+        key: device for device in devices if (key := device_id(device)) and key != own
+    }

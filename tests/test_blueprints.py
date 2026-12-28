@@ -470,16 +470,23 @@ async def test_a_press_on_the_chosen_rocker_pauses_the_day(
     assert not sent
 
 
+@pytest.mark.parametrize(
+    ("name", "rockers", "event_type"),
+    [
+        ("simple_sun_shading.yaml", ["A"], "buttonAI_pressed"),
+        ("simple_sun_shading.de.yaml", ["A", "B"], "buttonBI_pressed"),
+    ],
+)
 async def test_a_press_during_shading_cancels_the_return_drive(
-    hass: HomeAssistant,
+    hass: HomeAssistant, name: str, rockers: list[str], event_type: str
 ) -> None:
-    sent = await _shading_setup(hass, "simple_sun_shading.yaml", 80)
+    sent = await _shading_setup(hass, name, 80, manual_rockers=rockers)
     _bright(hass, "30000")
     await _settle()
     hass.states.async_set(
         "event.rocker",
         "2026-11-14T10:01:00.000+00:00",
-        {"event_type": "buttonAI_pressed"},
+        {"event_type": event_type},
     )
     await _settle()
     _bright(hass, "100")
