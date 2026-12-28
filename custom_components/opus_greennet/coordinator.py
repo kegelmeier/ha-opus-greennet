@@ -1400,6 +1400,16 @@ class OpusGreenNetCoordinator:
         device_id = data.get("deviceId")
         if not isinstance(device_id, str) or not device_id:
             return
+        if device_id.upper() == self.eag_id.upper():
+            # Some firmware lists the gateway itself in /devices (often with
+            # operable: false). It is already represented by the bridge device,
+            # so skip it without creating a child device or an adoption notice.
+            _LOGGER.debug(
+                "Skipping OPUS gateway self-entry %s in device list",
+                log_eurid(device_id),
+            )
+            self._withdraw_adoption(device_id)
+            return
         deleted_at = self._deleted_devices.get(device_id)
         if (
             deleted_at is not None
