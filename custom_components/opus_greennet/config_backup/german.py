@@ -107,6 +107,10 @@ GERMAN: dict[str, str] = {
     ),
     "no answer": "keine Antwort",
     "skipped": "ausgelassen",
+    "wrong secure code": "falscher Sicherheitscode",
+    "The gateway lists a wrong secure code for this device, so backing up again "
+    "will probably not help.": "Das Gateway meldet für dieses Gerät einen falschen "
+    "Sicherheitscode, erneutes Sichern hilft dann wahrscheinlich nicht.",
     "read": "gelesen",
     "Calendars of {count} heating zones read.": "Kalender von {count} Heizzonen gelesen.",
     "Backup of {created} ({gateway_header})": "Sicherung vom {created} ({gateway_header})",

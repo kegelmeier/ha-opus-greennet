@@ -22,11 +22,17 @@ from typing import Any
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from ..api import OpusApiError, OpusGatewayClient
-from ..const import KEY_CHANNEL, REMAN_STATES, SETTING_CONSTRAINTS
+from ..const import KEY_CHANNEL, SETTING_CONSTRAINTS
 from ..coordinator import OpusGreenNetCoordinator
-from ..protocol import reman_state
 from .errors import async_error_text, async_only_device_failed
-from .gateway_engine import DEVICE_ID_RE, as_object, as_objects, device_id, first_eep
+from .gateway_engine import (
+    DEVICE_ID_RE,
+    as_object,
+    as_objects,
+    device_id,
+    first_eep,
+    has_wrong_code,
+)
 from .saved_device import (
     READ_ONLY_PARAMETERS,
     SIDES,
@@ -365,10 +371,6 @@ def _allowed(value: Any, choices: list[dict[str, Any]]) -> tuple[bool, float]:
     return False, 0.0
 
 
-def _has_wrong_code(device: Mapping[str, Any]) -> bool:
-    return reman_state(device) == REMAN_STATES["WrongSecureCode"]
-
-
 async def _note_wrong_code(
     coordinator: OpusGreenNetCoordinator, plan: DevicePlan
 ) -> None:
@@ -378,7 +380,7 @@ async def _note_wrong_code(
     except OpusApiError:
         return
     if device is not None and "remanState" in device:
-        plan.wrong_code = _has_wrong_code(device)
+        plan.wrong_code = has_wrong_code(device)
 
 
 async def async_plan(
@@ -399,7 +401,7 @@ async def async_plan(
     """
     raw_id = str(present["deviceId"])
     plan = DevicePlan(raw_id, label or saved.name or raw_id, labels or {})
-    plan.wrong_code = _has_wrong_code(present)
+    plan.wrong_code = has_wrong_code(present)
     plan.open.update(skip or {})
     if present.get("operable") is False:
         # Listed, but its own path still answers 404 until it has been read in.

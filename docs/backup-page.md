@@ -165,6 +165,11 @@ afterwards, were written back. Other kinds of links and devices were not tried.
 
 ## When something goes wrong
 
+- If every radio read of a device fails during a thorough backup and the gateway
+  still lists *Wrong secure code* for it afterwards, the reads are not repeated and the
+  log names the reason. The backup holds what the gateway had stored for the device.
+- If the gateway cannot list its heating zones, the backup is incomplete, unless the
+  profiles of all devices rule out a zone. Then there are no calendars to miss.
 - Deleting a backup invalidates the last restore preview immediately. Wait for
   deletion to finish before starting another check. If deletion fails, run
   **Check** again before writing.

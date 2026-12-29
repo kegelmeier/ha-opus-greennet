@@ -802,6 +802,10 @@ class BackupManager:
             try:
                 await self.async_executor(self.store.delete, backup_id)
                 await self.open_parts.async_clear(backup_id)
+                if self.job is not None and self.job["backup_id"] == backup_id:
+                    # What it found cannot be looked at or written any more.
+                    self.job = None
+                    self._notify_soon()
             finally:
                 self._deleting = False
 

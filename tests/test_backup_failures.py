@@ -985,6 +985,41 @@ async def test_optional_documents_may_fail() -> None:
     assert backup["calendars"] == {}
 
 
+@pytest.mark.parametrize(
+    ("device", "missing"),
+    [
+        ({"eeps": [{"eep": "D2-05-02"}, {"eep": "f6-02-01"}]}, False),
+        ({"eeps": [{"eep": "D2-01-03"}, {"eep": "D1-4B-05"}]}, True),
+        ({"eeps": [{"eep": "FF-00-01"}]}, True),
+        ({"eeps": [{}]}, True),
+        ({}, True),
+        ({"deviceId": "1"}, True),
+    ],
+)
+async def test_a_failed_question_for_heating_zones_counts_if_there_can_be_one(
+    device: dict[str, Any], missing: bool
+) -> None:
+    """Firmware 1.21.31 answers it with status 500 on a gateway without a zone."""
+    devices = [
+        {"deviceId": "0000AA01"} | device,
+        # The gateway itself, as some firmware lists it.
+        {"deviceId": "A1B2C3D4", "operable": False},
+    ]
+    documents = {
+        "/system/info": {"systemInfo": {"eurid": "A1B2C3D4"}},
+        "/devices": {"devices": devices},
+        "/devices/states": {"states": []},
+    }
+    backup, gateway = await _read(documents)
+    assert gateway.asked[-1] == "/devices?category=Heating"
+    failed = [error["path"] for error in backup["errors"]]
+    assert ("/devices?category=Heating" in failed) is missing
+    outcome, line = gateway_engine.report(backup)
+    assert (outcome, "Heating" in line) == (
+        ("incomplete", True) if missing else ("successful", False)
+    )
+
+
 @pytest.mark.parametrize("answer", [{}, {"header": {"httpStatus": 201}}, "", None])
 async def test_an_answer_without_content_is_noted_as_missing(answer: Any) -> None:
     """A device that has not answered yet does not count as read."""
