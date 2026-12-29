@@ -907,3 +907,28 @@ def test_the_check_names_what_dashboards_do() -> None:
     }
     assert used_actions(config) == {"lock.unlock"}
     assert embedded_pages(config) == {"zeigt die Webseite https://example.invalid"}
+
+
+def test_a_dashboard_names_add_ons_and_web_pages_it_opens() -> None:
+    """Both can run code of somebody else in the browser of who opens it."""
+    card = {
+        "type": "custom:button-card",
+        "name": "[[[ return 1 ]]]",
+        "tap_action": {"action": "url", "url_path": "https://example.invalid/a"},
+    }
+    link = {"type": "weblink", "url": "https://example.invalid/b"}
+    config = {
+        "views": [
+            {"cards": [card, {"type": "entities", "entities": [link]}]},
+            {"strategy": {"type": "custom:my-strategy"}},
+            # Built in: nothing to say.
+            {"cards": [{"type": "button", "tap_action": {"action": "toggle"}}]},
+        ]
+    }
+
+    assert embedded_pages(config) == {
+        "nutzt die Erweiterung custom:button-card, die Code ausführen kann",
+        "nutzt die Erweiterung custom:my-strategy, die Code ausführen kann",
+        "öffnet die Webseite https://example.invalid/a",
+        "öffnet die Webseite https://example.invalid/b",
+    }

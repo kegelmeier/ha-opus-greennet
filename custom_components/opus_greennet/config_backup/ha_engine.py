@@ -1142,14 +1142,25 @@ def unread_tags(config: Any, seen: set[int] | None = None) -> set[str]:
 
 
 def embedded_pages(config: Any) -> set[str]:
-    """Return the web pages a dashboard shows."""
+    """Return the web pages a dashboard shows or opens, and its add-ons.
+
+    An add-on ("custom:", a card for example) is code that was installed on its own.
+    Some of them run JavaScript written in the dashboard, so each one is named.
+    """
     if isinstance(config, list):
         return {page for item in config for page in embedded_pages(item)}
     if not isinstance(config, dict):
         return set()
     found = {page for item in config.values() for page in embedded_pages(item)}
-    if config.get("type") == "iframe":
+    kind = config.get("type")
+    if kind == "iframe":
         found.add(tr("shows the web page {url}", url=config.get("url")))
+    elif kind == "weblink":
+        found.add(tr("opens the web page {url}", url=config.get("url")))
+    elif isinstance(kind, str) and kind.startswith("custom:"):
+        found.add(tr("uses the add-on {name}, which may run code", name=kind))
+    if config.get("action") == "url" and config.get("url_path"):
+        found.add(tr("opens the web page {url}", url=config.get("url_path")))
     return found
 
 

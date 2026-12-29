@@ -348,6 +348,10 @@ GERMAN: dict[str, str] = {
         "Restore aber nicht geschrieben."
     ),
     "shows the web page {url}": "zeigt die Webseite {url}",
+    "opens the web page {url}": "öffnet die Webseite {url}",
+    "uses the add-on {name}, which may run code": (
+        "nutzt die Erweiterung {name}, die Code ausführen kann"
+    ),
     "an action from an input (!input)": "eine Aktion aus einer Eingabe (!input)",
     "{domain}: {type} (device action)": "{domain}: {type} (Geräteaktion)",
     "an action whose name is only known when it runs": "eine Aktion, deren Name erst beim Ausführen entsteht",
