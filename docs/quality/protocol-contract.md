@@ -255,7 +255,7 @@ Format `{"state": {"functions": functions}}`; values are always strings.
 | Action | functions |
 |--------|-----------|
 | Switch on/off | `[{"key": "switch", "value": "on"/"off"}]` |
-| Dimmer on without brightness | `[{"key": "dimValue", "value": "100"}, ramping]` |
+| Dimmer on without brightness | `[{"key": "dimValue", "value": str(b)}, ramping]`; `b` is the current brightness when the dimmer is on, otherwise the last reported brightness above 0, `100` without one |
 | Dimmer off | `[{"key": "dimValue", "value": "0"}, ramping]` |
 | Dimmer brightness | `[{"key": "dimValue", "value": str(max(1, round(brightness_to_value((1, 100), b))))}, ramping]`; HA brightness 0 → off |
 
@@ -335,6 +335,10 @@ functions are dropped and no channel is created. **[Code][Test]**
   anything. A newer switch report takes precedence for on/off state even
   when brightness is still unconfirmed. When commands overlap, only the
   most recent command can revert the on/off estimate. **[Code][Test]**
+- The brightness restored by switching on (`last_reported_brightness`, per
+  channel) comes from `dimValue` feedback and the device list only. Estimates,
+  their expiry and a reported 0 leave it unchanged. It is kept in memory and not
+  across a restart of Home Assistant. **[Code][Test]**
 
 ## 8. Entity inventory and identities (A5, unchanged)
 
