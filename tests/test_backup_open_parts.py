@@ -41,6 +41,7 @@ from custom_components.opus_greennet.config_backup.saved_device import (
     SavedDevice,
     restore_label,
 )
+from custom_components.opus_greennet.config_backup.store import BackupFileError
 from custom_components.opus_greennet.config_backup.texts import when_text
 from custom_components.opus_greennet.const import DOMAIN
 from tests.fake_gateway import FakeGateway
@@ -680,6 +681,36 @@ def test_the_room_in_home_assistant_is_named_even_for_the_same_name(
     links: dict[str, Any] = {"inbound": [], "outbound": []}
     device = SavedDevice(DEVICE, "Lampe", room, None, True, {}, links)
     assert restore_label(device, {DEVICE: ("Lampe", area)}) == label
+
+
+@pytest.mark.parametrize("which", ["this", "other", "failed"])
+async def test_the_job_of_a_deleted_backup_goes_with_it(
+    hass: HomeAssistant, gateway: FakeGateway, which: str
+) -> None:
+    """The page would offer the result of a check that is gone."""
+    manager, entry_id, backup_id = await _gateway_backup(hass, gateway)
+    other = await manager.async_import(manager.store.read(backup_id))
+    gateway.devices.append(_learned_again(gateway.eurid))
+    gateway.status[LINKS] = 502
+    await _check(manager, entry_id, backup_id)
+    job = manager.job
+    told = asyncio.Event()
+    if which == "failed":
+        with (
+            patch.object(manager.store, "delete", side_effect=BackupFileError("odd")),
+            pytest.raises(BackupFileError),
+        ):
+            await manager.async_delete(backup_id)
+        assert manager.job is job
+        return
+    # Ignore any pending notification from the check itself.
+    manager.async_listen(lambda: told.set() if manager.job is None else None)
+    await manager.async_delete(backup_id if which == "this" else other)
+    if which == "this":
+        assert manager.job is None
+        await asyncio.wait_for(told.wait(), 5)
+    else:
+        assert manager.job is job
 
 
 async def test_open_devices_can_be_given_up(

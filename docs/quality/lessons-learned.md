@@ -62,6 +62,20 @@ During one experimental thorough backup in [PR #242](https://github.com/kegelmei
 
 For future bulk reads, pace requests, bound retry rounds and pause on repeated failures. Stop on lost connectivity and surface incomplete results. Simulate timeouts and disconnection before a live test. On an authorized run, record request timing, queue depth, availability and uptime. Compare redacted gateway service and system logs around the outage before assigning a cause. This experiment was outside the 1.3.0 release.
 
+## Thorough backup on firmware 1.21.31
+
+In [beta 3 testing](https://github.com/kegelmeier/ha-opus-greennet/pull/260#issuecomment-8172307696)
+a scan completed without disconnecting. A gateway with no heating devices
+returned HTTP 500 for the heating query. The same query on [firmware
+1.21.30](https://github.com/kegelmeier/ha-opus-greennet/pull/260#issuecomment-8177528014)
+returned an empty list. Keep the query and report any failure if even one
+device might need a calendar.
+
+A Becker D2-05-02 blind returned HTTP 502 on all three reads. The gateway
+reported `WrongSecureCode`. A 502 alone cannot identify the cause. The
+[simulated tests](../../tests/test_backup_gateway_engine.py) require a fresh
+status for the same device before skipping retries or saving that explanation.
+
 ## HACS reported an invalid file that passed unchanged
 
 On [PR #250](https://github.com/kegelmeier/ha-opus-greennet/pull/250), [HACS failed](https://github.com/kegelmeier/ha-opus-greennet/actions/runs/52133249109/job/161204812307) and [the retry passed](https://github.com/kegelmeier/ha-opus-greennet/actions/runs/52133249109/job/161206803652) on the same commit. The file matched the passing release build. The cause was unconfirmed.

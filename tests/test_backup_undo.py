@@ -1066,10 +1066,12 @@ async def test_an_undo_needs_its_own_check(
     with pytest.raises(JobError):
         manager.async_gateway_restore(check_id)
     await _check_undo(manager, undo_id)
-    await manager.async_delete(undo_id)
     assert manager.job is not None
+    undo_check = manager.job["id"]
+    await manager.async_delete(undo_id)
+    assert manager.job is None
     with pytest.raises(JobError):
-        manager.async_gateway_restore(manager.job["id"])
+        manager.async_gateway_restore(undo_check)
 
 
 def test_a_downloaded_backup_of_home_assistant_keeps_its_mark(tmp_path: Path) -> None:
