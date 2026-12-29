@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.4.0b4] - Unreleased
+
+Beta 4 fixes three backup issues reported in beta 3. Thanks to @shuette42 for [testing the backup page](https://github.com/kegelmeier/ha-opus-greennet/pull/260#issuecomment-8171426691) and [running a thorough backup on firmware 1.21.31](https://github.com/kegelmeier/ha-opus-greennet/pull/260#issuecomment-8172307696), and to @fubu2k for [the fixes in #262](https://github.com/kegelmeier/ha-opus-greennet/pull/262).
+
+### Before you update
+
+- **Home Assistant 2026.11.0 or newer** is required. Select **v1.4.0b4** under **Settings → Marketplace → Opus GreenNet Bridge → Install other version** and restart Home Assistant. To roll back, reinstall **v1.4.0b3** and restart.
+- **Existing encrypted backups** need no changes. Shading, dimmer behavior and write permissions are unchanged.
+
+### Fixed
+
+- **Heating calendars.** A failed heating query no longer marks a thorough backup incomplete when every device profile rules out a heating zone. Unknown or malformed profiles keep the warning.
+- **Wrong secure code.** If all radio reads fail for a device already marked with this error, the integration checks its status once without another radio request. If the gateway confirms the error for that device, the backup explains the cause and skips both retry rounds and the 30-second wait for it.
+- **Deleted backups.** Deleting a backup clears its finished check banner and stops the page polling for that result.
+
+### What to test
+
+- **Leave device settings write access off.** No restore or write-back is needed. If you delete a disposable test backup after checking it, confirm that its banner disappears and stays gone after reloading the page.
+- **Thorough backup is optional.** It generates extra radio traffic. If you already plan to run one, check the result on a gateway without heating zones and the retry log for a device with a known secure code problem. Stop if the gateway goes offline.
+- **Hardware feedback** is welcome, especially on firmware 1.21.31 with Becker D2-05-02 blinds. Beta 4 was tested with a simulated gateway. Please share only firmware, device profiles and redacted results.
+
 ## [1.4.0b3] - Unreleased
 
 Beta 3 fixes the gateway backup page in beta 2. Thanks to @shuette42 for [testing on firmware 1.21.31](https://github.com/kegelmeier/ha-opus-greennet/pull/257#issuecomment-8151245993) and @fubu2k for [the fixes](https://github.com/kegelmeier/ha-opus-greennet/pull/260) and [testing gateway restore](https://github.com/kegelmeier/ha-opus-greennet/pull/257#issuecomment-8146162232).
