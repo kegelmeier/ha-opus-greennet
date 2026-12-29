@@ -1337,6 +1337,7 @@ async def test_what_a_device_does_not_answer_stays_open() -> None:
     down = OpusConnectionError("down")
     coordinator = _coordinator(read_and_show_settings=down, get_device_link_tables=down)
     coordinator.available, coordinator.client = True, AsyncMock()
+    coordinator.client.async_get.return_value = {"device": PRESENT}
     links = {"inbound": [LINK], "outbound": []}
     saved = _saved(name="Saved", parameters={"timer": 5}, links=links)
     plan = await gateway_restore.async_plan(coordinator, saved, PRESENT)

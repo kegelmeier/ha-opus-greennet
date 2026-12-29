@@ -168,6 +168,18 @@ def device_list(document: Any) -> tuple[list[dict[str, Any]], int]:
     return valid, len(objects) - len(valid)
 
 
+def source_eurid(backup: Mapping[str, Any]) -> str | None:
+    """Return the ID of the gateway a backup came from; it is for matching only."""
+    info = as_object(as_object(backup.get("system_info")).get("systemInfo"))
+    eurid = as_text(backup.get("eurid")) or as_text(info.get("eurid"))
+    return eurid.upper() if eurid else None
+
+
+def _without_gateway(devices: list[Any], own: str | None) -> list[Any]:
+    """Leave out the gateway: some firmware lists it among its own devices."""
+    return [device for device in devices if own is None or device_id(device) != own]
+
+
 def _is_new(device: Mapping[str, Any]) -> bool:
     """Tell an actuator whose link tables the gateway has not read yet.
 
@@ -268,6 +280,7 @@ async def read_gateway(
     progress: Progress = print,
     pause: Callable[[float], Awaitable[None]] = asyncio.sleep,
     places: Places | None = None,
+    gateway_id: str | None = None,
 ) -> dict[str, Any]:
     """Read everything the gateway offers; radio reads only with ``radio``."""
     errors: list[dict[str, str]] = []
@@ -280,7 +293,10 @@ async def read_gateway(
         progress(GOOD + tr("System information read."))
     devices_doc = await client.get("/devices")
     devices, skipped = device_list(devices_doc)
-    progress(GOOD + tr("Device list read: {count} devices.", count=len(devices)))
+    # The configured ID is available even when /system/info fails.
+    own = source_eurid({"eurid": gateway_id, "system_info": info})
+    count = len(_without_gateway(devices, own))
+    progress(GOOD + tr("Device list read: {count} devices.", count=count))
     if skipped:
         text = tr("{count} entries without a valid device ID left out", count=skipped)
         errors.append({"path": "/devices", "error": text})
@@ -779,7 +795,7 @@ def report(
 def summary(backup: dict[str, Any], places: Places | None = None) -> list[str]:
     """Describe a backup in a few lines, without keys."""
     labels = _labels(backup, places)
-    devices = backup.get("devices") or []
+    devices = _without_gateway(backup.get("devices") or [], source_eurid(backup))
     eeps: Counter[str] = Counter()
     for device in devices:
         eeps[first_eep(device) or "?"] += 1

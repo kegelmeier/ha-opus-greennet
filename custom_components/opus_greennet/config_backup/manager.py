@@ -39,6 +39,7 @@ from ..write_access import setting_writes_allowed
 from . import gateway_engine, gateway_restore, ha_engine, undo, undo_home
 from .client import InternalClient
 from .errors import async_error_text, left_unanswered, no_answer
+from .gateway_engine import source_eurid
 from .open_parts import OpenParts
 from .saved_device import (
     SavedDevice,
@@ -50,7 +51,6 @@ from .saved_device import (
     restore_title,
     saved_devices,
     saved_values,
-    source_eurid,
     unknown_receivers,
 )
 from .store import (
@@ -304,6 +304,7 @@ class BackupManager:
         self.open_parts = OpenParts(hass)
         self.job: dict[str, Any] | None = None
         self._task: asyncio.Task[None] | None = None
+        self._deleting = False
         self._listeners: set[Callable[[], None]] = set()
         self._notify_handle: asyncio.TimerHandle | None = None
         self._checked: RestoreCheck | None = None
@@ -342,8 +343,10 @@ class BackupManager:
 
     @property
     def running(self) -> bool:
-        """Whether a job is running."""
-        return self.job is not None and self.job["state"] == "running"
+        """Whether a job or deletion is in progress."""
+        return self._deleting or (
+            self.job is not None and self.job["state"] == "running"
+        )
 
     @callback
     def gateways(self) -> list[dict[str, Any]]:
@@ -807,7 +810,11 @@ class BackupManager:
         async def work(say: Say) -> JobResult:
             places = async_places(self.hass, entry_id)
             backup = await gateway_engine.read_gateway(
-                reader, radio=radio, progress=say, places=places
+                reader,
+                radio=radio,
+                progress=say,
+                places=places,
+                gateway_id=coordinator.eag_id,
             )
             # Also known when the gateway did not deliver its own information.
             backup["eurid"] = coordinator.eag_id
@@ -1063,6 +1070,7 @@ class BackupManager:
             return result, set(now.open), set(gateway_restore.PARTS)
         if not shown.changes:
             result["changes"], result["open"] = [], list(now.open.values())
+            result["wrong_code"] = now.wrong_code
             for line in _open_lines(now):
                 say(f"  {WARN}{line}")
             return result, set(now.open), set()
@@ -1083,6 +1091,7 @@ class BackupManager:
             now.changes = now.without([part]).changes
         # The links can have fallen silent right before they were sent.
         result["open"] = list(now.open.values())
+        result["wrong_code"] = now.wrong_code or after.wrong_code
         left = now.open.keys() | unread
         if after.errors:
             # Sent is not the same as arrived: claim nothing.
@@ -1282,10 +1291,19 @@ class BackupManager:
         """Delete one backup file."""
         if self.running:
             raise JobError(tr("Nothing can be deleted while a job is running."))
-        await self.async_executor(self.store.delete, backup_id)
-        await self.open_parts.async_clear(backup_id)
-        # A check of it must not be written any more.
+
+        async def delete() -> None:
+            try:
+                await self.async_executor(self.store.delete, backup_id)
+                await self.open_parts.async_clear(backup_id)
+            finally:
+                self._deleting = False
+
+        # Invalidate the preview and block new jobs before yielding. Cancelling
+        # the caller cannot stop file deletion in the executor.
         self._async_hold()
+        self._deleting = True
+        await asyncio.shield(self.hass.async_create_task(delete()))
 
     async def async_import(self, data: bytes, name: str = "") -> str:
         """Store an uploaded backup file; its name may tell when it was made."""

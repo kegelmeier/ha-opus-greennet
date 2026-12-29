@@ -191,6 +191,10 @@ Rules for writing back:
   answers again, open the backup and press **Check what is open**. Only the device ID,
   the gateway entry and the open parts are kept in Home Assistant, no saved values.
   A check alone is enough to note a part as open.
+  After a failed device read, the page checks the gateway’s last remote
+  management status with one extra gateway request, without a radio query.
+  If the gateway reports *Wrong secure code*, waiting is unlikely to help.
+  An HTTP 502 alone does not establish the cause.
 - Before the first write, the page notes everything it is about to write as open, and
   takes a part off once it is read back. So after a restart, a power cut or a gateway
   that went away in the middle, the backup names what has not been confirmed. The same
@@ -220,7 +224,9 @@ Rules for writing back:
   profile blocks writing. The gateway itself is never a restore target.
   Replacing a device changes its ID and requires manual setup.
 
-The beta 2 restore changes were tested with a simulated gateway.
+In [beta 2 hardware testing](https://github.com/kegelmeier/ha-opus-greennet/pull/257#issuecomment-8146162232)
+on firmware 1.21.30, restoring a socket’s name and LED colour preserved its
+settings and links. The beta 3 fixes were tested with a simulated gateway.
 During earlier hardware tests on firmware 1.21.30, the name and one setting (LED colour) were
 written back to one switch, also with the connection cut in the middle and
 finished afterwards. Room, other settings and links stayed as they were. A wall
@@ -288,6 +294,9 @@ written and set back. Everything else was tested with the simulated gateway only
 
 ## When something goes wrong
 
+- Deleting a backup invalidates the last restore preview immediately. Wait for
+  deletion to finish before starting another check. If deletion fails, run
+  **Check** again before writing.
 - A file that is not an encrypted gateway backup or a Home Assistant backup is refused
   on upload.
 - A damaged Home Assistant backup is refused on upload. One already in the folder

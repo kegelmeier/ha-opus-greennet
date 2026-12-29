@@ -46,6 +46,16 @@ This was a simulated failure. The [restore tests](../../tests/test_backup_restor
 now require no writes on an ID mismatch and no confirmation from a different
 device after a write. Two missing profiles cannot establish a match either.
 
+## A restore preview can outlive a deleted backup
+
+During simulated testing of [#260](https://github.com/kegelmeier/ha-opus-greennet/pull/260),
+a new check read the backup while file deletion was pending. The check finished
+after deletion and its preview could still be confirmed. Invalidate the old
+preview and block new jobs until the worker finishes deleting the file and
+clearing its reminders. Cancelling the caller cannot stop the worker. The
+[deletion tests](../../tests/test_backup_open_parts.py) cover cancellation and
+failure as well as a successful deletion.
+
 ## A scan coincided with an outage
 
 During one experimental thorough backup in [PR #242](https://github.com/kegelmeier/ha-opus-greennet/pull/242), the gateway went offline and its reported uptime reset. The first pass saw timeouts interspersed with successful reads. The large retry batch came **after** the disconnect. The observations do not establish that the scan caused a restart. Uptime alone cannot distinguish a gateway service restart from a full reboot.

@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.4.0b3] - Unreleased
+
+Beta 3 fixes the gateway backup page in beta 2. Thanks to @shuette42 for [testing on firmware 1.21.31](https://github.com/kegelmeier/ha-opus-greennet/pull/257#issuecomment-8151245993) and @fubu2k for [the fixes](https://github.com/kegelmeier/ha-opus-greennet/pull/260) and [testing gateway restore](https://github.com/kegelmeier/ha-opus-greennet/pull/257#issuecomment-8146162232).
+
+### Before you update
+
+- **Home Assistant 2026.11.0 or newer** is required. Select **v1.4.0b3** under **Settings → Marketplace → Opus GreenNet Bridge → Install other version** and restart Home Assistant. To roll back, reinstall **v1.4.0b2** and restart.
+- **Existing encrypted backups and shading blueprints** need no changes. The backup format and write permissions are unchanged.
+
+### Fixed
+
+- **Device counts** exclude the gateway itself in both the progress log and final summary, even when system information is unavailable.
+- **Restore previews** are invalidated when backup deletion starts. New checks are blocked until deletion is complete. If deletion fails, run **Check** again before writing.
+- **Remote management errors** now distinguish a reported *Wrong secure code* from a possible radio problem. After a failed read, the page checks the device status on the gateway without another radio query. HTTP 502 alone does not establish the cause.
+
+### What to test
+
+- **Read-only checks are enough.** Leave device settings write access and **Thorough backup** off. Compare the standard backup count with the opened device list. On an affected blind, run **Check** and compare the message with the gateway’s remote management status.
+- **Hardware feedback** is welcome, especially for Becker D2-05-02 blinds. The beta 3 fixes were tested with a simulated gateway. Please share only firmware, device profile and redacted results. No deletion or write-back is needed.
+
 ## [1.4.0b2] - Unreleased
 
 Beta 2 lets administrators preview and restore selected device settings from an encrypted gateway backup. Thanks to @fubu2k for the restore feature and beta 1 hardware reports, and to @shuette42 for fixing the gateway discovery notice.

@@ -24,6 +24,7 @@ from .gateway_engine import (
     first_eep,
     is_actuator,
     place_text,
+    source_eurid,
 )
 from .texts import tr
 
@@ -176,13 +177,6 @@ def links_of(document: Any) -> dict[str, list[Link]]:
         side: [e for e in as_objects(block.get(side)) if as_text(e.get("deviceId"))]
         for side in SIDES
     }
-
-
-def source_eurid(backup: Mapping[str, Any]) -> str | None:
-    """Return the ID of the gateway a backup came from; it is for matching only."""
-    info = as_object(as_object(backup.get("system_info")).get("systemInfo"))
-    eurid = as_text(backup.get("eurid")) or as_text(info.get("eurid"))
-    return eurid.upper() if eurid else None
 
 
 def saved_devices(backup: Mapping[str, Any]) -> dict[str, SavedDevice]:
