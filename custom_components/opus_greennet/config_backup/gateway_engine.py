@@ -32,7 +32,7 @@ from typing import Any, Literal, Protocol
 from urllib.parse import quote
 
 from ..api import RECOM_TIMEOUT, REQUEST_TIMEOUT
-from ..const import REMAN_STATES
+from ..const import EEP_MAPPINGS, REMAN_STATES
 from ..protocol import reman_state
 from .texts import BAD, GOOD, WARN, tr, when_text
 
@@ -195,10 +195,14 @@ def has_wrong_code(device: Mapping[str, Any]) -> bool:
 
 def _is_no_zone(device: Mapping[str, Any]) -> bool:
     """Tell a device that is certainly no heating zone by all of its profiles."""
-    eeps = [as_text(entry.get("eep")) for entry in as_objects(device.get("eeps"))]
-    return bool(eeps) and all(
-        (eep or "").upper().startswith(NO_ZONE_EEPS) for eep in eeps
-    )
+    profiles = device.get("eeps")
+    if not isinstance(profiles, list) or not profiles:
+        return False
+    for profile in profiles:
+        eep = (as_text(as_object(profile).get("eep")) or "").upper()
+        if eep not in EEP_MAPPINGS or not eep.startswith(NO_ZONE_EEPS):
+            return False
+    return True
 
 
 def _is_new(device: Mapping[str, Any]) -> bool:
@@ -433,7 +437,8 @@ async def _still_wrong_code(client: GatewayReader, raw_id: str) -> bool:
         document = await client.get(f"/devices/{raw_id}")
     except GatewayError:
         return False
-    return has_wrong_code(as_object(as_object(document).get("device")))
+    device = as_object(as_object(document).get("device"))
+    return device_id(device) == raw_id.upper() and has_wrong_code(device)
 
 
 async def _read_actuators(
@@ -489,8 +494,14 @@ async def _read_actuators(
                 and await _still_wrong_code(client, raw_id)
             )
             if wrong_code:
-                # Reception is not the reason, so asking again does not help.
-                failed = {k: item for k, item in failed.items() if item[2] is not entry}
+                # Save the confirmed explanation with the failed reads. The
+                # initial device list alone can be stale when reopening a backup.
+                for part in _radio_parts(device):
+                    path = f"/devices/{raw_id}/{part}"
+                    del failed[path]
+                    errors.append(
+                        {"path": path, "error": unread.pop(path), "wrong_code_for": did}
+                    )
             progress(
                 f"  {GOOD if complete else WARN}"
                 + tr(
@@ -733,6 +744,10 @@ def stored_notes(backup: Mapping[str, Any]) -> dict[str, list[str]]:
     without radio reads, are left out.
     """
     notes: dict[str, list[str]] = {}
+    wrong_codes = {
+        as_text(error.get("wrong_code_for"))
+        for error in as_objects(backup.get("errors"))
+    }
     for did, device, stored, missing in _gaps(backup):
         lines = []
         if stored:
@@ -751,7 +766,7 @@ def stored_notes(backup: Mapping[str, Any]) -> dict[str, list[str]]:
                     parts=", ".join(map(_part_name, missing)),
                 )
             )
-        if not as_object(backup.get("radio_reads")).get(did) and has_wrong_code(device):
+        if did in wrong_codes:
             lines.append(
                 tr(
                     "The gateway lists a wrong secure code for this device, so "

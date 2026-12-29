@@ -703,9 +703,8 @@ async def test_the_job_of_a_deleted_backup_goes_with_it(
             await manager.async_delete(backup_id)
         assert manager.job is job
         return
-    # The last news of the check itself.
-    await asyncio.sleep(0.3)
-    manager.async_listen(told.set)
+    # Ignore any pending notification from the check itself.
+    manager.async_listen(lambda: told.set() if manager.job is None else None)
     await manager.async_delete(backup_id if which == "this" else other)
     if which == "this":
         assert manager.job is None

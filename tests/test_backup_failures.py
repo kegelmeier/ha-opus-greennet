@@ -990,6 +990,9 @@ async def test_optional_documents_may_fail() -> None:
     [
         ({"eeps": [{"eep": "D2-05-02"}, {"eep": "f6-02-01"}]}, False),
         ({"eeps": [{"eep": "D2-01-03"}, {"eep": "D1-4B-05"}]}, True),
+        ({"eeps": [{"eep": "F6-"}]}, True),
+        ({"eeps": [{"eep": "D2-05-FF"}]}, True),
+        ({"eeps": [{"eep": "D2-01-03"}, None]}, True),
         ({"eeps": [{"eep": "FF-00-01"}]}, True),
         ({"eeps": [{}]}, True),
         ({}, True),

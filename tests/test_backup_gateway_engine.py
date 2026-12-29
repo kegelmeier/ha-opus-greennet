@@ -845,11 +845,12 @@ class _WrongCode(FakeGateway):
     """Lists a wrong secure code for its actuator, as 1.21.31 did for a blind."""
 
     now = "WrongSecureCode"
+    returned_id = ACTUATOR
 
     async def get(self, path: str, *, timeout: float = 15.0, query: str = "") -> Any:
         answer = await super().get(path, timeout=timeout, query=query)
         if path == f"/devices/{ACTUATOR}":
-            return _doc(device={"deviceId": ACTUATOR, "remanState": self.now})
+            return _doc(device={"deviceId": self.returned_id, "remanState": self.now})
         if path == "/devices" and not query:
             other = {**answer["devices"][0], "deviceId": "0000AA99"}
             answer["devices"][0]["remanState"] = "WrongSecureCode"
@@ -905,3 +906,22 @@ async def test_a_wrong_secure_code_has_to_be_confirmed(unknown: bool) -> None:
     backup = await _run(gw, radio=True)
     assert all(gw.requests.count(path) == 2 for path in paths)
     assert set(backup["radio_reads"][ACTUATOR]) == set(gb.RADIO_PARTS)
+
+
+@pytest.mark.parametrize("reason", ["changed", "unavailable", "other_device"])
+async def test_stale_code_is_not_saved_as_the_reason_for_persistent_failures(
+    reason: str,
+) -> None:
+    """Only a matching, fresh status can explain failed reads in a saved backup."""
+    paths = {f"/devices/{ACTUATOR}/{part}" for part in gb.RADIO_PARTS}
+    gw = _WrongCode(fail=set(paths))
+    if reason == "changed":
+        gw.now = "NoResponse"
+    elif reason == "unavailable":
+        gw.fail.add(f"/devices/{ACTUATOR}")
+    else:
+        gw.returned_id = SENSOR
+    backup = await _run(gw, radio=True)
+    assert gw.requests.count(f"/devices/{ACTUATOR}") == 1
+    assert any(gw.requests.count(path) > 1 for path in paths)
+    assert "falschen Sicherheitscode" not in str(gb.stored_notes(backup))
