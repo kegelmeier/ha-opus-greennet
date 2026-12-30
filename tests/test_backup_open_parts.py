@@ -739,3 +739,18 @@ async def test_open_devices_can_be_given_up(
     assert await again.async_all(["b"]) == {"b": {"one": {"X": ["name"]}}}
     await manager.async_open_forget("b", ["X"])
     assert await OpenParts(hass).async_all(["b"]) == {}
+
+
+async def test_an_undo_forgets_only_what_it_has_undone(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    manager, entry_id, backup_id = await _gateway_backup(hass, gateway)
+    gateway.devices.append(_learned_again(gateway.eurid))
+    other = {"0511B777": ["links"]}
+    await manager.open_parts.async_add(backup_id, entry_id, other)
+    check_id, _ = await _check(manager, entry_id, backup_id)
+    manager.async_gateway_restore(check_id)
+    undo_id = (await _finish(manager))["result"]["undo_id"]
+    check_id, _ = await _check(manager, entry_id, undo_id)
+    await _restore(manager, check_id)
+    assert "0511B777" in str(await _open(manager))

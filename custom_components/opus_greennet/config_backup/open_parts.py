@@ -124,17 +124,15 @@ class OpenParts:
             del data[backup_id]
         await self._store.async_save(data)
 
-    async def async_taken_back(self, backup_id: str, entry_id: str) -> None:
-        """Forget what is open on this gateway: the user has undone the writing."""
-        data = await self._async_load()
-        devices = data.get(backup_id, {})
-        if not (entries := self._entries(devices, entry_id)):
-            return
-        for key in entries:
-            del devices[key]
-        if not devices:
-            del data[backup_id]
-        await self._store.async_save(data)
+    async def async_taken_back(
+        self, backup_id: str, entry_id: str, device_ids: Iterable[str]
+    ) -> None:
+        """Forget what is open for these devices: the user has undone the writing.
+
+        Other devices of the same backup are still to be brought back.
+        """
+        for device_id in device_ids:
+            await self.async_set(backup_id, entry_id, device_id, ())
 
     async def async_checked(
         self, backup_id: str, entry_id: str, plan: DevicePlan
