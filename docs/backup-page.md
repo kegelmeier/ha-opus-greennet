@@ -170,7 +170,9 @@ afterwards, were written back. Other kinds of links and devices were not tried.
   request. If the gateway confirms the code problem, the backup skips retries,
   explains why and uses any values the gateway had stored.
 - If the gateway cannot list its heating zones, the backup reports missing
-  calendars unless every device profile rules out a heating zone. Unknown or
+  calendars unless every device profile rules out a heating zone. The extra
+  profile D1-6C-00 counts next to a known blind profile, because Becker blinds
+  list both. Unknown or
   malformed profiles keep the warning.
 - Deleting a backup clears the finished check banner for that backup.
 - Deleting a backup invalidates the last restore preview immediately. Wait for
