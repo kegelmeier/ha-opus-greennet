@@ -565,6 +565,23 @@ async def test_open_parts_belong_to_one_gateway(
     assert await parts.async_all(["b"]) == {"b": {"two": {DEVICE: ["links"]}}}
 
 
+async def test_the_list_names_the_devices_with_open_parts(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """Without the password of the backup, and only those Home Assistant knows."""
+    manager, entry_id, backup_id = await _gateway_backup(hass, gateway)
+    registry = dr.async_get(hass)
+    device = registry.async_get_or_create(
+        config_entry_id=entry_id,
+        identifiers={(DOMAIN, f"{gateway.eurid}_{DEVICE}")},
+    )
+    registry.async_update_device(device.id, name_by_user="Lamp")
+    assert (await manager.async_info())["open_names"] == {}
+    await manager.open_parts.async_set(backup_id, entry_id, DEVICE, ["links"])
+    await manager.open_parts.async_set(backup_id, entry_id, "0A0B0C0D", ["name"])
+    assert (await manager.async_info())["open_names"] == {DEVICE: "Lamp"}
+
+
 async def test_two_callers_share_one_list(hass: HomeAssistant) -> None:
     async def slow(_: Any) -> None:
         await asyncio.sleep(0)

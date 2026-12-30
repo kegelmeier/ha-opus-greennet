@@ -40,7 +40,7 @@ from . import gateway_engine, gateway_restore, ha_engine, undo, undo_home
 from .client import InternalClient
 from .errors import async_error_text, left_unanswered, no_answer
 from .gateway_engine import source_eurid
-from .open_parts import OpenParts
+from .open_parts import OpenDevices, OpenParts
 from .saved_device import (
     SavedDevice,
     async_places,
@@ -279,7 +279,9 @@ def _not_saved(err: Exception) -> JobError:
 
 def _open_lines(plan: gateway_restore.DevicePlan) -> list[str]:
     """Name for the log what stays open because it could not be read."""
-    return [tr("Still open: {reason}", reason=text) for text in plan.open.values()]
+    return [
+        tr("Not confirmed yet: {reason}", reason=text) for text in plan.open.values()
+    ]
 
 
 def _say_plan(say: Say, plan: gateway_restore.DevicePlan) -> None:
@@ -370,12 +372,32 @@ class BackupManager:
             )
         ]
 
+    @callback
+    def _open_names(self, waiting: dict[str, OpenDevices]) -> dict[str, str]:
+        """Name the devices with open parts: the list only knows their IDs."""
+        places = async_places(self.hass, None)
+        mask = self._gateway_mask()
+        ids = {
+            device_id
+            for entries in waiting.values()
+            for devices in entries.values()
+            for device_id in devices
+        }
+        return {
+            device_id: mask(name)
+            for device_id in sorted(ids)
+            if (name := places.get(device_id.upper(), (None, None))[0])
+        }
+
     async def async_info(self) -> dict[str, Any]:
         """Return everything the page shows besides the job."""
         return {
             "gateways": self.gateways(),
             "backups": (backups := await self.async_executor(self.store.describe_all)),
-            "open": await self.open_parts.async_all(backup["id"] for backup in backups),
+            "open": (
+                waiting := await self.open_parts.async_all(b["id"] for b in backups)
+            ),
+            "open_names": self._open_names(waiting),
             "folder": str(self.store.folder),
             "min_password_length": MIN_PASSWORD_LENGTH,
             "ha_version": __version__,
