@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.json import json_bytes
 from homeassistant.helpers.storage import Store
 
 from custom_components.opus_greennet.api import (
@@ -771,3 +772,17 @@ async def test_an_undo_forgets_only_what_it_has_undone(
     check_id, _ = await _check(manager, entry_id, undo_id)
     await _restore(manager, check_id)
     assert "0511B777" in str(await _open(manager))
+
+
+async def test_a_name_that_ends_with_half_an_emoji_can_be_sent(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """Else the page would get no answer at all."""
+    manager, entry_id, backup_id = await _gateway_backup(hass, gateway)
+    learned = _learned_again(gateway.eurid)
+    learned["friendlyId"] = "Lamp \ud83d"
+    gateway.devices.append(learned)
+    await hass.config_entries.async_reload(entry_id)
+    await hass.async_block_till_done()
+    await manager.open_parts.async_add(backup_id, entry_id, {DEVICE: ["links"]})
+    assert b"Lamp" in json_bytes(await manager.async_info())

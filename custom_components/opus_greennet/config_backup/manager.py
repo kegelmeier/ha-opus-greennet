@@ -384,7 +384,7 @@ class BackupManager:
             for device_id in devices
         }
         return {
-            device_id: mask(name)
+            device_id: _sendable(mask(name))
             for device_id in sorted(ids)
             if (name := places.get(device_id.upper(), (None, None))[0])
         }
