@@ -506,7 +506,11 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         if not entries or host is None:
             return await self._async_offer_discovered_gateway()
         entry = entries[0]
-        if user_input is None:
+        shown = self._adopt_entry_ids[0]
+        self._adopt_entry_ids = tuple(entry.entry_id for entry in entries)
+        # A confirmation for a gateway that was removed meanwhile does not count
+        # for the next one.
+        if user_input is None or entry.entry_id != shown:
             return self.async_show_form(
                 step_id="adopt_address",
                 description_placeholders={"title": entry.title, "host": host},

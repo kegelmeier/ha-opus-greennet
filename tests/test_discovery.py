@@ -324,6 +324,29 @@ async def test_every_unreachable_gateway_is_offered_the_new_address(
     assert "host" not in other.data
 
 
+async def test_a_gateway_removed_meanwhile_is_not_confirmed_for_the_next_one(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """Every remaining one is asked about once, and only after its own question."""
+    shown, second, third = [
+        await _legacy_entry(hass, eag_id)
+        for eag_id in ("0A0B0C0D", "0A0B0C0E", "0A0B0C0F")
+    ]
+    result = await _discover(hass, "127.0.0.1")
+    assert result["description_placeholders"]["title"] == shown.title
+    await hass.config_entries.async_remove(shown.entry_id)
+    before = len(gateway.requests)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    # The confirmation was for the removed one: nothing is sent for another.
+    assert len(gateway.requests) == before
+    asked: list[str] = []
+    while result["step_id"] == "adopt_address":
+        asked.append(result["description_placeholders"]["title"])
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert asked == [second.title, third.title]
+    assert result["step_id"] == "user"
+
+
 async def test_a_removed_entry_leaves_the_announced_gateway_as_a_new_one(
     hass: HomeAssistant, gateway: FakeGateway
 ) -> None:
