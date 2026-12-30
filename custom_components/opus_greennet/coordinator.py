@@ -1581,6 +1581,9 @@ class OpusGreenNetCoordinator:
         the gateway lists the device again or the user deletes it in Home
         Assistant.
         """
+        if device_id.upper() == self.eag_id.upper():
+            # Added by an earlier version: the gateway is no device of its own.
+            return
         if device_id in self.devices or device_id in self._deleted_devices:
             return
         _LOGGER.warning(
