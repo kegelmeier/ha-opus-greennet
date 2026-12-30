@@ -409,6 +409,21 @@ async def test_a_blueprint_that_cannot_be_read_is_noted() -> None:
     assert any("Blueprint automation/x.yaml" in line for line in backup["warnings"])
 
 
+@pytest.mark.parametrize("used", [{}, {"path": None}, {"path": ["x.yaml"]}])
+async def test_a_blueprint_without_a_path_does_not_stop_the_backup(used: Any) -> None:
+    """One such automation must not keep all others from being saved or put back."""
+    home: Any = _built_home()
+    use = {**used, "input": {"light": "light.lamp"}}
+    view = (200, {"use_blueprint": use})
+    home.views["GET", "/api/config/automation/config/a"] = view
+    args = argparse.Namespace(
+        integration="opus_greennet", everything=False, config_dir=None
+    )
+    backup = await build_backup(home, args)
+    assert backup is not None and backup["blueprints"] == []
+    assert backup["configs"][0]["config"]["use_blueprint"] == use
+
+
 async def test_after_a_swap_all_gateways_are_compared() -> None:
     """If the saved gateway is not there, no present one is left out."""
     home: Any = _built_home()

@@ -1651,10 +1651,12 @@ async def build_backup(
     blueprints: list[dict[str, Any]] = []
     for kind in BLUEPRINT_DOMAINS:
         used = {
-            cfg["config"]["use_blueprint"]["path"]
+            path
             for cfg in included_configs.values()
             if cfg["kind"] == kind
-            and isinstance(cfg["config"].get("use_blueprint"), dict)
+            and isinstance(use := cfg["config"].get("use_blueprint"), dict)
+            # One that is written wrong must not keep all others from the backup.
+            and isinstance(path := use.get("path"), str)
         }
         kept = {p for domain, p in keep.get("blueprints", ()) if domain == kind}
         try:

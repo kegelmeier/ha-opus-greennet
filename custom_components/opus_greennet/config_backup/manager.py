@@ -1061,7 +1061,11 @@ class BackupManager:
             if undone and not missing:
                 left_over = any(d["errors"] or d["open"] for d in results)
                 if not left_over:
-                    await self.open_parts.async_taken_back(undone, entry_id)
+                    await self.open_parts.async_taken_back(
+                        undone,
+                        entry_id,
+                        [plan.device_id.upper() for _, plan in planned],
+                    )
             return {"devices": results, "missing": missing, "undo_id": undo_id}
 
         return self._start("gateway_restore", work, backup_id)
