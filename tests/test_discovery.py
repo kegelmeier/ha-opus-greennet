@@ -292,6 +292,38 @@ async def test_an_unreachable_announced_address_is_offered_as_a_new_gateway(
     assert entry.data["host"] == "localhost"
 
 
+async def test_every_unreachable_gateway_is_offered_the_new_address(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """The announcement does not tell which of them it is."""
+    other = await _legacy_entry(hass, "0A0B0C0D")
+    with patch.object(gateway, "host", "localhost"):
+        await setup_bridge(hass, gateway)
+    entry = hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, gateway.eurid)
+    assert entry is not None and entry is not other
+    await hass.config_entries.async_unload(entry.entry_id)
+    asked: list[str] = []
+    with patch(
+        f"{CONFIG_FLOW}.async_resolve_host",
+        AsyncMock(return_value=[ip_address("192.0.2.9")]),
+    ):
+        result = await _discover(hass, "127.0.0.1")
+        while result["type"] is FlowResultType.FORM:
+            assert result["step_id"] == "adopt_address"
+            asked.append(result["description_placeholders"]["title"])
+            before = len(gateway.requests)
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {}
+            )
+            assert len(gateway.requests) > before
+    # Each one only after the user confirmed it.
+    assert asked == [other.title, entry.title]
+    assert result["reason"] == "address_updated"
+    await hass.async_block_till_done()
+    assert entry.data["host"] == "127.0.0.1"
+    assert "host" not in other.data
+
+
 async def test_a_removed_entry_leaves_the_announced_gateway_as_a_new_one(
     hass: HomeAssistant, gateway: FakeGateway
 ) -> None:

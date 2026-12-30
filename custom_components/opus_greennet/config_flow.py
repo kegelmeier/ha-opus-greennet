@@ -207,7 +207,8 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
     # The serial number an announcement carried, and the configured entry of
     # the earlier generation whose new address the user is asked to confirm.
     _discovered_serial: str | None = None
-    _adopt_entry_id: str | None = None
+    # The configured gateways that may have moved to the announced address.
+    _adopt_entry_ids: tuple[str, ...] = ()
     # What a validated WebUI 2026 gateway adds to the connection data (port,
     # generation, certificate); empty for a gateway of the earlier generation.
     _extra: dict[str, Any]
@@ -469,12 +470,12 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
                 # credential is sent, so its address is updated directly.
                 if await self._async_adopt_address(entry.entry_id, host):
                     return self.async_abort(reason="already_configured")
-            elif self._adopt_entry_id is None:
+            else:
                 # An entry of the earlier generation would send its password
                 # unencrypted to whoever announced the service: the user
                 # confirms the address first.
-                self._adopt_entry_id = entry.entry_id
-        if self._adopt_entry_id is not None:
+                self._adopt_entry_ids += (entry.entry_id,)
+        if self._adopt_entry_ids:
             return await self.async_step_adopt_address()
         return await self._async_offer_discovered_gateway()
 
@@ -496,15 +497,15 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         the user confirmed the address are the entry's credentials (or the
         vendor defaults of a former MQTT entry) sent there.
         """
-        entry_id = self._adopt_entry_id
         host = self._discovered_host
-        entry = (
-            None
-            if entry_id is None
-            else self.hass.config_entries.async_get_entry(entry_id)
-        )
-        if entry is None or host is None:
+        entries = [
+            entry
+            for entry_id in self._adopt_entry_ids
+            if (entry := self.hass.config_entries.async_get_entry(entry_id)) is not None
+        ]
+        if not entries or host is None:
             return await self._async_offer_discovered_gateway()
+        entry = entries[0]
         if user_input is None:
             return self.async_show_form(
                 step_id="adopt_address",
@@ -512,9 +513,10 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
             )
         if await self._async_adopt_address(entry.entry_id, host):
             return self.async_abort(reason="address_updated")
-        # Not the configured gateway: it is offered as a new one.
-        self._adopt_entry_id = None
-        return await self._async_offer_discovered_gateway()
+        # Not this gateway: the user is asked about the next one that cannot be
+        # reached. If it is none of them, it is offered as a new one.
+        self._adopt_entry_ids = self._adopt_entry_ids[1:]
+        return await self.async_step_adopt_address()
 
     async def _async_adopt_address(self, entry_id: str, host: str) -> bool:
         """Point a configured entry to ``host`` if its gateway answers there."""
