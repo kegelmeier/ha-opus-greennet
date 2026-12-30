@@ -715,7 +715,8 @@ async def test_a_disturbed_probe_sends_no_password_over_http(hass):
     ):
         result = await _user(hass, USER_INPUT)
 
-    assert result["errors"] == {"base": "cannot_connect"}
+    # The text names the port, which a firewall may drop.
+    assert result["errors"] == {"base": "https_unclear"}
     read.assert_not_awaited()
 
 

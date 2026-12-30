@@ -65,6 +65,7 @@
     },
     "error": {
       "cannot_connect": "Failed to connect to the gateway. Check the host and port.",
+      "https_unclear": "There was no clear answer on the HTTPS port (443, or the port you entered), so no password was sent. Check that the gateway is switched on and the address is right. If a firewall is in between, allow Home Assistant to reach this port on the gateway, also for a gateway that only uses 8080.",
       "invalid_host": "Enter only the gateway's IP address or host name, without http://, port or path.",
       "host_not_local": "Enter an address in your local network (private, link-local, VPN or the network Home Assistant is in). The gateway only speaks unencrypted HTTP, so public addresses are not supported. If a host name fails, enter the gateway's IPv4 address.",
       "invalid_auth": "The gateway rejected the username or password.",

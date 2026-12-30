@@ -65,6 +65,7 @@
     },
     "error": {
       "cannot_connect": "Verbindung zum Gateway fehlgeschlagen. Prüfe Host und Port.",
+      "https_unclear": "Auf dem HTTPS-Port (443 oder dein eingetragener Port) kam keine eindeutige Antwort, deshalb wurde kein Passwort gesendet. Prüfe, ob das Gateway eingeschaltet ist und die Adresse stimmt. Liegt eine Firewall dazwischen, erlaube Home Assistant diesen Port zum Gateway, auch wenn das Gateway nur 8080 nutzt.",
       "invalid_host": "Gib nur die IP-Adresse oder den Hostnamen des Gateways ein, ohne http://, Port oder Pfad.",
       "host_not_local": "Gib eine Adresse in deinem lokalen Netzwerk ein (privat, Link-Local, VPN oder das Netzwerk, in dem Home Assistant ist). Das Gateway spricht nur unverschlüsseltes HTTP, daher werden öffentliche Adressen nicht unterstützt. Wenn ein Hostname nicht klappt, gib die IPv4-Adresse des Gateways ein.",
       "invalid_auth": "Das Gateway hat Benutzername oder Passwort abgelehnt.",

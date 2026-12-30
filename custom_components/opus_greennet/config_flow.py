@@ -280,7 +280,7 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
             except OpusConnectionError:
                 # The probe was disturbed: credentials are not sent over plain
                 # HTTP on the strength of a missing answer.
-                errors["base"] = "cannot_connect"
+                errors["base"] = "https_unclear"
                 return None
             webui_port = endpoint is not None
         if not webui_port:
