@@ -244,7 +244,7 @@ afterwards, were written back. Other kinds of links and devices were not tried.
 Before the page writes to the gateway or restores Home Assistant, it saves the state
 that is about to be overwritten. If that fails, nothing is written. The result then
 offers **Undo**, and so does the list of backups. It opens that backup, checks first and
-shows what would change. Right after writing to the gateway the open page still has the
+shows what would change. Right after writing or restoring the open page still has the
 password and uses it once more; later it asks for it. An undo is saved beforehand as well,
 so it can be undone too.
 

@@ -888,7 +888,7 @@ class OpusBackupPanel extends HTMLElement {
 
   /** Go to what was saved before writing; it has the password of the open backup. */
   _undo(id) {
-    this._next = this._opened && this._password ? { id, password: this._password } : null;
+    this._next = this._password ? { id, password: this._password } : null;
     this._go(id);
   }
 

@@ -5,6 +5,8 @@ from __future__ import annotations
 import ast
 import json
 import re
+import shutil
+import subprocess
 from itertools import chain
 from pathlib import Path
 from string import Formatter
@@ -186,6 +188,36 @@ async def test_check_and_restore_in_different_languages(
     job = await _finish(manager)
     assert job["state"] == "done", job["error"]
     assert ar.async_get(hass).async_get_area_by_name("Werkstatt") is not None
+
+
+def test_undoing_a_restore_keeps_the_password_of_the_open_backup() -> None:
+    """A backup of Home Assistant does not ask twice; one of a gateway never did."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("needs node")
+    undo = PANEL.split("  _undo(id) {")[1].split("\n  }\n")[0]
+    script = f"""
+const undo = function (id) {{{undo}\n}};
+const next = (page) => {{
+  page._go = () => {{}};
+  undo.call(page, "before");
+  return page._next;
+}};
+console.log(JSON.stringify([
+  next({{ _opened: null, _details: {{}}, _password: "secret" }}),
+  next({{ _opened: {{}}, _details: null, _password: "secret" }}),
+  next({{ _opened: null, _details: {{}}, _password: null }}),
+]));
+"""
+    done = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    kept = {"id": "before", "password": "secret"}
+    assert json.loads(done.stdout) == [kept, kept, None]
 
 
 async def test_gateway_check_and_restore_in_different_languages(
