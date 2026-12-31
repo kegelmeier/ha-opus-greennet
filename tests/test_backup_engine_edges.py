@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,7 @@ from custom_components.opus_greennet.config_backup.ha_engine import (
     yaml_actions,
 )
 from custom_components.opus_greennet.config_backup.manager import _load_yaml
+from custom_components.opus_greennet.config_backup.store import parse_ha_backup
 
 OPTIONS = "/api/config/config_entries/options/flow"
 FLOW = "/api/config/config_entries/flow"
@@ -409,6 +411,23 @@ async def test_a_blueprint_that_cannot_be_read_is_noted() -> None:
     assert any("Blueprint automation/x.yaml" in line for line in backup["warnings"])
 
 
+async def test_a_blueprint_outside_its_folder_is_left_out() -> None:
+    """With it the backup could be made, but not be opened again."""
+    home: Any = _built_home()
+    home.views["GET", "/api/config/automation/config/a"] = (
+        200,
+        {"use_blueprint": {"path": "../x.yaml", "input": {"light": "light.lamp"}}},
+    )
+    args = argparse.Namespace(
+        integration="opus_greennet", everything=False, config_dir=None
+    )
+    backup = await build_backup(home, args)
+    assert backup is not None
+    assert backup["blueprints"] == []
+    assert any("Blueprint automation/../x.yaml" in line for line in backup["warnings"])
+    assert parse_ha_backup(json.dumps(backup).encode())
+
+
 @pytest.mark.parametrize("used", [{}, {"path": None}, {"path": ["x.yaml"]}])
 async def test_a_blueprint_without_a_path_does_not_stop_the_backup(used: Any) -> None:
     """One such automation must not keep all others from being saved or put back."""
@@ -422,6 +441,23 @@ async def test_a_blueprint_without_a_path_does_not_stop_the_backup(used: Any) ->
     backup = await build_backup(home, args)
     assert backup is not None and backup["blueprints"] == []
     assert backup["configs"][0]["config"]["use_blueprint"] == use
+
+
+@pytest.mark.parametrize("path", ["", " ", "\t"])
+async def test_an_empty_blueprint_path_is_no_blueprint(path: str) -> None:
+    """Nothing is missing, so there is no warning; the backup can be opened."""
+    home: Any = _built_home()
+    use = {"path": path, "input": {"light": "light.lamp"}}
+    view = (200, {"use_blueprint": use})
+    home.views["GET", "/api/config/automation/config/a"] = view
+    args = argparse.Namespace(
+        integration="opus_greennet", everything=False, config_dir=None
+    )
+    backup = await build_backup(home, args)
+    assert backup is not None and backup["blueprints"] == []
+    assert not any("Blueprint" in line for line in backup["warnings"])
+    opened = parse_ha_backup(json.dumps(backup).encode())
+    assert opened["configs"][0]["config"]["use_blueprint"] == use
 
 
 async def test_after_a_swap_all_gateways_are_compared() -> None:
