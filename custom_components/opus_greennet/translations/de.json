@@ -60,7 +60,13 @@
       },
       "adopt_address": {
         "title": "Neue Gateway-Adresse übernehmen?",
-        "description": "Unter {host} hat sich ein OPUS-Gateway im Netzwerk gemeldet, während der Eintrag „{title}“ sein Gateway nicht erreicht. Bestätigst du, fragt Home Assistant diese Adresse mit den gespeicherten Zugangsdaten an. Gateways vor WebUI 2026 senden das Passwort unverschlüsselt. Bestätige nur, wenn du die neue Adresse erwartest. Meldet sich dort ein anderes Gateway, wird es als neues angeboten."
+        "description": "Unter {host} hat sich ein OPUS-Gateway im Netzwerk gemeldet, während der Eintrag „{title}“ sein Gateway nicht erreicht. Ist es dieses Gateway, fragt Home Assistant die Adresse mit den gespeicherten Zugangsdaten an. Gateways vor WebUI 2026 senden das Passwort unverschlüsselt, wähle das also nur, wenn du die neue Adresse erwartest.",
+        "data": {
+          "announced_gateway": "Welches Gateway ist es?"
+        },
+        "data_description": {
+          "announced_gateway": "Bist du nicht sicher, richte es als neues ein. Dann wird nichts Gespeichertes gesendet."
+        }
       }
     },
     "error": {
@@ -72,6 +78,7 @@
       "insufficient_role": "Das Gateway hat die Anmeldung angenommen, aber die Rolle dieses Benutzers (gemeldete Rolle: {role}) darf die API nicht nutzen. Melde dich mit einem Benutzer mit der Rolle admin an.",
       "unsupported_gateway": "Das Gerät unter dieser Adresse hat nicht wie ein OPUS-Gateway geantwortet.",
       "setup_required": "Auf dem Gateway ist noch kein Benutzer eingerichtet. Richte ihn zuerst im WebUI des Gateways ein und versuche es dann erneut.",
+      "address_not_checked": "Die Adresse konnte nicht geprüft werden, deshalb wurde nichts geändert. Versuche es noch einmal oder richte es als neues Gateway ein.",
       "wrong_gateway": "Diese Adresse gehört zu einem anderen Gateway als {eag_id}.",
       "unknown": "Unerwarteter Fehler",
       "password_required": "Gib das Passwort für den ausgewählten Gateway-Benutzer ein."
@@ -1273,6 +1280,12 @@
     }
   },
   "selector": {
+    "announced_gateway": {
+      "options": {
+        "same": "Das Gateway dieses Eintrags, unter neuer Adresse",
+        "new": "Ein anderes Gateway, als neues einrichten"
+      }
+    },
     "repositioning": {
       "options": {
         "direct": "Direkt",

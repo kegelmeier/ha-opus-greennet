@@ -824,7 +824,9 @@ async def test_an_earlier_generation_entry_stays_one_on_a_new_address(hass):
         assert result["step_id"] == "adopt_address"
         read.assert_not_awaited()
         assert entry.data == LEGACY_DATA
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"announced_gateway": "same"}
+        )
 
     assert result["reason"] == "address_updated"
     (call,) = read.await_args_list
@@ -853,7 +855,9 @@ async def test_a_confirmed_address_with_another_gateway_is_offered_as_new(hass):
 
     with _read("CCDD0022"):
         result = await _announce(hass, "192.168.1.9")
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"announced_gateway": "same"}
+        )
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"

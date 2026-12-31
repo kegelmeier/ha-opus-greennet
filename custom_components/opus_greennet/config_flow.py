@@ -23,6 +23,9 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.selector import (
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -68,6 +71,11 @@ if TYPE_CHECKING:
     from .coordinator import OpusGreenNetCoordinator
 
 _LOGGER = logging.getLogger(__name__)
+
+# Whether an announced gateway is the one of an entry that cannot reach its own.
+CONF_ANNOUNCED: Final = "announced_gateway"
+ANNOUNCED_SAME: Final = "same"
+ANNOUNCED_NEW: Final = "new"
 
 # Adding a device by its IoT label (REST API 5.4).
 SUBENTRY_DEVICE: Final = "device"
@@ -497,33 +505,57 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         the user confirmed the address are the entry's credentials (or the
         vendor defaults of a former MQTT entry) sent there.
         """
+        if user_input is not None and user_input[CONF_ANNOUNCED] == ANNOUNCED_NEW:
+            return await self._async_offer_discovered_gateway()
         host = self._discovered_host
         entries = [
             entry
             for entry_id in self._adopt_entry_ids
             if (entry := self.hass.config_entries.async_get_entry(entry_id)) is not None
+            # It may have answered again since the announcement.
+            and not _gateway_answers(entry)
         ]
         if not entries or host is None:
             return await self._async_offer_discovered_gateway()
         entry = entries[0]
         shown = self._adopt_entry_ids[0]
         self._adopt_entry_ids = tuple(entry.entry_id for entry in entries)
-        # A confirmation for a gateway that was removed meanwhile does not count
-        # for the next one.
-        if user_input is None or entry.entry_id != shown:
-            return self.async_show_form(
-                step_id="adopt_address",
-                description_placeholders={"title": entry.title, "host": host},
-            )
-        if await self._async_adopt_address(entry.entry_id, host):
-            return self.async_abort(reason="address_updated")
-        # Not this gateway: the user is asked about the next one that cannot be
-        # reached. If it is none of them, it is offered as a new one.
-        self._adopt_entry_ids = self._adopt_entry_ids[1:]
-        return await self.async_step_adopt_address()
+        errors: dict[str, str] = {}
+        # An answer about a gateway that is out of the question meanwhile does not
+        # count for the next one.
+        if user_input is not None and entry.entry_id == shown:
+            if await self._async_adopt_address(entry.entry_id, host, errors):
+                return self.async_abort(reason="address_updated")
+            if not errors:
+                # Another gateway: the user is asked about the next one that cannot
+                # be reached. If it is none of them, it is offered as a new one.
+                self._adopt_entry_ids = self._adopt_entry_ids[1:]
+                return await self.async_step_adopt_address()
+        return self.async_show_form(
+            step_id="adopt_address",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_ANNOUNCED): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[ANNOUNCED_SAME, ANNOUNCED_NEW],
+                            mode=SelectSelectorMode.LIST,
+                            translation_key=CONF_ANNOUNCED,
+                        )
+                    )
+                }
+            ),
+            description_placeholders={"title": entry.title, "host": host},
+            errors=errors,
+        )
 
-    async def _async_adopt_address(self, entry_id: str, host: str) -> bool:
-        """Point a configured entry to ``host`` if its gateway answers there."""
+    async def _async_adopt_address(
+        self, entry_id: str, host: str, errors: dict[str, str] | None = None
+    ) -> bool:
+        """Point a configured entry to ``host`` if its gateway answers there.
+
+        ``errors`` tells whether it stays open which gateway is there. A rejected
+        login is an answer: another gateway has another password.
+        """
         entry = self.hass.config_entries.async_get_known_entry(entry_id)
         eag_id = entry.data[CONF_EAG_ID]
         # Entries of the former MQTT setup have no credentials yet: they get
@@ -544,7 +576,11 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         }
         try:
             found = await async_read_gateway_id(self.hass, connection)
+        except OpusAuthError:
+            return False
         except OpusApiError:
+            if errors is not None:
+                errors["base"] = "address_not_checked"
             return False
         if found != eag_id:
             return False
