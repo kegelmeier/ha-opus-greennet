@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from custom_components.opus_greennet.config_backup import ha_engine
+from custom_components.opus_greennet.config_backup.ha import common
 from custom_components.opus_greennet.config_backup.ha_engine import (
     Comparison,
     HAError,
@@ -891,7 +892,7 @@ async def test_a_present_helper_is_left_alone_without_overwrite() -> None:
     }
     restorer = _restorer(home, backup)
     with pytest.MonkeyPatch.context() as patches:
-        patches.setattr(ha_engine, "REGISTRY_WAIT_SECONDS", -1)
+        patches.setattr(common, "REGISTRY_WAIT_SECONDS", -1)
         await restorer.restore_storage_helpers()
     changes = [name for name, _ in home.sent if name.endswith(("/update", "/create"))]
     assert changes == ["input_number/create"]
@@ -989,7 +990,7 @@ async def test_a_new_helper_keeps_working_without_its_title(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A refused title is an error, the entity still gets its ID back."""
-    monkeypatch.setattr(ha_engine, "REGISTRY_WAIT_SECONDS", 0)
+    monkeypatch.setattr(common, "REGISTRY_WAIT_SECONDS", 0)
     new = _entity("sensor.new", config_entry_id="new")
     home = _helper_home(
         **{"config_entries/update": DEAD, "config/entity_registry/list": [new]}
@@ -1889,7 +1890,7 @@ async def test_helpers_of_the_same_name_are_told_apart() -> None:
     home = _Home({"input_number/create": lambda _: next(created)})
     restorer = _restorer(home, {"storage_helpers": [_number("a"), twin]})
     with pytest.MonkeyPatch.context() as patches:
-        patches.setattr(ha_engine, "REGISTRY_WAIT_SECONDS", -1)
+        patches.setattr(common, "REGISTRY_WAIT_SECONDS", -1)
         await restorer.restore_storage_helpers()
     assert restorer.report.counts == {"Helpers created": 2}
 

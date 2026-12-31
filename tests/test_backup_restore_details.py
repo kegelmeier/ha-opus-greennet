@@ -18,6 +18,7 @@ from homeassistant.setup import async_setup_component
 
 from custom_components.opus_greennet.config_backup import ha_engine, manager
 from custom_components.opus_greennet.config_backup.client import InternalClient
+from custom_components.opus_greennet.config_backup.ha import common
 from custom_components.opus_greennet.config_backup.ha_engine import Restorer
 from tests.test_backup_restore_home import (
     _automation,
@@ -621,7 +622,7 @@ async def test_an_automation_that_does_not_appear_is_an_error(home: _Home) -> No
     configuration = Path(home.hass.config.path("configuration.yaml"))
     text = configuration.read_text()
     configuration.write_text(text.replace("!include automations.yaml", "[]"))
-    with patch.object(ha_engine, "REGISTRY_WAIT_SECONDS", 0):
+    with patch.object(common, "REGISTRY_WAIT_SECONDS", 0):
         await _run(home, backup_id, apply=False)
         job = await _run(home, backup_id, apply=True)
     (error,) = job["result"]["errors"]

@@ -26,7 +26,18 @@ __all__ = ["admin"]
 
 # Written out as "part/part" in the engine; REST paths begin with a slash.
 COMMAND = re.compile(r'"((?:config|config_entries|lovelace|blueprint)/[a-z_/]+)"')
-USED = sorted(set(COMMAND.findall(Path(ha_engine.__file__).read_text("utf-8"))))
+USED = sorted(
+    set(
+        COMMAND.findall(
+            "".join(
+                file.read_text("utf-8")
+                for file in sorted(
+                    (Path(ha_engine.__file__).parent / "ha").glob("*.py")
+                )
+            )
+        )
+    )
+)
 READS: dict[str, dict[str, Any]] = {
     "blueprint/list": {"domain": "automation"},
     "config/category_registry/list": {"scope": "automation"},
