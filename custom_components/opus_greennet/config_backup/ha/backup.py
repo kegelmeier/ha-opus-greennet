@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import html
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -132,6 +133,27 @@ def unread_tags(config: Any, seen: set[int] | None = None) -> set[str]:
     return {tag for item in items for tag in unread_tags(item, seen)}
 
 
+# An address in the text of a card: written out, without "http:" or without both.
+# A browser takes a backslash for a slash. "www." is a link also right after a sign
+# that makes the text bold or a table.
+TEXT_ADDRESS_RE = re.compile(
+    r"""(?:(?<![a-z0-9])https?:|(?<![^\s"'(<>=*_~|\[])(?:[/\\]{2}|www\.))"""
+    r"""[^\s<>"'`()\[\]|]+""",
+    re.IGNORECASE,
+)
+
+
+def text_addresses(text: str) -> set[str]:
+    """Return the web addresses in the text of a card: links and pictures.
+
+    What a template puts together only when the card is shown is not found.
+    """
+    return {
+        address.rstrip(".,;:!?*_~\\")
+        for address in TEXT_ADDRESS_RE.findall(html.unescape(text))
+    }
+
+
 def embedded_pages(config: Any) -> set[str]:
     """Return the web pages a dashboard shows or opens, and its add-ons.
 
@@ -148,6 +170,11 @@ def embedded_pages(config: Any) -> set[str]:
         found.add(tr("shows the web page {url}", url=config.get("url")))
     elif kind == "weblink":
         found.add(tr("opens the web page {url}", url=config.get("url")))
+    elif kind == "markdown" and isinstance(config.get("content"), str):
+        found |= {
+            tr("has the web address {url} in a text", url=url)
+            for url in text_addresses(config["content"])
+        }
     elif isinstance(kind, str) and kind.startswith("custom:"):
         found.add(tr("uses the add-on {name}, which may run code", name=kind))
     if config.get("action") == "url" and config.get("url_path"):

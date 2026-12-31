@@ -930,7 +930,7 @@
       "message": "Das OPUS-Gateway war zu lange beschäftigt, der Befehl für das Gerät {device_id} wurde deshalb nicht gesendet. Versuche es noch einmal."
     },
     "gateway_busy": {
-      "message": "Zu viele Befehle warten auf das OPUS-Gateway, der für das Gerät {device_id} wurde deshalb nicht gesendet. Prüfe, ob eine Automation in einer Schleife läuft."
+      "message": "Zu viele Befehle warten auf das OPUS-Gateway, der für das Gerät {device_id} wurde deshalb nicht gesendet. Warte einen Moment und versuche es noch einmal."
     },
     "gateway_unavailable": {
       "message": "Das OPUS-Gateway ist nicht erreichbar. Prüfe seine Netzwerkverbindung und versuche es erneut."

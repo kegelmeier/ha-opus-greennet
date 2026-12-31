@@ -932,3 +932,37 @@ def test_a_dashboard_names_add_ons_and_web_pages_it_opens() -> None:
         "öffnet die Webseite https://example.invalid/a",
         "öffnet die Webseite https://example.invalid/b",
     }
+
+
+def test_a_dashboard_names_the_web_addresses_in_its_texts() -> None:
+    """A link looks like any other text, and a picture is fetched at once."""
+    text = """[Manual](https://example.invalid/a) and ![Plan](//example.invalid/b.png)
+        <a href="HTTP://example.invalid/c">c</a>, https://example.invalid/d. End
+        www.example.invalid/e &#104;ttps://example.invalid/f
+        <img src="/\\example.invalid/g.png"> **www.example.invalid/h**
+        |www.example.invalid/i|
+        _https://example.invalid/j_ [Home](/lovelace/0) and/or 1 // 2"""
+    config = {
+        "views": [
+            {"cards": [{"type": "markdown", "content": text}]},
+            # Not shown as a text with links.
+            {"cards": [{"type": "button", "content": "https://example.invalid/z"}]},
+            {"cards": [{"type": "markdown", "content": None}]},
+        ]
+    }
+
+    assert embedded_pages(config) == {
+        f"enthält in einem Text die Adresse {address}"
+        for address in (
+            "https://example.invalid/a",
+            "//example.invalid/b.png",
+            "HTTP://example.invalid/c",
+            "https://example.invalid/d",
+            "www.example.invalid/e",
+            "https://example.invalid/f",
+            "/\\example.invalid/g.png",
+            "www.example.invalid/h",
+            "www.example.invalid/i",
+            "https://example.invalid/j",
+        )
+    }

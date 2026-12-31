@@ -162,7 +162,8 @@ COMMANDED_BY_HAND: ContextVar[bool] = ContextVar(
 # A command given by hand that had to wait longer than this for something the
 # integration read or wrote is not sent any more: nobody expects it that late.
 COMMAND_MAX_QUEUE_SECONDS = 8.0
-# More waiting commands than this come from something that runs wild.
+# More waiting commands given by hand than this come from something that runs wild,
+# a program with a login of its own for example. Automations are not counted.
 MAX_WAITING_COMMANDS = 500
 # Learn mode of the gateway (REST API 4.1, firmware 1.21 or newer): it ends
 # by itself after 180 seconds, and every start restarts the 180 seconds.
