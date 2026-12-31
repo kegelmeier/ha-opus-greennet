@@ -63,7 +63,7 @@ def _fields(text: str) -> set[str]:
 def _python_texts() -> set[str]:
     """Return every literal passed to ``tr``."""
     found = set()
-    for path in FOLDER.glob("*.py"):
+    for path in FOLDER.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if (
                 isinstance(node, ast.Call)
@@ -118,7 +118,7 @@ def test_every_message_has_both_languages() -> None:
     for english, german in GERMAN.items():
         assert _fields(english) == _fields(german), english
         assert not GERMAN_LETTERS.search(english)
-    for path in FOLDER.glob("*.py"):
+    for path in FOLDER.rglob("*.py"):
         if path.name != "german.py":
             assert not GERMAN_LETTERS.search(path.read_text(encoding="utf-8")), path
 

@@ -47,6 +47,7 @@ from custom_components.opus_greennet.config_backup import (
 )
 from custom_components.opus_greennet.config_backup.client import InternalClient
 from custom_components.opus_greennet.config_backup.gateway_restore import merge_links
+from custom_components.opus_greennet.config_backup.ha import common
 from custom_components.opus_greennet.config_backup.ha_engine import HAError
 from custom_components.opus_greennet.config_backup.manager import (
     CHECK_SECONDS,
@@ -434,7 +435,7 @@ async def test_core_and_custom_helpers_come_back(
 ) -> None:
     """Every kind of helper that a backup holds is created again."""
     # The custom helper has no entity to wait for.
-    monkeypatch.setattr(ha_engine, "REGISTRY_WAIT_SECONDS", 1.0)
+    monkeypatch.setattr(common, "REGISTRY_WAIT_SECONDS", 1.0)
     assert await async_setup_component(hass, "homeassistant", {})
     gateway.devices = [device_object(DEVICE, "D2-01-0E", friendly_id="Licht")]
     await setup_bridge(hass, gateway)
