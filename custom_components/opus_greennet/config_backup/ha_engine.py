@@ -1657,6 +1657,7 @@ async def build_backup(
             and isinstance(use := cfg["config"].get("use_blueprint"), dict)
             # One that is written wrong must not keep all others from the backup.
             and isinstance(path := use.get("path"), str)
+            and path.strip()
         }
         kept = {p for domain, p in keep.get("blueprints", ()) if domain == kind}
         try:
@@ -1682,7 +1683,9 @@ async def build_backup(
                         path=path,
                     )
                 )
-            blueprints.append(record)
+            if valid_blueprint_path(kind, path):
+                # Another one would keep the whole backup from being opened.
+                blueprints.append(record)
 
     # Full registry entries for everything we keep.
     all_entity_ids = (
