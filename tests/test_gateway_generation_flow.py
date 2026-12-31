@@ -892,6 +892,19 @@ async def test_a_gateway_with_another_eurid_does_not_move_a_new_generation_entry
     assert entry.data == WEBUI_DATA
 
 
+async def test_a_new_address_that_does_not_answer_moves_no_new_generation_entry(hass):
+    entry = await _add(hass, WEBUI_DATA)
+    _gateway_down(entry)
+
+    with _read(OpusConnectionError("no answer")):
+        result = await _announce(hass, "192.168.1.9")
+
+    # Nobody was asked about it, so there is no question to show an error in.
+    assert result["type"] is FlowResultType.FORM
+    assert not result["errors"]
+    assert entry.data == WEBUI_DATA
+
+
 # ── adding a known gateway again ───────────────────────────────────────────
 
 
