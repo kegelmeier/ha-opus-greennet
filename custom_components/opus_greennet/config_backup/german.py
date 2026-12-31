@@ -53,6 +53,10 @@ GERMAN: dict[str, str] = {
     "Note: {line}": "Hinweis: {line}",
     "No OPUS gateway is set up.": "Es ist kein OPUS-Gateway eingerichtet.",
     "Please check first, then restore.": "Bitte zuerst prüfen, dann zurückspielen.",
+    (
+        "This version of Home Assistant does not fit: {commands} is "
+        "missing. Nothing was written. Update the integration."
+    ): "Diese Version von Home Assistant passt nicht: {commands} fehlt. Es wurde nichts geschrieben. Aktualisiere die Integration.",
     "The gateway is not connected. Add it again first.": "Das Gateway ist nicht verbunden. Füge es zuerst wieder hinzu.",
     "The backup was changed since the check. Please check again.": "Die Sicherung wurde seit dem Prüfen geändert. Bitte neu prüfen.",
     (

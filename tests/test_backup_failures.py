@@ -19,13 +19,16 @@ from homeassistant.auth.models import User
 from homeassistant.components import websocket_api
 from homeassistant.components.frontend import async_panel_exists
 from homeassistant.components.http import HomeAssistantView
+from homeassistant.components.websocket_api.connection import current_connection
 from homeassistant.config_entries import (
     SIGNAL_CONFIG_ENTRY_CHANGED,
     SOURCE_IGNORE,
     ConfigEntryChange,
 )
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import label_registry as lr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.util.yaml import dump
 
@@ -138,6 +141,59 @@ async def test_internal_client_waits_for_the_result(
         await internal.ws("test/silent")
 
 
+async def test_internal_client_does_nothing_more_when_home_assistant_stops(
+    hass: HomeAssistant,
+    admin: User,  # noqa: F811
+) -> None:
+    """The worker thread would otherwise go on with the restore."""
+    stopping = threading.Event()
+    internal = InternalClient(hass, admin, stopping)
+    create = "config/label_registry/create"
+    after: list[str] = []
+
+    async def engine() -> None:
+        await internal.ws(create, name="Before")
+        stopping.set()
+        for name in ("After", "Later"):
+            try:
+                await internal.ws(create, name=name)
+            except Exception:
+                # As the engine does with what could not be written.
+                after.append(name)
+
+    with pytest.raises(asyncio.CancelledError):
+        await hass.async_add_executor_job(lambda: asyncio.run(engine()))
+    assert after == []
+    assert [label.name for label in lr.async_get(hass).async_list_labels()] == [
+        "Before"
+    ]
+
+
+async def test_stopping_home_assistant_ends_a_job(hass: HomeAssistant) -> None:
+    """What the jobs hand to the engine is told as well."""
+    jobs = BackupManager(hass)
+    assert not jobs._stopping.is_set()
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    assert jobs._stopping.is_set()
+
+
+async def test_a_restore_looks_for_the_commands_first(
+    hass: HomeAssistant,
+    gateway: FakeGateway,
+    admin: User,  # noqa: F811
+) -> None:
+    """A Home Assistant without them would fail halfway."""
+    await setup_bridge(hass, gateway)
+    jobs = BackupManager(hass)
+    backup_id = await jobs.async_import(json.dumps(MINIMAL).encode())
+    del hass.data[websocket_api.DOMAIN]["config/area_registry/create"]
+    jobs.async_restore(admin, backup_id, apply=False, overwrite=False)
+    job = await _finish(jobs)
+    assert job["state"] == "failed"
+    assert "config/area_registry/create" in job["error"]
+
+
 async def test_internal_client_returns_plain_text(
     hass: HomeAssistant,
     admin: User,  # noqa: F811
@@ -157,6 +213,29 @@ async def test_internal_client_returns_plain_text(
 
 
 # -- jobs --------------------------------------------------------------------------
+
+
+async def test_the_log_tells_who_started_a_job(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The page itself does not name the user."""
+    jobs = BackupManager(hass)
+    caplog.set_level("INFO")
+
+    async def work(say: Say) -> dict[str, Any]:
+        return {}
+
+    jobs._start("test", work)
+    assert "id" in (await _finish(jobs))
+    assert "started by the integration itself" in caplog.text
+    asked: Any = SimpleNamespace(user=SimpleNamespace(id="1a2b"))
+    token = current_connection.set(asked)
+    try:
+        jobs._start("test", work)
+    finally:
+        current_connection.reset(token)
+    assert "1a2b" not in str(await _finish(jobs))
+    assert "started by user 1a2b" in caplog.text
 
 
 async def test_a_crashed_job_names_no_details(

@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import threading
 from argparse import Namespace
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from contextlib import suppress
@@ -22,6 +23,7 @@ import probatio as vol
 import yaml  # type: ignore[import-untyped]
 from homeassistant.auth.models import User
 from homeassistant.components.blueprint.schemas import BLUEPRINT_SCHEMA
+from homeassistant.components.websocket_api.connection import current_connection
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, EVENT_HOMEASSISTANT_STOP, __version__
 from homeassistant.core import Event, HomeAssistant, callback
@@ -310,6 +312,8 @@ class BackupManager:
         self._listeners: set[Callable[[], None]] = set()
         self._notify_handle: asyncio.TimerHandle | None = None
         self._checked: RestoreCheck | None = None
+        # Ends a backup or restore of Home Assistant between two steps.
+        self._stopping = threading.Event()
         # The last gateway check: (job ID, entry ID, time, devices with plan).
         self._gateway_check: GatewayCheck | None = None
         self._forget_check: asyncio.TimerHandle | None = None
@@ -427,6 +431,14 @@ class BackupManager:
             "error": None,
         }
         self.job = job
+        # Which administrator it was stands only in the log: the page is shared.
+        asked = current_connection.get()
+        _LOGGER.info(
+            "OPUS backup job %s %s started by %s",
+            kind,
+            job["id"][:8],
+            f"user {asked.user.id}" if asked else "the integration itself",
+        )
         # Owned by Home Assistant, not by the browser: closing the page or
         # losing the connection does not stop a restore halfway.
         self._task = self.hass.async_create_background_task(
@@ -522,6 +534,7 @@ class BackupManager:
 
     @callback
     def _async_stop(self, _: Event) -> None:
+        self._stopping.set()
         self._async_hold()
 
     async def _async_keep(
@@ -650,7 +663,7 @@ class BackupManager:
         self, user: User, *, everything: bool, skip: list[str] | None = None
     ) -> str:
         """Back up what Home Assistant keeps around the gateways."""
-        client: Any = InternalClient(self.hass, user)
+        client: Any = InternalClient(self.hass, user, self._stopping)
 
         async def work(say: Say) -> JobResult:
             mask = self._ha_mask()
@@ -682,7 +695,7 @@ class BackupManager:
     @callback
     def async_compare(self, user: User, backup_id: str) -> str:
         """Compare a backup with the current state; changes nothing."""
-        client: Any = InternalClient(self.hass, user)
+        client: Any = InternalClient(self.hass, user, self._stopping)
 
         async def work(say: Say) -> JobResult:
             saved, _ = await self._async_load(backup_id)
@@ -714,7 +727,7 @@ class BackupManager:
         shows anything else now, nothing is changed. The present state is saved
         before, and restoring that backup with ``overwrite`` undoes the restore.
         """
-        client: Any = InternalClient(self.hass, user)
+        client: Any = InternalClient(self.hass, user, self._stopping)
         checked = self._checked
         if apply and (
             checked is None
@@ -731,6 +744,14 @@ class BackupManager:
             if apply and checked is not None:
                 # The plans are compared as text: keep the language of the check.
                 LANGUAGE.set(checked.language)
+            if missing := client.missing(ha_engine.NEEDED_COMMANDS):
+                raise JobError(
+                    tr(
+                        "This version of Home Assistant does not fit: {commands} is "
+                        "missing. Nothing was written. Update the integration.",
+                        commands=", ".join(missing),
+                    )
+                )
             saved, digest = await self._async_load(backup_id)
             mask = self._ha_mask(saved)
 

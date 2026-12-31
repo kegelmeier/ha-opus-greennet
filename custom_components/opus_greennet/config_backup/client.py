@@ -10,11 +10,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Coroutine
+import threading
+from collections.abc import Coroutine, Iterable
 from typing import Any
 
 from aiohttp import web
 from homeassistant.auth.models import User
+from homeassistant.components import websocket_api
 from homeassistant.components.websocket_api.connection import ActiveConnection
 from homeassistant.const import CONF_NAME, __version__
 from homeassistant.core import HomeAssistant
@@ -69,10 +71,24 @@ class InternalClient:
 
     ha_version = __version__
 
-    def __init__(self, hass: HomeAssistant, user: User) -> None:
-        """Remember who asked; the engine only runs for administrators."""
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        user: User,
+        stopping: threading.Event | None = None,
+    ) -> None:
+        """Remember who asked; the engine only runs for administrators.
+
+        Nothing more is asked or written once ``stopping`` is set.
+        """
         self._hass = hass
         self._user = user
+        self._stopping = stopping
+
+    def missing(self, commands: Iterable[str]) -> list[str]:
+        """Return which of these commands this Home Assistant does not know."""
+        known = self._hass.data.get(websocket_api.DOMAIN, {})
+        return [command for command in commands if command not in known]
 
     async def ws(self, msg_type: str, **payload: Any) -> Any:
         """Run one WebSocket command and return its result."""
@@ -85,6 +101,11 @@ class InternalClient:
         return await self._on_hass_loop(self._async_rest(method, path, payload))
 
     async def _on_hass_loop[T](self, coro: Coroutine[Any, Any, T]) -> T:
+        if self._stopping is not None and self._stopping.is_set():
+            # The worker thread is not cancelled with the job. No error: the
+            # engine would note it and go on with the next step.
+            coro.close()
+            raise asyncio.CancelledError
         return await asyncio.wrap_future(
             asyncio.run_coroutine_threadsafe(coro, self._hass.loop)
         )

@@ -75,6 +75,19 @@ PLACE_FIELDS = {kind: kind for kind in PLACE_KEYS} | {"cleaning_area_id": "area_
 PLACE_LISTS = {"areas_display": "area_id", "floors_display": "floor_id"}
 CATEGORY_SCOPES = ("automation", "script", "scene", "helpers")
 BLUEPRINT_DOMAINS = ("automation", "script", "template")
+# What a restore cannot do without. They belong to Home Assistant itself and can
+# change with a new version; they are looked for before anything is written.
+NEEDED_COMMANDS = (
+    "config/area_registry/create",
+    "config/area_registry/update",
+    "config/category_registry/create",
+    "config/device_registry/update",
+    "config/entity_registry/list",
+    "config/entity_registry/update",
+    "config/floor_registry/create",
+    "config/label_registry/create",
+    "config_entries/update",
+)
 # Entity option domains that an integration owns; they are rebuilt, not copied.
 OWNED_OPTION_DOMAINS = frozenset({"switch_as_x"})
 OWNED_OPTION_SUFFIX = ".private"
