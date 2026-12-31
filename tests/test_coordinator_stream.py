@@ -150,6 +150,8 @@ async def test_health_probe_failure_restarts_stream(
     gateway.status["/system/uptime"] = 500
     streams = len(gateway.requests_to("GET", "/devices/stream"))
     await _probe(coordinator)
+    assert coordinator.available
+    await _probe(coordinator)
     assert not coordinator.available
     # The stream was replaced; the new one makes the gateway available again.
     await wait_until(
@@ -435,9 +437,9 @@ async def test_stream_replacement_leaves_exactly_one_stream_reader(
 async def test_nightly_restart_sequence_ends_with_one_reader_and_the_new_state(
     hass: HomeAssistant, gateway: FakeGateway
 ) -> None:
-    """Failed probe, return of the gateway, then the shorter uptime.
+    """Two failed probes, return of the gateway, then the shorter uptime.
 
-    The reader that replaced itself after the failed probe reconnects on its
+    The reader that replaced itself after the failed probes reconnects on its
     own; the first successful probe then sees the falling uptime and replaces
     the stream once more. Afterwards exactly one reader is left, it applies the
     state the gateway has after its restart, and the gateway stays available.
@@ -449,9 +451,10 @@ async def test_nightly_restart_sequence_ends_with_one_reader_and_the_new_state(
     await gateway.wait_for_stream()
     assert coordinator.gateway_uptime == "3600"
 
-    # The gateway goes down: the probe fails and the stream is replaced.
+    # The gateway goes down: the probe fails twice and the stream is replaced.
     streams = len(gateway.requests_to("GET", "/devices/stream"))
     gateway.status["/system/uptime"] = 500
+    await _probe(coordinator)
     await _probe(coordinator)
     assert not coordinator.available
     assert coordinator.gateway_uptime == "3600"  # a failed probe keeps the value

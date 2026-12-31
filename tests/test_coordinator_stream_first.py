@@ -282,6 +282,7 @@ async def test_webui_gateway_can_run_without_an_uptime_endpoint(coord) -> None:
 
         coord.client.async_get.return_value = {}
         await coord._async_probe()
+        await coord._async_probe()
         assert not coord.available
     finally:
         await coord.async_unload()

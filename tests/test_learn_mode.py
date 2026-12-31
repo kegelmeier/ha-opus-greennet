@@ -321,20 +321,22 @@ def _hold_start(gateway: FakeGateway) -> asyncio.Event:
     return release
 
 
-async def test_a_start_answer_after_the_stop_answer_does_not_show_learn_mode(
+async def test_stop_waits_until_the_start_was_answered(
     hass: HomeAssistant, gateway: FakeGateway, timers: list
 ) -> None:
-    """Start and stop run in parallel; the older answer changes nothing shown."""
+    """Both at once could reach the gateway in the wrong order and leave it on."""
     entities = await _setup(hass, gateway)
     coordinator = hass.config_entries.async_entries(DOMAIN)[0].runtime_data.coordinator
     release = _hold_start(gateway)
 
     start = asyncio.ensure_future(_press(hass, entities["start"]))
     await wait_until(lambda: len(gateway.requests_to("POST", PATH)) == 1)
-    # Stop is sent at once and answered first.
-    await _press(hass, entities["stop"])
+    stop = asyncio.ensure_future(_press(hass, entities["stop"]))
+    await asyncio.sleep(0.05)
+    assert gateway.requests_to("POST", PATH) == [{"receiveMode": "learnMode"}]
     release.set()
     await start
+    await stop
     await hass.async_block_till_done()
 
     assert gateway.requests_to("POST", PATH) == [
@@ -342,8 +344,25 @@ async def test_a_start_answer_after_the_stop_answer_does_not_show_learn_mode(
         {"receiveMode": "normalMode"},
     ]
     assert coordinator.learn_mode_ends_at is None
-    assert timers == []
     assert hass.states.get(entities["ends"]).state == STATE_UNKNOWN
+
+
+async def test_a_waiting_start_is_not_sent_after_unloading(
+    hass: HomeAssistant, gateway: FakeGateway, timers: list
+) -> None:
+    """Nobody would end the learn mode of a gateway that is gone from here."""
+    entities = await _setup(hass, gateway)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    coordinator = entry.runtime_data.coordinator
+    release = _hold_start(gateway)
+    first = asyncio.ensure_future(_press(hass, entities["start"]))
+    await wait_until(lambda: len(gateway.requests_to("POST", PATH)) == 1)
+    second = asyncio.ensure_future(coordinator.async_set_learn_mode(True))
+    await asyncio.sleep(0)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    release.set()
+    await asyncio.gather(first, second, return_exceptions=True)
+    assert len(gateway.requests_to("POST", PATH)) == 1
 
 
 async def test_an_answer_after_unloading_sets_no_timer_and_sends_no_signal(

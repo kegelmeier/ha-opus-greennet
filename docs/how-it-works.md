@@ -71,7 +71,8 @@ to the gateway open (`GET /devices/stream`):
   about 90 seconds and the stream is reopened. A stream that stays open without
   any data is reopened after 15 minutes.
 - **Health check.** The gateway uptime is read about every 60 seconds. Entities
-  become unavailable when the gateway stops answering, and the stream is
+  become unavailable when the gateway does not answer twice in a row, or once
+  while the stream is not connected either, and the stream is
   reopened after a gateway restart.
 - **Device list refresh.** Every 30 minutes the device list is read again for
   values the stream does not carry (battery level, signal strength, cover
@@ -197,7 +198,12 @@ and configuration writes are never retried automatically.
 Gateway requests that use the radio share one queue: exactly one is in flight
 at a time. Control commands go before status queries, and delayed background
 checks wait behind both, so large batches take longer. A gateway outage
-cancels the queued commands instead of replaying them after recovery.
+cancels the queued commands instead of replaying them after recovery. A command
+given by hand that had to wait more than 8 seconds behind something else than
+other commands, for example while the settings of an actuator are read, is not
+sent any more and reports that. Commands of automations and a stop are always
+sent, if need be late. With 500 commands given by hand waiting, further ones are
+refused.
 
 ## Known limitations
 

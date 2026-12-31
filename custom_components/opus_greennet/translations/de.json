@@ -926,6 +926,12 @@
     "gateway_address_required": {
       "message": "Diese Version verbindet sich direkt statt über MQTT mit dem OPUS-Gateway. Gib die Adresse und das Passwort des Gateways ein oder bestätige sie, um fortzufahren."
     },
+    "command_expired": {
+      "message": "Das OPUS-Gateway war zu lange beschäftigt, der Befehl für das Gerät {device_id} wurde deshalb nicht gesendet. Versuche es noch einmal."
+    },
+    "gateway_busy": {
+      "message": "Zu viele Befehle warten auf das OPUS-Gateway, der für das Gerät {device_id} wurde deshalb nicht gesendet. Prüfe, ob eine Automation in einer Schleife läuft."
+    },
     "gateway_unavailable": {
       "message": "Das OPUS-Gateway ist nicht erreichbar. Prüfe seine Netzwerkverbindung und versuche es erneut."
     },

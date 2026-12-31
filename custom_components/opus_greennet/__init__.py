@@ -67,6 +67,7 @@ from .const import (
     log_eurid,
 )
 from .coordinator import (
+    COMMANDED_BY_HAND,
     GatewayMismatchError,
     OpusGreenNetCoordinator,
     StoredSettingGuards,
@@ -745,6 +746,7 @@ def _register_services(hass: HomeAssistant) -> None:
             if device.channel_count > 1:
                 unique_id = f"{unique_id}_ch{channel}"
         await _async_require_control(hass, call, coordinator, unique_id)
+        COMMANDED_BY_HAND.set(call.context.user_id is not None)
         # Home Assistant position (100 = open) -> OPUS position (0 = open).
         await coordinator.async_set_cover_position(
             device_id,

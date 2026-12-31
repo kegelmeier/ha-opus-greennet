@@ -6,7 +6,7 @@ import logging
 from collections.abc import Hashable, Mapping
 from typing import Final
 
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
@@ -17,6 +17,7 @@ from homeassistant.helpers.entity_registry import EntityRegistry
 
 from .const import DOMAIN, ISSUE_DATA_CONFIG_ENTRY_ID
 from .coordinator import (
+    COMMANDED_BY_HAND,
     SIGNAL_AVAILABILITY_UPDATE,
     SIGNAL_DEVICE_STATE_UPDATE,
     OpusGreenNetCoordinator,
@@ -342,6 +343,12 @@ class OpusGreenNetBaseEntity(Entity):
             hw_version=self._device.hardware_revision or None,
             via_device_id=self._gateway_device_id,
         )
+
+    @callback
+    def async_set_context(self, context: Context) -> None:
+        """Remember for the command that follows whether a person gives it."""
+        super().async_set_context(context)
+        COMMANDED_BY_HAND.set(context.user_id is not None)
 
     @property
     def available(self) -> bool:
