@@ -23,10 +23,12 @@ integration checks each address before requesting `/system/info`.
     the gateway reports the entry's EURID, the address is updated and the
     entry reloads.
   - Entry of the earlier generation (plain HTTP): **Discovered** asks first
-    whether the new address should be used, because its password would travel
-    unencrypted. Only after that confirmation are the credentials sent; if
-    the gateway reports the entry's EURID, the address is updated. Another
-    gateway at that address is offered as a new one.
+    which gateway it is, because the password would travel unencrypted. It
+    lists every configured gateway that cannot be reached, and a new one. Only
+    the credentials of the gateway you choose are sent; if the gateway reports
+    the entry's EURID, the address is updated. If it is another gateway, you
+    can choose again. If the address cannot be checked, nothing changes and
+    you can try again.
 - **Entry of the former MQTT setup** (EURID only): handled like an entry of
   the earlier generation, with the vendor default credentials (`admin`,
   password = EURID) after the confirmation. When such an entry is set up,

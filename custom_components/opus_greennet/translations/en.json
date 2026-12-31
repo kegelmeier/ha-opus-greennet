@@ -60,17 +60,26 @@
       },
       "adopt_address": {
         "title": "Use the new gateway address?",
-        "description": "An OPUS gateway announced itself at {host} while the entry \"{title}\" cannot reach its gateway. If you confirm, Home Assistant asks this address with the stored credentials. Gateways before WebUI 2026 send the password unencrypted. Confirm only if you expect the new address. If another gateway answers there, it is offered as a new one."
+        "description": "An OPUS gateway announced itself at {host} while Home Assistant cannot reach the gateways below. If you choose one of them, Home Assistant asks the address with the stored credentials of this gateway only. Gateways before WebUI 2026 send the password unencrypted, so only choose one if you expect it at the new address.",
+        "data": {
+          "announced_gateway": "Which gateway is it?"
+        },
+        "data_description": {
+          "announced_gateway": "If you are not sure, set it up as a new one: then nothing stored is sent."
+        }
       }
     },
     "error": {
       "cannot_connect": "Failed to connect to the gateway. Check the host and port.",
+      "https_unclear": "There was no clear answer on the HTTPS port (443, or the port you entered), so no password was sent. Check that the gateway is switched on and the address is right. If a firewall is in between, allow Home Assistant to reach this port on the gateway, also for a gateway that only uses 8080.",
       "invalid_host": "Enter only the gateway's IP address or host name, without http://, port or path.",
       "host_not_local": "Enter an address in your local network (private, link-local, VPN or the network Home Assistant is in). The gateway only speaks unencrypted HTTP, so public addresses are not supported. If a host name fails, enter the gateway's IPv4 address.",
       "invalid_auth": "The gateway rejected the username or password.",
       "insufficient_role": "The gateway accepted the login, but this user's role (reported role: {role}) may not use the API. Sign in with a user that has the admin role.",
       "unsupported_gateway": "The device at this address did not answer like an OPUS gateway.",
       "setup_required": "The gateway has no user yet. Set up the user in the gateway's WebUI first, then try again.",
+      "address_not_checked": "The address could not be checked, so nothing was changed. Try again, or set it up as a new gateway.",
+      "another_gateway": "The gateway you chose is not at this address, or its password was changed. Nothing was changed. Choose again, or set it up as a new gateway.",
       "wrong_gateway": "This address belongs to a different gateway than {eag_id}.",
       "unknown": "Unexpected error",
       "password_required": "Enter the password for the selected gateway user."
@@ -1275,6 +1284,11 @@
     }
   },
   "selector": {
+    "announced_gateway": {
+      "options": {
+        "new": "Another gateway, set it up as a new one"
+      }
+    },
     "repositioning": {
       "options": {
         "direct": "Direct",
