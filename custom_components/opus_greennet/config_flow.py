@@ -22,10 +22,8 @@ from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNA
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import selector as selectors
 from homeassistant.helpers.selector import (
-    SelectSelector,
-    SelectSelectorConfig,
-    SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -535,10 +533,10 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="adopt_address",
             data_schema=vol.Schema(
                 {
-                    vol.Required(CONF_ANNOUNCED): SelectSelector(
-                        SelectSelectorConfig(
+                    vol.Required(CONF_ANNOUNCED): selectors.SelectSelector(
+                        selectors.SelectSelectorConfig(
                             options=[ANNOUNCED_SAME, ANNOUNCED_NEW],
-                            mode=SelectSelectorMode.LIST,
+                            mode=selectors.SelectSelectorMode.LIST,
                             translation_key=CONF_ANNOUNCED,
                         )
                     )
