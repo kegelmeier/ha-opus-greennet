@@ -13,6 +13,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
+from homeassistant.helpers.translation import async_get_translations
 from zeroconf import IPVersion, ServiceStateChange
 
 from custom_components.opus_greennet.api import OpusConnectionError
@@ -62,6 +63,13 @@ async def _choose(hass: HomeAssistant, form: Any, entry: Any) -> Any:
     return await hass.config_entries.flow.async_configure(
         form["flow_id"], {"announced_gateway": entry.entry_id}
     )
+
+
+async def _card_title(hass: HomeAssistant, flow: Any) -> str:
+    """Return what the card of a flow under "Discovered" is called."""
+    texts = await async_get_translations(hass, "en", "config", [DOMAIN])
+    title = texts[f"component.{DOMAIN}.config.flow_title"]
+    return title.format(**flow["context"]["title_placeholders"])
 
 
 @pytest.fixture
@@ -234,6 +242,8 @@ async def test_legacy_entry_asks_for_the_address_when_nothing_is_found(
     assert "host" not in entry.data
     flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
     assert [flow["context"]["source"] for flow in flows] == ["reauth"]
+    # Home Assistant starts this flow itself and knows only the entry's title.
+    assert await _card_title(hass, flows[0]) == entry.title
 
 
 # ── zeroconf discovery flow ─────────────────────────────────────────────────
@@ -535,7 +545,9 @@ async def test_discovery_offers_a_new_gateway_with_its_address(
     host = next(key for key in result["data_schema"].schema if str(key) == "host")
     assert host.default() == gateway.host
     flow = hass.config_entries.flow.async_get(result["flow_id"])
-    assert flow["context"]["title_placeholders"] == {"host": gateway.host}
+    placeholders = flow["context"]["title_placeholders"]
+    assert placeholders == {"host": gateway.host, "name": gateway.host}
+    assert await _card_title(hass, flow) == gateway.host
     assert flow["context"]["unique_id"] == "serial-2109201800000128"
 
     result = await hass.config_entries.flow.async_configure(

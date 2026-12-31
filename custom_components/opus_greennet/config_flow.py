@@ -461,7 +461,8 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_abort(reason="already_configured")
         self._discovered_host = host
         self._discovered_serial = discovery_info.properties.get("serial")
-        self.context["title_placeholders"] = {"host": host}
+        # Home Assistant itself names a reauthentication by "name".
+        self.context["title_placeholders"] = {"host": host, "name": host}
         for entry in self._async_current_entries(include_ignore=False):
             # Nothing has verified the announced address yet. A gateway that
             # answers at its configured address does not need a new one, so
