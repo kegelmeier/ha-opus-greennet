@@ -72,7 +72,6 @@ _LOGGER = logging.getLogger(__name__)
 
 # Whether an announced gateway is the one of an entry that cannot reach its own.
 CONF_ANNOUNCED: Final = "announced_gateway"
-ANNOUNCED_SAME: Final = "same"
 ANNOUNCED_NEW: Final = "new"
 
 # Adding a device by its IoT label (REST API 5.4).
@@ -500,51 +499,68 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         """Ask before a configured gateway is looked for at an announced address.
 
         Any device in the local network can announce the service. Only after
-        the user confirmed the address are the entry's credentials (or the
-        vendor defaults of a former MQTT entry) sent there.
+        the user chose a gateway are the credentials of its entry (or the
+        vendor defaults of a former MQTT entry) sent there, and no others.
         """
-        if user_input is not None and user_input[CONF_ANNOUNCED] == ANNOUNCED_NEW:
-            return await self._async_offer_discovered_gateway()
+        chosen = user_input[CONF_ANNOUNCED] if user_input is not None else None
         host = self._discovered_host
-        entries = [
-            entry
-            for entry_id in self._adopt_entry_ids
-            if (entry := self.hass.config_entries.async_get_entry(entry_id)) is not None
-            # It may have answered again since the announcement.
-            and not _gateway_answers(entry)
-        ]
-        if not entries or host is None:
-            return await self._async_offer_discovered_gateway()
-        entry = entries[0]
-        shown = self._adopt_entry_ids[0]
-        self._adopt_entry_ids = tuple(entry.entry_id for entry in entries)
         errors: dict[str, str] = {}
-        # An answer about a gateway that is out of the question meanwhile does not
-        # count for the next one.
-        if user_input is not None and entry.entry_id == shown:
-            if await self._async_adopt_address(entry.entry_id, host, errors):
+        # An answer about a gateway that is out of the question meanwhile does
+        # not count for another one.
+        if host is not None and chosen in [
+            entry.entry_id for entry in self._entries_to_adopt()
+        ]:
+            if await self._async_adopt_address(chosen, host, errors):
                 return self.async_abort(reason="address_updated")
             if not errors:
-                # Another gateway: the user is asked about the next one that cannot
-                # be reached. If it is none of them, it is offered as a new one.
-                self._adopt_entry_ids = self._adopt_entry_ids[1:]
-                return await self.async_step_adopt_address()
+                self._adopt_entry_ids = tuple(
+                    entry_id for entry_id in self._adopt_entry_ids if entry_id != chosen
+                )
+                errors["base"] = "another_gateway"
+        entries = self._entries_to_adopt()
+        if chosen == ANNOUNCED_NEW or not entries or host is None:
+            return await self._async_offer_discovered_gateway()
         return self.async_show_form(
             step_id="adopt_address",
             data_schema=vol.Schema(
                 {
-                    vol.Required(CONF_ANNOUNCED): selectors.SelectSelector(
+                    # The form selects the first choice by itself. The one that
+                    # sends nothing stored is preselected instead.
+                    vol.Required(
+                        CONF_ANNOUNCED, default=ANNOUNCED_NEW
+                    ): selectors.SelectSelector(
                         selectors.SelectSelectorConfig(
-                            options=[ANNOUNCED_SAME, ANNOUNCED_NEW],
+                            options=[
+                                *(
+                                    selectors.SelectOptionDict(
+                                        value=entry.entry_id, label=entry.title
+                                    )
+                                    for entry in entries
+                                ),
+                                # Its text comes from the translations.
+                                selectors.SelectOptionDict(
+                                    value=ANNOUNCED_NEW, label=ANNOUNCED_NEW
+                                ),
+                            ],
                             mode=selectors.SelectSelectorMode.LIST,
                             translation_key=CONF_ANNOUNCED,
                         )
                     )
                 }
             ),
-            description_placeholders={"title": entry.title, "host": host},
+            description_placeholders={"host": host},
             errors=errors,
         )
+
+    def _entries_to_adopt(self) -> list[ConfigEntry]:
+        """Return the entries the announced gateway can belong to."""
+        return [
+            entry
+            for entry_id in self._adopt_entry_ids
+            if (entry := self.hass.config_entries.async_get_entry(entry_id)) is not None
+            # It may have answered again since the announcement.
+            and not _gateway_answers(entry)
+        ]
 
     async def _async_adopt_address(
         self, entry_id: str, host: str, errors: dict[str, str] | None = None

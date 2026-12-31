@@ -60,7 +60,7 @@
       },
       "adopt_address": {
         "title": "Use the new gateway address?",
-        "description": "An OPUS gateway announced itself at {host} while the entry \"{title}\" cannot reach its gateway. If it is this gateway, Home Assistant asks the address with the stored credentials. Gateways before WebUI 2026 send the password unencrypted, so only choose this if you expect the new address.",
+        "description": "An OPUS gateway announced itself at {host} while Home Assistant cannot reach the gateways below. If you choose one of them, Home Assistant asks the address with the stored credentials of this gateway only. Gateways before WebUI 2026 send the password unencrypted, so only choose one if you expect it at the new address.",
         "data": {
           "announced_gateway": "Which gateway is it?"
         },
@@ -79,6 +79,7 @@
       "unsupported_gateway": "The device at this address did not answer like an OPUS gateway.",
       "setup_required": "The gateway has no user yet. Set up the user in the gateway's WebUI first, then try again.",
       "address_not_checked": "The address could not be checked, so nothing was changed. Try again, or set it up as a new gateway.",
+      "another_gateway": "The gateway you chose is not at this address, or its password was changed. Nothing was changed. Choose again, or set it up as a new gateway.",
       "wrong_gateway": "This address belongs to a different gateway than {eag_id}.",
       "unknown": "Unexpected error",
       "password_required": "Enter the password for the selected gateway user."
@@ -1282,7 +1283,6 @@
   "selector": {
     "announced_gateway": {
       "options": {
-        "same": "The gateway of this entry, at a new address",
         "new": "Another gateway, set it up as a new one"
       }
     },
