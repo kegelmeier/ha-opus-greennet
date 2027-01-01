@@ -355,7 +355,7 @@ const STYLE = `
     padding: 0 20px; border-radius: 22px; border: 0; background: var(--tint); color: var(--primary-text-color);
     font-size: 15px; font-weight: 500; --mdc-icon-size: 20px; transition: filter .15s; }
   .btn:hover:not(:disabled) { filter: brightness(1.08); }
-  .btn.primary { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+  .btn.primary { background: color-mix(in srgb, var(--primary-color) 82%, #000); color: var(--text-primary-color, #fff); }
   .btn.danger { background: var(--bad); color: #fff; }
   .btn.plain { background: transparent; }
   .icon { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%;
