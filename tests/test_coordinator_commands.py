@@ -22,6 +22,7 @@ from custom_components.opus_greennet.api import (
     REQUEST_TIMEOUT,
     OpusTimeoutError,
     PriorityLock,
+    _Waiter,
     decode_response,
 )
 from custom_components.opus_greennet.coordinator import OpusGreenNetCoordinator
@@ -410,7 +411,7 @@ async def test_priority_lock_skips_already_cancelled_waiters() -> None:
     await lock.acquire()
     stale: asyncio.Future[None] = asyncio.get_running_loop().create_future()
     stale.cancel()
-    lock._waiters.append((0, -1, stale))
+    lock._waiters.append(_Waiter(0, 0, -1, None, stale))
     lock.release()
     assert lock.locked() is False
 

@@ -9,6 +9,7 @@ from typing import Any
 from homeassistant.util import slugify
 
 from ..texts import tr
+from .backup import picture_lines
 from .common import category_payload, plain_name
 from .restore_base import RestoreBase
 
@@ -167,6 +168,8 @@ class StructureRestore(RestoreBase):
             result = await self.ws_change(
                 kind, tr("create '{name}'", name=item["name"]), msg_type, **payload
             )
+            if self.dry_run or isinstance(result, dict):
+                self._note_picture(payload, item["name"])
             if isinstance(result, dict):
                 mapping[old_id] = result[id_key]
             elif self.dry_run:
@@ -296,7 +299,16 @@ class StructureRestore(RestoreBase):
             **{id_key: current[id_key]},
             **changes,
         )
-        return len(self.report.errors) == failures
+        if len(self.report.errors) != failures:
+            return False
+        self._note_picture(changes, str(wanted["name"]))
+        return True
+
+    def _note_picture(self, values: dict[str, Any], name: str) -> None:
+        """Note for the check where the picture of an area is loaded from."""
+        self.report.actions |= {
+            f"'{name}': {line}" for line in picture_lines(values.get("picture"))
+        }
 
     def _changes_named(
         self,

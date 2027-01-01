@@ -288,8 +288,12 @@ const GERMAN = {
     "Diese Sicherung hat die Seite direkt vor einem Zurückspielen gemacht. Rückgängig machen setzt zurück, was dabei geändert wurde. Prüfen zeigt dir zuerst, was das ist.",
   "What the restore created is not deleted. What it changed is set back, also if you changed it again since.":
     "Was beim Zurückspielen neu angelegt wurde, wird nicht gelöscht. Was dabei geändert wurde, wird zurückgesetzt, auch wenn du es seitdem noch einmal geändert hast.",
+  "The log is too long to show every step. What is missing there is only counted here.":
+    "Das Protokoll ist zu lang, um jeden Schritt zu zeigen. Was dort fehlt, ist hier nur gezählt.",
   "The restore did not finish. Undo therefore sets back everything that is different now, also what you changed yourself since.":
     "Das Zurückspielen lief nicht bis zum Ende. Rückgängig machen setzt darum alles zurück, was jetzt anders ist, auch was du seitdem selbst geändert hast.",
+  "Undo sets back what a restore changed. The check first shows you what that is.":
+    "Rückgängig machen setzt zurück, was beim Zurückspielen geändert wurde. Prüfen zeigt dir zuerst, was das ist.",
   "This was added since and stays. Delete it by hand if you do not need it:":
     "Das kam seitdem dazu und bleibt. Lösche es von Hand, wenn du es nicht brauchst:",
   "This file was uploaded. Undo it only if you downloaded it from this page yourself: unlike a restore, an undo also removes links and overwrites what exists.":
@@ -496,7 +500,7 @@ const badge = (name, tone = "", small = false) =>
 let german = false;
 let locale = {};
 
-const t = (text, values = {}) => ((german && GERMAN[text]) || text)
+const t = (text, values = {}) => ((german && Object.hasOwn(GERMAN, text) && GERMAN[text]) || text)
   .replace(/\{(\w+)\}/g, (whole, key) => (key in values ? String(values[key]) : whole));
 
 const languageQuery = () => new URLSearchParams({ language: locale.language });
@@ -1258,7 +1262,7 @@ class OpusBackupPanel extends HTMLElement {
       return `${firmware(backup, (this._selected === backup.id && this._opened) || read)} · ${t("Encrypted")}`;
     }
     const { devices, helpers, configs } = backup.counts;
-    const left = backup.skipped.length ? t(", without {parts}", { parts: backup.skipped.map((key) => t(PARTS[key] || key)).join(t(" and ")) }) : "";
+    const left = backup.skipped.length ? t(", without {parts}", { parts: backup.skipped.map((key) => t(Object.hasOwn(PARTS, key) ? PARTS[key] : key)).join(t(" and ")) }) : "";
     return `${version(backup)} · ${count(devices, "device", "devices")}, ${count(helpers, "helper", "helpers")}, ` +
       `${count(configs, "automation or script", "automations and scripts")}${left}`;
   }
@@ -1463,14 +1467,17 @@ class OpusBackupPanel extends HTMLElement {
     const partial = (backup.partial || this._opened?.partial)
       && this._note("warn", t("This backup is incomplete: the gateway stopped answering while it was made. Values that could not be read by radio are the ones the gateway had stored."));
     const other = this._busy && !own && this._note("info", t("Another job is running right now."));
-    const rest = backup.kind === "ha" ? this._haDetail(backup, own, again) : this._gatewayDetail(own, again, backup.safety || this._opened?.undo);
+    // The name can say anything; what the page made itself always has the mark in it.
+    const undo = Boolean(backup.safety || (this._opened || this._details || own?.result)?.undo);
+    const foreign = undo && (backup.uploaded || !backup.safety);
+    const rest = backup.kind === "ha" ? this._haDetail(backup, own, again, foreign) : this._gatewayDetail(own, again, undo, foreign);
     // An undo does more than a restore, so say where this one comes from.
-    const foreign = backup.safety && backup.uploaded
+    const origin = foreign
       && this._note("warn", t("This file was uploaded. Undo it only if you downloaded it from this page yourself: unlike a restore, an undo also removes links and overwrites what exists."));
-    return [head, partial, foreign, other, ...rest];
+    return [head, partial, origin, other, ...rest];
   }
 
-  _haDetail(backup, job, again) {
+  _haDetail(backup, job, again, foreign) {
     const connected = this._loaded.length > 0;
     const step = !job || job.kind === "compare" ? 0 : job.kind === "check" ? (job.state === "done" ? 1 : 0) : 2;
     const undo = backup.safety;
@@ -1487,7 +1494,8 @@ class OpusBackupPanel extends HTMLElement {
     } else {
       const start = (command, data) => () => this._run(() => this._ws(command, { backup_id: backup.id, ...data }));
       parts.push(
-        el("p", {}, t(undo ? "The page made this backup right before a restore. Undo sets back what the restore changed. The check first shows you what that is."
+        el("p", {}, t(undo ? foreign ? "Undo sets back what a restore changed. The check first shows you what that is."
+          : "The page made this backup right before a restore. Undo sets back what the restore changed. The check first shows you what that is."
           : "The check first shows you what would change. Nothing happens yet.")),
         undo ? this._note("info", t("What the restore created is not deleted. What it changed is set back, also if you changed it again since.")) : this._switch(t("Overwrite what exists"), t("Off: existing automations, helpers and dashboards keep their content. Names, areas and labels always come back."), this._overwrite,
           (checked) => { this._overwrite = checked; }, this._busy),
@@ -1521,10 +1529,11 @@ class OpusBackupPanel extends HTMLElement {
           }))))),
         this._log(job)];
     }
-    const { counts, manual, errors, actions = [], references = [], stays = [], whole } = job.result;
+    const { counts, manual, errors, actions = [], references = [], stays = [], whole, log_cut: logCut } = job.result;
     const kinds = Object.entries(counts);
     const check = job.kind === "check";
     return [
+      logCut && this._note("warn", t("The log is too long to show every step. What is missing there is only counted here.")),
       whole && this._note("warn", t("The restore did not finish. Undo therefore sets back everything that is different now, also what you changed yourself since.")),
       errors.length > 0 && this._note("bad", `${count(errors.length, "error", "errors")}:`,
         el("ul", {}, ...errors.map((line) => el("li", {}, line)))),
@@ -1548,7 +1557,7 @@ class OpusBackupPanel extends HTMLElement {
       this._log(job)];
   }
 
-  _gatewayDetail(job, again, undo) {
+  _gatewayDetail(job, again, undo, foreign) {
     const step = !job ? 0 : job.kind === "gateway_check" ? 1 : 2;
     const steps = this._steps(undo ? [t("Open"), t("Check"), t("Undo")] : [t("Select"), t("Check"), t("Write back")], step);
     const title = t(undo ? "Undo" : "Bring back devices");
@@ -1573,7 +1582,7 @@ class OpusBackupPanel extends HTMLElement {
     }
     if (!this._opened) {
       return [el("section", { className: "card stack" }, el("h2", {}, t("Open backup")),
-        undo && el("p", {}, t("The page made this backup right before it wrote to the gateway. It holds only the devices that were written to.")),
+        undo && !foreign && el("p", {}, t("The page made this backup right before it wrote to the gateway. It holds only the devices that were written to.")),
         undo && el("p", { className: "muted" }, t("The password is that of the backup you wrote back.")),
         el("div", { className: "row" }, el("div", { className: "field" }, this._openField),
           this._button(t(this._opening ? "Opening …" : "Open"), () => this._open(), { primary: true, disabled: this._opening, name: "mdi:lock-open-variant" })))];
@@ -1733,7 +1742,7 @@ class OpusBackupPanel extends HTMLElement {
 
   /** One device of a check or of what was written, with the state it is in. */
   _deviceResult(device, check, undo) {
-    const { changes, manual, errors, open = [], values = [] } = device;
+    const { changes, manual, errors, open = [], values = [], notes = [] } = device;
     const [tone, state] = errors.length ? ["bad", check ? "Not possible" : "Not everything worked"]
       : open.length ? ["warn", "Not confirmed yet"]
       : changes.length ? (check ? ["", "Ready"] : ["good", "Confirmed"])
@@ -1756,6 +1765,7 @@ class OpusBackupPanel extends HTMLElement {
       list(t("Not written, because it could not be read:"), open),
       list(t("You do this yourself:"), manual),
       errors.length > 0 && this._note("bad", ...errors.map((line) => el("p", {}, line))),
+      check && notes.length > 0 && this._note("warn", ...notes.map((line) => el("p", {}, line))),
       !errors.length && !changes.length && !manual.length && !open.length &&
         el("p", { className: "muted" }, t(undo ? "There is nothing to undo." : "Already matches the backup.")));
   }

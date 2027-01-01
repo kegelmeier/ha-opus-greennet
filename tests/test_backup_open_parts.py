@@ -55,6 +55,7 @@ from tests.test_backup_restore_races import (  # noqa: F401
 from tests.test_config_backup import (
     DEVICE,
     LINK,
+    NEW_LINK,
     PASSWORD,
     _finish,
     _gateway_backup,
@@ -214,6 +215,26 @@ async def test_links_of_a_side_the_answer_leaves_out_are_not_lost(
         assert len(plan["changes"]) == 2 and "leaves out" in plan["open"][0]
         await _restore(manager, check_id)
     assert ("PUT", LINKS) not in _writes(gateway)
+
+
+async def test_a_device_that_was_reset_gets_its_links_back(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """The gateway may still list what it had before; that is named."""
+    manager, entry_id, backup_id = await _gateway_backup(hass, gateway)
+    device = _learned_again(gateway.eurid)
+    gateway.devices.append(device)
+    gateway.responses[f"GET {LINKS}"] = {
+        "header": {"httpStatus": 200, "content": "linkTables"},
+        "linkTables": {**device["linkTables"], "inbound": []},
+    }
+    check_id, plan = await _check(manager, entry_id, backup_id)
+    assert not plan["open"] and any("add" in line for line in plan["changes"])
+    (note,) = [line for line in plan["notes"] if "still lists" in line]
+    assert NEW_LINK["deviceId"] in note and LINK["deviceId"] not in note
+    await _restore(manager, check_id)
+    (sent,) = [b for m, p, b in gateway.requests if (m, p) == ("PUT", LINKS)]
+    assert sent["linkTables"]["inbound"] == [LINK]
 
 
 @pytest.mark.parametrize(

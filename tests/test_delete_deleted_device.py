@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
@@ -22,7 +23,10 @@ from tests.fake_gateway import FakeGateway, device_object
 from tests.ha_helpers import setup_bridge, wait_for_entity, wait_until
 
 DEVICE = "050BF714"
-ISSUE_ID = f"{ISSUE_DEVICE_DELETED}_AABB0011_{DEVICE}"
+
+
+def _issue_id(entry: ConfigEntry[Any], device_id: str = DEVICE) -> str:
+    return f"{ISSUE_DEVICE_DELETED}_{entry.entry_id}_{device_id}"
 
 
 def _document(device: dict[str, Any]) -> dict[str, Any]:
@@ -94,7 +98,7 @@ async def test_deleting_a_deleted_device_does_not_show_its_last_state_again(
 
     assert written == []
     assert entity_id in removed
-    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID) is None
+    assert ir.async_get(hass).async_get_issue(DOMAIN, _issue_id(entry)) is None
 
 
 async def test_recreated_rocker_event_becomes_available_again(

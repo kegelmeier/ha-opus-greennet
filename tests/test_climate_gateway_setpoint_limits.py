@@ -11,10 +11,14 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.opus_greennet.api import OpusConnectionError
 from custom_components.opus_greennet.climate import OpusGreenNetClimate
 from custom_components.opus_greennet.coordinator import OpusGreenNetCoordinator
+from tests.fake_gateway import EURID, FakeGateway, device_object
+from tests.ha_helpers import setup_bridge, wait_for_entity
 
 LOWER = "temperatureSetpointLowerLimit"
 UPPER = "temperatureSetpointUpperLimit"
@@ -187,3 +191,33 @@ async def test_a_failed_or_empty_read_keeps_the_limits(coord) -> None:
     await coord._async_refresh_system_info()  # noqa: SLF001
 
     assert (coord.gateway_info[LOWER], coord.gateway_info[UPPER]) == (16, 25)
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+async def test_a_setpoint_that_is_no_number_is_refused(
+    hass: HomeAssistant, gateway: FakeGateway, value: float
+) -> None:
+    """A template can yield "nan", which passes every comparison with a limit."""
+    gateway.devices = [
+        device_object(
+            "0511A003",
+            "D1-4B-05",
+            states=[
+                {"key": "temperatureSetpoint", "value": "20"},
+                {"key": "heaterMode", "value": "heating"},
+            ],
+        )
+    ]
+    await setup_bridge(hass, gateway)
+    entity_id = await wait_for_entity(hass, "climate", f"{EURID}_0511A003")
+    gateway.requests.clear()
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            "climate",
+            "set_temperature",
+            {"entity_id": entity_id, "temperature": value},
+            blocking=True,
+        )
+
+    assert not [request for request in gateway.requests if request[0] == "PUT"]

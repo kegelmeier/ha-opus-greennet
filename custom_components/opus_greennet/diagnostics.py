@@ -8,7 +8,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import asdict
 from time import monotonic
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
@@ -68,6 +68,59 @@ SECRET_KEY_PARTS = (
     "secret",
     "token",
 )
+
+# What is shown of the documents the gateway and the config entry pass through as
+# they are; anything else in them keeps its name only. None shows the value, a
+# mapping does the same for the objects of a list.
+type _Fields = Mapping[str, _Fields | None]
+ENTRY_FIELDS: _Fields = {"port": None, "generation": None}
+INFO_FIELDS: _Fields = {
+    "version": None,
+    "appVersion": None,
+    "apiVersion": None,
+    "model": None,
+    "productId": None,
+    "os": None,
+    "frequency": None,
+    "receiveCounter": None,
+    "averageDbm": None,
+    "temperatureSetpointLowerLimit": None,
+    "temperatureSetpointUpperLimit": None,
+    "processes": {
+        "featureId": None,
+        "version": None,
+        "state": None,
+        "isActivated": None,
+    },
+    "supportedHardware": {"hardwareId": None, "status": None},
+}
+EEP_FIELDS: _Fields = {
+    "eep": None,
+    "version": None,
+    "direction": None,
+    "variation": None,
+}
+LINK_PARAMETERS: Final = frozenset(
+    {"rocker", "channel", "centralOn", "centralOff", "centralUp", "centralDown"}
+)
+
+
+def _known_only(value: object, fields: _Fields) -> object:
+    """Return an object with the values of ``fields`` only, or a list of such."""
+    if isinstance(value, list):
+        return [_known_only(item, fields) for item in value]
+    if not isinstance(value, dict):
+        return None if value is None else REDACTED
+    shown: dict[object, object] = {}
+    for key, item in value.items():
+        inner = fields.get(key, {}) if isinstance(key, str) else {}
+        if key not in fields:
+            shown[key] = REDACTED
+        elif inner is not None:
+            shown[key] = _known_only(item, inner)
+        else:
+            shown[key] = REDACTED if isinstance(item, dict | list) else item
+    return shown
 
 
 def _redact_diagnostics(
@@ -153,7 +206,10 @@ def _linked_devices(linked: tuple[LinkedDevice, ...]) -> list[dict[str, object]]
             # Redacted with the other identifiers by ``_redact_diagnostics``.
             "device_id": entry.device_id,
             "eep": entry.eep,
-            "parameters": dict(entry.parameters),
+            "parameters": {
+                key: value if key in LINK_PARAMETERS else REDACTED
+                for key, value in entry.parameters
+            },
         }
         for entry in linked
     ]
@@ -251,7 +307,7 @@ async def async_get_config_entry_diagnostics(
             {
                 "device_id": device.device_id,
                 "friendly_id": device.friendly_id,
-                "eeps": device.eeps,
+                "eeps": _known_only(device.eeps, EEP_FIELDS),
                 "manufacturer": device.manufacturer,
                 "product_id": device.product_id,
                 "software_revision": device.software_revision,
@@ -311,7 +367,9 @@ async def async_get_config_entry_diagnostics(
         }
 
     resolved = {"hostname": hostname, "ipv4": ipv4, "ipv6": ipv6}
-    result = _redact_diagnostics(
+    # Every text is searched for every device, which takes a while with many.
+    result = await hass.async_add_executor_job(
+        _redact_diagnostics,
         {
             "entry": {
                 "entry_id": entry.entry_id,
@@ -346,9 +404,13 @@ async def async_get_config_entry_diagnostics(
             *(value for value in resolved.values() if value),
         },
     )
+    # Only now: what is left out here was masked wherever else it appears.
+    shown_entry = cast("dict[str, object]", result["entry"])
+    shown_entry["data"] = _known_only(shown_entry["data"], ENTRY_FIELDS)
+    gateway = cast("dict[str, object]", result["gateway"])
+    gateway["info"] = _known_only(gateway["info"], INFO_FIELDS)
     # Added after the redaction: a value is masked, an unresolved one stays
     # empty (None), so the download shows that it could not be resolved.
-    gateway = cast("dict[str, object]", result["gateway"])
     gateway["connection"] = {
         key: REDACTED if value else None for key, value in resolved.items()
     }

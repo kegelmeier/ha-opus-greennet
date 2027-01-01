@@ -13,7 +13,7 @@ only what was sent, and an undo touches nothing else.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
@@ -24,6 +24,7 @@ from .gateway_engine import as_object, as_objects, as_text, device_id
 from .gateway_restore import DevicePlan, link_key
 from .saved_device import SIDES, Link, SavedDevice, Undo, name_text, saved_devices
 from .store import SAFETY
+from .texts import tr
 
 KEY = "undo"
 # In it: the backup that was written back.
@@ -151,6 +152,21 @@ def known_labels(
     """
     named = {key: name for key, name in names.items() if name}
     return dict.fromkeys((*present, *names), "") | labels(backup) | named
+
+
+def marked_labels(names: Mapping[str, str], known: Collection[str]) -> dict[str, str]:
+    """Say of each name that only the backup has where it comes from.
+
+    A file can give the transmitter of somebody else the name of a wall switch.
+    """
+    # A backup from before writing repeats the names of the one that was written.
+    mark = tr("{name} (according to the backup)", name="")
+    return {
+        key: name
+        if not name or key in known or name.endswith(mark)
+        else tr("{name} (according to the backup)", name=name)
+        for key, name in names.items()
+    }
 
 
 def _links(written: Mapping[str, Any], what: str) -> dict[str, list[Link]]:

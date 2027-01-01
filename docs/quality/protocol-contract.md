@@ -83,7 +83,7 @@ software, logs and recorded device lists of a gateway with firmware 1.21.30
 | `GET /system/uptime` | Setup, health check every 60 s | `systemUptimeResponse.uptime` in seconds; a decrease means a gateway restart **[HW][Code][Test]** |
 | `GET /devices` | Setup, device list refresh every 30 min | Same device objects as the stream snapshot **[HW]** |
 | `GET /devices/stream` | Event stream | See §3 **[HW]** |
-| `GET /devices/{id}` | Late discovery of a device that sends telegrams but was missing from the list | Retried at most once per hour per device **[Code][Test]** |
+| `GET /devices/{id}` | Late discovery of a device that sends telegrams but was missing from the list | Retried at most once per hour per device; two at a time, at most 32 more wait **[Code][Test]** |
 | `PUT /devices/{id}/state` | Commands, status queries | Body `{"state": {"functions": [...]}}`; answers in ~30 ms **[HW]** |
 | `GET /devices?category=Heating` | Thorough backup | Query even if the device list appears to have no zones. A failure only leaves a gap when the list could include a zone, including unknown profiles or skipped entries. See [field reports](lessons-learned.md#thorough-backup-on-firmware-12131) **[Code][Test]** |
 | `GET /devices/{id}` after failed radio reads | Thorough backup | For an actuator listed with `WrongSecureCode` and no successful parts, check the status once without radio. Only a matching device ID and another `WrongSecureCode` confirm the diagnosis. A timeout still stops further reads of that actuator **[Code][Test]** |
@@ -116,7 +116,9 @@ inferred from the recorded list, not from documentation **[HW][Test]**. The
 gateway's own address is masked (`gateway`) in the service response, and the
 diagnostics download redacts all device addresses **[Code][Test]**.
 
-Device identifiers are URL-quoted. **[Code][Test]**
+Device identifiers are URL-quoted. An identifier has eight hexadecimal digits
+**[HW]**. Lists, device objects, telegrams and link tables with anything but 1 to
+32 letters and digits as `deviceId` are ignored **[Code][Test]**.
 
 ## 3. Event stream
 
@@ -140,6 +142,10 @@ pretty-printed JSON documents back to back without delimiters
    block** (cover movement and rotation times). Setup therefore reads
    `GET /devices` once right after the first list, non-authoritatively
    (configuration and battery only). **[HW][Code][Test]**
+   A list is applied in parts of 20 devices and the event loop gets a turn after
+   10 ms of work; the next document waits until the whole list is applied. At most
+   2000 devices that are not registered yet are added (`MAX_DEVICES`), with a
+   repair notice beyond that **[Code][Test]**.
 2. Then one document per telegram (`header.content = "telegram"`) with
    `telegram.deviceId`, `friendlyId`, `timestamp`, `direction` (`from` = device
    report, `to` = command sent by the gateway), `functions` (list; per-function
@@ -220,6 +226,12 @@ pretty-printed JSON documents back to back without delimiters
   document counts as a failed attempt; only a stream open for at least 10 s
   resets the schedule. Rejected credentials end the reader without another
   attempt. **[Code][Test]**
+- A stream must deliver its first document within 30 s, otherwise the attempt
+  failed. **[Code][Test]**
+- Before every stream after the first one of a setup, `GET /system/info` tells
+  whether the same gateway still answers. With another EURID no stream is opened
+  and the devices stay unavailable; a gateway that names no EURID passes, as at
+  setup. **[Code][Test]**
 - A failed health check also replaces the stream (it may be half open towards
   a rebooting gateway); a falling uptime replaces the stream as well.
   **[Code][Test]**
@@ -232,8 +244,12 @@ pretty-printed JSON documents back to back without delimiters
 
 - One radio request (`PUT …/state`, ReCom) in flight at a time
   (`PriorityLock`): commands (0) before queries (10) before background status
-  checks (20), FIFO within a priority. System and device-list reads bypass the
-  queue. **[Code][Test]**
+  checks (20), FIFO within a priority. Among commands a Stop goes first, then a
+  blockage (`block`). Fully opening a blind (`position` 0), which can be for the
+  wind or a door, takes the turn of a waiting movement (`position` or `angle`);
+  switches, dimmers, heating and locks keep theirs. None overtakes an earlier
+  command for the same device: that one moves up with it. System and device-list
+  reads bypass the queue. **[Code][Test]**
 - A queued background status check is dropped before sending if feedback or a
   newer command made it unnecessary (`superseded`). **[Code][Test]**
 - A rejected repeat of an accepted blind movement preserves the original
@@ -281,7 +297,9 @@ send it. **[Code][Test]**
 Received channel indexes are accepted from 0 to 31 (`MAX_CHANNEL_ID`, the
 range of the five-bit EEP channel field). A larger index, in a channel
 selector or on a single function, is treated like a malformed selector: the
-functions are dropped and no channel is created. **[Code][Test]**
+functions are dropped and no channel is created. The same goes for a telegram
+whose selector has no value, if the device has several channels; for a device
+with one channel it means that channel. **[Code][Test]**
 
 ## 7. Device list and telegram semantics
 
@@ -352,8 +370,9 @@ had registered. **[HW][Test]**
   **[Code][Test]**
 - Entries of the former MQTT transport contain only `eag_id`. Their setup raises
   `ConfigEntryAuthFailed` (`gateway_address_required`); the reauthentication
-  flow asks for the address and keeps entry, devices and entities.
-  **[Code][Test]**
+  flow asks for the address and keeps entry, devices and entities. An address
+  that was only announced is suggested with a warning and never stored before
+  the gateway answered there as the configured one. **[Code][Test]**
 - Reauthentication and reconfiguration reject an address that answers with a
   different EURID (`wrong_gateway`); setup does the same for a stored address.
   **[Code][Test]**
@@ -368,19 +387,26 @@ had registered. **[HW][Test]**
   addresses; a name that does not resolve is `cannot_connect`. A zeroconf
   announcement or mDNS search result outside it is ignored
   (`not_local_address`), so stored or default credentials are never tried on it.
-  Entries stored with a public address still set up, log a warning and show
-  the repair notice. Every setup of such an entry (earlier generation only)
-  checks again, a host name by **all** the addresses it resolves to then, so a
-  name that later resolves elsewhere is noticed; the entry is not blocked. A
+  Entries stored with a public IP address still set up, log a warning and show
+  the repair notice. A host name of an entry of the earlier generation is judged
+  again at every setup and with every new connection, by **all** the addresses
+  it resolves to then. The connection uses only the local ones
+  (`async_get_basic_session`); without one it fails before anything is sent. A
   name that does not resolve (or not within `RESOLVE_HOST_SECONDS`) raises no
   notice **[Code][Test]**.
 - The config flow never sends credentials in clear text to a TLS service. The
   ports 443 and the port of a configured WebUI 2026 gateway are not tried over
   plain HTTP. Manual setup checks `GET /auth/setup-status` without
-  credentials on port 443 for default port 8080, or on the custom port entered.
-  Ambiguous HTTPS replies stop the flow. Legacy entries require confirmation
-  before using an address announced over mDNS
-  **[Code][Test]**.
+  credentials on port 443 for default port 8080, or on the custom port entered
+  and then on 443. Ambiguous HTTPS replies stop the flow, except on 443 behind
+  a custom port that speaks plain HTTP. A user name or password that has not
+  gone unencrypted before is sent over plain HTTP only after a dialog that
+  names the address (`unencrypted_new`). Legacy entries require confirmation
+  before using an address announced over mDNS, and their stored password is
+  not sent to one where a WebUI 2026 gateway answers **[Code][Test]**.
+- A gateway at a new address that reports the EURID of an entry pinned to
+  another certificate replaces address and certificate only after a dialog of
+  its own (`certificate_known`) **[Code][Test]**.
 - A running entry of the earlier generation whose gateway fails three health
   probes in a row is asked, at most every ten minutes, whether a WebUI 2026
   gateway answers at its address (`GET /auth/setup-status`, certificate

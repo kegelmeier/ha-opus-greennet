@@ -31,6 +31,8 @@ from .texts import tr
 type Link = dict[str, Any]
 
 SIDES = ("inbound", "outbound")
+# More links on one side than any device can hold: actuators have some dozen places.
+MAX_LINKS = 500
 # Profiles of buttons and sensors: a link with one of them leads to no gateway.
 SENDER_EEPS = ("A5-04-", "A5-07-", "A5-08-", "A5-20-", "A5-30-", "D5-", "F6-")
 # Names for the page; any other setting is shown with its own key.

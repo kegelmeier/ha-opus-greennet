@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
@@ -78,6 +79,8 @@ class Comparison:
             else side
             for side in (old, new)
         )
+        # What each side could not read, by whether it is the new one.
+        self._not_read = tuple(frozenset(side.get("unread", [])) for side in (old, new))
         self._load_blueprint = load_blueprint
         self.sections: dict[str, list[str]] = {}
         self.maps = Maps()
@@ -455,10 +458,9 @@ class Comparison:
                 ],
             )
 
-    @staticmethod
-    def _unread(side: dict[str, Any], domain: str, key: Any) -> bool:
+    def _unread(self, side: dict[str, Any], domain: str, key: Any) -> bool:
         """Whether an item is not in a backup because it could not be read."""
-        unread = side.get("unread", [])
+        unread = self._not_read[side is self.new]
         return domain in unread or f"{domain}|{key}" in unread
 
     def _diff_keyed(
@@ -482,12 +484,11 @@ class Comparison:
 
         def by_key(items: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             found: dict[str, dict[str, Any]] = {}
+            number: Counter[str] = Counter()
             for item in items:
                 # Two helpers of a kind may have the same title: count both.
-                name, number = key(item), 1
-                while (numbered := f"{name}#{number}") in found:
-                    number += 1
-                found[numbered] = item
+                number[name := key(item)] += 1
+                found[f"{name}#{number[name]}"] = item
             return found
 
         old = by_key(self.old.get(list_key, []))

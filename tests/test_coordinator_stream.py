@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 from custom_components.opus_greennet.const import DOMAIN
@@ -488,3 +489,36 @@ async def test_nightly_restart_sequence_ends_with_one_reader_and_the_new_state(
     ]
     assert len(stream_tasks) == 1
     assert coordinator.available
+
+
+async def test_another_gateway_at_the_address_is_neither_read_nor_switched(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """An exchanged or wrongly assigned address can lead to another house."""
+    gateway.devices = [_switch("on")]
+    entry = await setup_bridge(hass, gateway)
+    coordinator = _coordinator(entry)
+    entity_id = await wait_for_entity(hass, "switch", f"AABB0011_{SWITCH}")
+
+    gateway.eurid = "CC00CC00"
+    gateway.devices = [
+        _switch("off"),
+        device_object(COVER, "D2-05-00", states=[{"key": "position", "value": "0"}]),
+    ]
+    gateway.requests.clear()
+    await gateway.close_streams()
+    await wait_until(lambda: not coordinator.available)
+    await _probe(coordinator)
+
+    assert not gateway.requests_to("GET", "/devices/stream")
+    assert COVER not in coordinator.devices
+    assert hass.states.get(entity_id).state == "unavailable"
+    with pytest.raises(HomeAssistantError):
+        await coordinator.async_turn_off(SWITCH)
+    assert not [request for request in gateway.requests if request[0] == "PUT"]
+
+    # The right one is back.
+    gateway.eurid = "AABB0011"
+    gateway.devices = [_switch("on")]
+    await wait_until(lambda: coordinator.available)
+    assert hass.states.get(entity_id).state == "on"

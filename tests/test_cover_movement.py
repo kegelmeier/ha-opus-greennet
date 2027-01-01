@@ -958,3 +958,27 @@ async def test_expiry_keeps_a_status_check_that_waits_for_the_radio(
     receive_feedback(coord, [{"key": "position", "value": 0}])
     assert channel.position == 0
     assert ("DEV1", 0) not in coord._pending_reconciliation_fields
+
+
+async def test_a_failed_stop_shows_the_run_again(motion, radio, timers) -> None:
+    """The blind may go on to its end, where its position is asked for."""
+    coord, channel, clock = motion
+    await coord.async_set_cover_position("DEV1", 0)
+    clock[0] += 10
+    radio.response = {"header": {"httpStatus": 400}}
+    del timers[:]
+    with pytest.raises(HomeAssistantError):
+        await coord.async_stop_cover("DEV1")
+
+    assert channel.movement == "opening"
+    sent = len(radio.sent)
+    # 15 of 25 seconds are left: the checks come after the end of the run.
+    checks = [delay for delay, _, cancel in timers if not cancel.called]
+    assert checks and min(checks) >= 15
+    assert len(radio.sent) == sent
+
+    # A later stop that the gateway takes ends it for good.
+    radio.response = {"header": {"httpStatus": 200}}
+    await coord.async_stop_cover("DEV1")
+    assert channel.movement is None
+    assert not coord._stopped_runs

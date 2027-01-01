@@ -934,35 +934,46 @@ def test_a_dashboard_names_add_ons_and_web_pages_it_opens() -> None:
     }
 
 
-def test_a_dashboard_names_the_web_addresses_in_its_texts() -> None:
-    """A link looks like any other text, and a picture is fetched at once."""
-    text = """[Manual](https://example.invalid/a) and ![Plan](//example.invalid/b.png)
-        <a href="HTTP://example.invalid/c">c</a>, https://example.invalid/d. End
-        www.example.invalid/e &#104;ttps://example.invalid/f
-        <img src="/\\example.invalid/g.png"> **www.example.invalid/h**
-        |www.example.invalid/i|
-        _https://example.invalid/j_ [Home](/lovelace/0) and/or 1 // 2"""
+def test_a_dashboard_names_where_its_pictures_come_from() -> None:
+    """They are fetched from there by everybody who opens it."""
+    site = "https://example.invalid"
     config = {
+        "background": f"center / cover url('{site}/a.png')",
         "views": [
-            {"cards": [{"type": "markdown", "content": text}]},
-            # Not shown as a text with links.
-            {"cards": [{"type": "button", "content": "https://example.invalid/z"}]},
-            {"cards": [{"type": "markdown", "content": None}]},
-        ]
+            {
+                "background": {"image": f"{site}/b.png", "opacity": 50},
+                "cards": [
+                    {"type": "picture", "image": f"{site}/c.png"},
+                    {
+                        "type": "picture-elements",
+                        "image": "/local/plan.png",
+                        "elements": [
+                            {
+                                "type": "image",
+                                "state_image": {"on": "//example.invalid/d.png"},
+                                "style": {"background-image": f"url({site}/e.png)"},
+                            }
+                        ],
+                    },
+                    {"type": "tile", "style": f"a {{ mask: url({site}/f.svg) }}"},
+                    # From here, or nothing that is loaded.
+                    {"type": "picture", "image": "/api/image/serve/1/512x512"},
+                    {
+                        "type": "picture",
+                        "image": {"media_content_id": "media-source://a"},
+                    },
+                    {"type": "button", "name": site},
+                ],
+            }
+        ],
     }
 
     assert embedded_pages(config) == {
-        f"enthält in einem Text die Adresse {address}"
+        f"lädt ein Bild oder einen Stil von {address}"
         for address in (
-            "https://example.invalid/a",
-            "//example.invalid/b.png",
-            "HTTP://example.invalid/c",
-            "https://example.invalid/d",
-            "www.example.invalid/e",
-            "https://example.invalid/f",
-            "/\\example.invalid/g.png",
-            "www.example.invalid/h",
-            "www.example.invalid/i",
-            "https://example.invalid/j",
+            *(f"{site}/{file}" for file in ("a.png", "b.png", "c.png")),
+            "//example.invalid/d.png",
+            f"{site}/e.png",
+            f"{site}/f.svg",
         )
     }

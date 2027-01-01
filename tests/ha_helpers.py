@@ -26,6 +26,16 @@ def device_info_dict(info: DeviceInfo | None) -> dict[str, Any]:
     return info.as_dict()
 
 
+async def submit_connection(
+    hass: HomeAssistant, flow_id: str, user_input: dict[str, Any]
+) -> dict[str, Any]:
+    """Submit a connection form, and go on without HTTPS if that is asked."""
+    result = await hass.config_entries.flow.async_configure(flow_id, user_input)
+    if result.get("step_id") == "unencrypted_new":
+        result = await hass.config_entries.flow.async_configure(flow_id, {})
+    return result
+
+
 async def configure_bridge(
     hass: HomeAssistant,
     gateway: FakeGateway,
@@ -43,8 +53,8 @@ async def configure_bridge(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
     assert result["type"] is FlowResultType.FORM
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {**gateway.config, **overrides}
+    result = await submit_connection(
+        hass, result["flow_id"], {**gateway.config, **overrides}
     )
     if allow_writes and result["type"] is FlowResultType.CREATE_ENTRY:
         hass.config_entries.async_update_entry(

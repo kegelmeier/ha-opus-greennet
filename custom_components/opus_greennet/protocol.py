@@ -7,13 +7,14 @@ and the fields a command or a report refers to.
 
 from __future__ import annotations
 
+import json
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from math import isfinite
 from types import MappingProxyType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final, TypeGuard
 
 from .const import (
     BUTTON_KEYS,
@@ -53,7 +54,14 @@ from .enocean_device import (
     LinkTables,
     TransmitMode,
 )
-from .wire import WireFunction, WireMapping, as_object, object_items
+from .wire import (
+    WireFunction,
+    WireMapping,
+    as_list,
+    as_object,
+    object_items,
+    string_key,
+)
 
 if TYPE_CHECKING:
     from .wire import JsonObject, JsonValue
@@ -123,6 +131,89 @@ def _firmware_at_least(version: object, minimum: tuple[int, int, int]) -> bool:
     if match is None:
         return False
     return tuple(int(part) for part in match.groups()) >= minimum
+
+
+# A device is named by its EURID or by a sender address of the gateway, eight
+# hexadecimal digits. The text becomes part of identifiers, paths and log lines,
+# so anything but a short word of letters and digits names no device.
+_DEVICE_ID = re.compile(r"[0-9A-Za-z]{1,32}")
+
+
+def is_device_id(value: object) -> TypeGuard[str]:
+    """Return whether a value of the gateway can be the ID of a device."""
+    return isinstance(value, str) and _DEVICE_ID.fullmatch(value) is not None
+
+
+# Longer names are cut: every page compares and draws them. A name given
+# here has at most 60 characters; the gateway documents no limit.
+MAX_NAME: Final = 100
+# The other texts of a device, such as its manufacturer or a revision.
+MAX_DEVICE_TEXT: Final = 200
+# A device announces one or two profiles, named like "D2-01-11".
+# The same for the gateway itself (``/system/info``), as characters.
+MAX_SERIAL_NUMBER: Final = 64
+MAX_INFO_TEXT: Final = 255
+MAX_INFO_SIZE: Final = 64 * 1024
+MAX_EEPS: Final = 16
+MAX_EEP: Final = 32
+
+
+# So many devices of a list are applied at a stretch.
+DEVICE_LIST_PART: Final = 20
+
+
+def device_list_parts(document: WireMapping) -> Iterator[WireMapping]:
+    """Cut a device list into lists of a few devices, in their order."""
+    devices = as_list(document.get("devices"))
+    if devices is None or len(devices) <= DEVICE_LIST_PART:
+        yield document
+        return
+    for start in range(0, len(devices), DEVICE_LIST_PART):
+        yield {**document, "devices": devices[start : start + DEVICE_LIST_PART]}
+
+
+def device_name(data: WireMapping) -> str:
+    """Return the name of a device object, not longer than one can be."""
+    return metadata_text(data.get("friendlyId"))[:MAX_NAME].rstrip()
+
+
+def system_info(document: WireMapping) -> JsonObject:
+    """Return the gateway information of an answer in the size a gateway has.
+
+    It is kept as a whole for diagnostics, and its serial
+    number is searched in many texts. An endless serial number or text and lists
+    beyond the limit are left out like fields the gateway does not send.
+    """
+    kept: JsonObject = {}
+    left = MAX_INFO_SIZE
+    for key, value in (as_object(document.get("systemInfo")) or {}).items():
+        if key == "eurid" and isinstance(value, str):
+            # Never left out: it tells whether this is the right gateway.
+            kept[key] = value[:MAX_SERIAL_NUMBER]
+            continue
+        longest = MAX_SERIAL_NUMBER if key == "serialNumber" else MAX_INFO_TEXT
+        text = value if isinstance(value, str) else json.dumps(value)
+        if len(text) > longest and not isinstance(value, dict | list):
+            continue
+        size = len(key) + len(text)
+        if size <= left:
+            kept[key] = value
+            left -= size
+    return kept
+
+
+def device_text(data: WireMapping, key: str) -> str:
+    """Return another text of a device object, not longer than one can be."""
+    return metadata_text(data.get(key))[:MAX_DEVICE_TEXT]
+
+
+def device_eeps(data: WireMapping) -> list[JsonObject]:
+    """Return the profiles of a device object, without those that cannot be one."""
+    return [
+        eep
+        for eep in object_items(data.get("eeps"))
+        if len(string_key(eep, "eep") or "") <= MAX_EEP
+    ][:MAX_EEPS]
 
 
 def metadata_text(value: object) -> str:
@@ -300,7 +391,9 @@ def last_vertical_movement_times(data: WireMapping) -> dict[int, float]:
             channel = parameter.get("value")
         elif key == KEY_LAST_VERTICAL_MOVEMENT_TIME:
             value = EnOceanDevice._parse_number(parameter.get("value"), minimum=0)
-            channel_id = EnOceanDevice._parse_integer(channel)
+            channel_id = EnOceanDevice._parse_integer(
+                channel, minimum=0, maximum=MAX_CHANNEL_ID
+            )
             if value is not None and channel_id is not None:
                 durations[channel_id] = float(value)
     return durations
@@ -378,7 +471,7 @@ def configuration_option(document: WireMapping, key: str) -> str | None:
 def _text_value(value: object) -> str | None:
     """Return a scalar parameter value as text, None for anything else."""
     if isinstance(value, str):
-        return value
+        return value[:MAX_DEVICE_TEXT]
     if isinstance(value, int | float) and not isinstance(value, bool):
         return str(value)
     return None
@@ -389,7 +482,7 @@ def _linked_devices(value: object) -> tuple[LinkedDevice, ...]:
     linked: list[LinkedDevice] = []
     for entry in object_items(value):
         device_id = entry.get("deviceId")
-        if not isinstance(device_id, str) or not device_id:
+        if not is_device_id(device_id):
             continue
         eep = entry.get("eep")
         parameters: list[tuple[str, str]] = []
@@ -541,11 +634,15 @@ def key_overrides_supported(version: object) -> bool:
 KEY_OVERRIDE_NUMBERS = ("factor", "offset")
 
 
-def _finite_number(value: object) -> int | float | None:
+def finite_number(value: object) -> int | float | None:
     """Return a finite JSON number, None for anything else (bool included)."""
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    return value if isfinite(value) else None
+    try:
+        return value if isfinite(value) else None
+    except OverflowError:
+        # A number with hundreds of digits.
+        return None
 
 
 def key_overrides(data: WireMapping) -> JsonObject:
@@ -567,7 +664,7 @@ def key_overrides(data: WireMapping) -> JsonObject:
             continue
         correction: JsonObject = {}
         for name in KEY_OVERRIDE_NUMBERS:
-            if (number := _finite_number(fields.get(name))) is not None:
+            if (number := finite_number(fields.get(name))) is not None:
                 correction[name] = number
         places = fields.get("decimalPlaces")
         if isinstance(places, int) and not isinstance(places, bool) and places >= 0:
@@ -669,6 +766,91 @@ def configuration_keys(data: WireMapping) -> frozenset[str] | None:
     )
 
 
+def _setting_place(parameter: JsonObject) -> tuple[str, str]:
+    """Return which setting of which channel this is."""
+    return str(parameter.get("key")), str(parameter.get("channel"))
+
+
+def _written_settings(
+    config: WireMapping,
+) -> dict[tuple[str, str], JsonValue] | None:
+    """Return the settings a configuration to be written holds; None if malformed."""
+    configuration = as_object(config.get("configuration"))
+    parameters = configuration.get("parameters") if configuration else None
+    if not isinstance(parameters, list) or not parameters:
+        return None
+    settings: dict[tuple[str, str], JsonValue] = {}
+    for parameter in map(as_object, parameters):
+        if parameter is None:
+            return None
+        key, value = parameter.get("key"), parameter.get("value")
+        if not (isinstance(key, str) and key and isinstance(value, str | int | float)):
+            return None
+        settings[_setting_place(parameter)] = value
+    return settings if len(settings) == len(parameters) else None
+
+
+def configuration_shape_problem(config: WireMapping) -> str | None:
+    """Return why this is no configuration a device could take, or None.
+
+    The list of the device is replaced setting by setting, so each one needs a
+    key and one value. The text never contains what was given.
+    """
+    if _written_settings(config) is not None:
+        return None
+    return (
+        'it has to hold "configuration" with a list "parameters", each with one '
+        '"key" and "value"'
+    )
+
+
+def configuration_limit_problem(
+    config: WireMapping, catalog: WireMapping, stored: WireMapping | None = None
+) -> str | None:
+    """Return which setting has a value the device does not take, or None.
+
+    ``catalog`` is what the device reports about its settings
+    (``GET /devices/{id}/parameters``). A setting without values there is not
+    judged. Neither is a value that stays as it is in ``stored``, the
+    configuration read from the device: some hold one their catalog does not name.
+    """
+    choices: dict[str, list[JsonObject]] = {}
+    for entry in object_items(catalog.get("parameters")):
+        if isinstance(key := entry.get("key"), str) and (
+            values := object_items(entry.get("values"))
+        ):
+            default: JsonObject = {"value": entry.get("defaultValue")}
+            choices.setdefault(key, []).extend([*values, default])
+    held = as_object((stored or {}).get("configuration")) or {}
+    present: dict[tuple[str, str], JsonObject] = {
+        _setting_place(parameter): {"value": parameter.get("value")}
+        for parameter in object_items(held.get("parameters"))
+    }
+    for place, value in (_written_settings(config) or {}).items():
+        listed = choices.get(place[0])
+        if listed and not any(
+            _takes(choice, value) for choice in [*listed, present.get(place, {})]
+        ):
+            return f"the device does not take this value for {place[0]}"
+    return None
+
+
+def _takes(choice: JsonObject, value: JsonValue) -> bool:
+    """Return whether an entry of the catalog, one value or a range, covers it."""
+    listed = choice.get("value")
+    if isinstance(value, bool | str) or isinstance(listed, bool | str):
+        return type(listed) is type(value) and listed == value
+    limits = as_object(choice.get("range")) or {}
+    low, high = limits.get("min"), limits.get("max")
+    if (
+        isinstance(value, int | float)
+        and isinstance(low, int | float)
+        and isinstance(high, int | float)
+    ):
+        return low <= value <= high
+    return listed is not None and listed == value
+
+
 def reman_state(data: WireMapping) -> str | None:
     """Return the option key of a device's ``remanState``, or None.
 
@@ -737,7 +919,15 @@ def configuration_read_time(data: WireMapping) -> datetime | None:
         parsed = datetime.fromisoformat(value)
     except ValueError:
         return None
-    return parsed if parsed.tzinfo is not None else None
+    # The first and the last year cannot be converted to another time zone, and a day
+    # is left for a clock that is not quite right.
+    if (
+        parsed.tzinfo is None
+        or not 1 < parsed.year < 9999
+        or parsed - datetime.now(UTC) > timedelta(days=1)
+    ):
+        return None
+    return parsed
 
 
 def confirmed_fields_by_channel(
@@ -800,6 +990,17 @@ def command_fields_by_channel(
         if device is not None and device.supports_tilt_for_channel(channel):
             fields.add(KEY_ANGLE)
     return expected
+
+
+def stopped_channels(functions: Sequence[WireFunction]) -> set[int]:
+    """Return the channels of the blinds a command stops."""
+    default = channel_from_functions(functions)
+    channels = {
+        function_channel(function, default)
+        for function in functions
+        if function.get("key") == KEY_STOP and function.get("value") == "true"
+    }
+    return {channel for channel in channels if channel is not None}
 
 
 def outbound_state_functions(

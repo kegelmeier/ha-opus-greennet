@@ -18,12 +18,13 @@ import pytest
 from homeassistant.components.blueprint.models import Blueprint
 from homeassistant.components.blueprint.schemas import BLUEPRINT_SCHEMA
 from homeassistant.core import CoreState, HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import condition, template, translation, trigger
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from homeassistant.util.yaml import extract_inputs, load_yaml_dict
 
-from custom_components.opus_greennet.const import BUTTON_KEYS
+from custom_components.opus_greennet.const import BUTTON_KEYS, markdown_text
 from tests.ha_helpers import wait_until
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,6 +34,7 @@ SOURCE_PREFIX = (
     "https://github.com/kegelmeier/ha-opus-greennet/blob/main/"
     "blueprints/automation/opus_greennet/"
 )
+WATER_LEAK = ["water_leak_warning.yaml"]
 HANDLE_POSITIONS = {"open", "closed", "tilted"}
 
 
@@ -109,10 +111,15 @@ def test_handle_choices_are_positions_the_sensor_reports(name: str) -> None:
 # ── behaviour in a running automation ──────────────────────────────────────
 
 
-async def _use(hass: HomeAssistant, name: str, inputs: dict[str, Any]) -> None:
+async def _use(
+    hass: HomeAssistant,
+    name: str,
+    inputs: dict[str, Any],
+    state: CoreState = CoreState.running,
+) -> None:
     """Install a blueprint into the test config directory and use it."""
     # The shared hass fixture starts only the managers the integration needs.
-    hass.set_state(CoreState.running)
+    hass.set_state(state)
     template.async_setup(hass)
     translation.async_setup(hass)
     await asyncio.gather(condition.async_setup(hass), trigger.async_setup(hass))
@@ -169,6 +176,35 @@ async def test_rocker_button_toggles_the_light_on_every_press(
     await hass.async_block_till_done()
     await fire("buttonAI_pressed", "2026-11-05T10:00:03.000+00:00")
     assert len(calls) == 2
+
+
+async def test_a_press_during_a_slow_command_counts_too(hass: HomeAssistant) -> None:
+    toggles: list[ServiceCall] = []
+
+    async def toggle(call: ServiceCall) -> None:
+        toggles.append(call)
+        await asyncio.sleep(0.2)
+
+    hass.services.async_register("light", "toggle", toggle)
+    hass.states.async_set("event.hall_rocker", "unknown")
+    await _use(
+        hass,
+        "button_to_light.yaml",
+        {
+            "button_event": "event.hall_rocker",
+            "light_target": {"entity_id": "light.hall"},
+        },
+    )
+    for second in range(2):
+        hass.states.async_set(
+            "event.hall_rocker",
+            f"2026-11-05T10:00:0{second}.000+00:00",
+            {"event_type": "buttonAI_pressed"},
+        )
+        await asyncio.sleep(0.05)
+    assert len(toggles) == 1
+    await hass.async_block_till_done()
+    assert len(toggles) == 2
 
 
 async def test_rocker_button_fires_on_first_press_from_unknown(
@@ -256,6 +292,105 @@ async def test_tilted_window_handle_sends_the_notification(
     assert len(messages) == 1
 
 
+_HANDLE = "sensor.window_handle_position"
+
+
+async def _handle_waits(hass: HomeAssistant) -> list[ServiceCall]:
+    """Notify about a handle that stays tilted for a second."""
+    messages = _record(hass, "persistent_notification", "create")
+    await _use(
+        hass,
+        "window_handle_notification.yaml",
+        {"handle_sensor": _HANDLE, "stays_for": {"seconds": 1}},
+    )
+    return messages
+
+
+async def test_a_short_outage_does_not_hide_a_window_left_tilted(
+    hass: HomeAssistant,
+) -> None:
+    hass.states.async_set(_HANDLE, "closed")
+    messages = await _handle_waits(hass)
+    hass.states.async_set(_HANDLE, "tilted")
+    await _settle()
+    hass.states.async_set(_HANDLE, "unavailable")
+    await asyncio.sleep(0.8)
+    assert not messages
+    hass.states.async_set(_HANDLE, "tilted")
+    await _settle()
+    assert len(messages) == 1
+
+    # Another outage does not send it again.
+    hass.states.async_set(_HANDLE, "unavailable")
+    await _settle()
+    hass.states.async_set(_HANDLE, "tilted")
+    await asyncio.sleep(1.2)
+    assert len(messages) == 1
+
+    hass.states.async_set(_HANDLE, "closed")
+    await _settle()
+    hass.states.async_set(_HANDLE, "tilted")
+    await asyncio.sleep(1.2)
+    assert len(messages) == 2
+    hass.states.async_set(_HANDLE, "closed")
+    await _settle()
+
+
+@pytest.mark.parametrize("after", ["closed", "open"])
+async def test_a_window_closed_within_the_waiting_time_sends_nothing(
+    hass: HomeAssistant, after: str
+) -> None:
+    hass.states.async_set(_HANDLE, "closed")
+    messages = await _handle_waits(hass)
+    hass.states.async_set(_HANDLE, "tilted")
+    await _settle()
+    hass.states.async_set(_HANDLE, "unavailable")
+    await _settle()
+    hass.states.async_set(_HANDLE, after)
+    await asyncio.sleep(1.2)
+    assert not messages
+
+
+@pytest.mark.parametrize(
+    ("stays_for", "told"),
+    [({"seconds": 1}, "0:00:01 (1.0)"), ({"seconds": 0}, "0:00:00 (0.0)")],
+)
+async def test_the_message_can_name_the_waiting_time(
+    hass: HomeAssistant, stays_for: dict[str, int], told: str
+) -> None:
+    hass.states.async_set(_HANDLE, "closed")
+    messages = _record(hass, "notify", "phone")
+    text = "{{ waiting_time }} ({{ waiting_seconds }})"
+    await _use(
+        hass,
+        "window_handle_notification.yaml",
+        {
+            "handle_sensor": _HANDLE,
+            "stays_for": stays_for,
+            "notification": [{"action": "notify.phone", "data": {"message": text}}],
+        },
+    )
+    hass.states.async_set(_HANDLE, "tilted")
+    await wait_until(lambda: bool(messages))
+    assert messages[0].data["message"] == told
+    hass.states.async_set(_HANDLE, "closed")
+    await _settle()
+
+
+async def test_a_window_tilted_during_an_outage_is_noticed_after_it(
+    hass: HomeAssistant,
+) -> None:
+    hass.states.async_set(_HANDLE, "unavailable")
+    messages = await _handle_waits(hass)
+    hass.states.async_set(_HANDLE, "tilted")
+    await _settle()
+    assert not messages
+    await asyncio.sleep(1)
+    assert len(messages) == 1
+    hass.states.async_set(_HANDLE, "closed")
+    await _settle()
+
+
 async def test_opened_window_handle_moves_only_blinds_that_are_not_fully_open(
     hass: HomeAssistant,
 ) -> None:
@@ -299,6 +434,30 @@ async def test_opened_window_handle_moves_only_blinds_that_are_not_fully_open(
     ]
 
 
+async def test_a_blind_that_does_not_answer_does_not_hold_back_the_others(
+    hass: HomeAssistant,
+) -> None:
+    opened: list[str] = []
+
+    async def open_cover(call: ServiceCall) -> None:
+        opened.extend(call.data["entity_id"])
+        if call.data["entity_id"] == ["cover.a"]:
+            raise HomeAssistantError("no answer")
+
+    hass.services.async_register("cover", "open_cover", open_cover)
+    hass.states.async_set("sensor.handle", "closed")
+    for blind in ("cover.a", "cover.b"):
+        hass.states.async_set(blind, "closed", {"current_position": 0})
+    await _use(
+        hass,
+        "window_handle_blind_up.yaml",
+        {"handle_sensor": "sensor.handle", "blinds": ["cover.a", "cover.b"]},
+    )
+    hass.states.async_set("sensor.handle", "open")
+    await hass.async_block_till_done()
+    assert opened == ["cover.a", "cover.b"]
+
+
 async def test_water_leak_warns_once_and_not_on_an_outage(
     hass: HomeAssistant,
 ) -> None:
@@ -321,6 +480,192 @@ async def test_water_leak_warns_once_and_not_on_an_outage(
     await hass.async_block_till_done()
     assert len(messages) == 1
     assert messages[0].data["title"] == "Water leak"
+
+
+LEAK, SECOND_LEAK = "binary_sensor.basement", "binary_sensor.kitchen"
+ROUND = 2.1
+
+
+def _runs(hass: HomeAssistant) -> int:
+    """Return how many runs of the only automation are active."""
+    (automation,) = hass.states.async_all("automation")
+    return int(automation.attributes["current"])
+
+
+@pytest.fixture
+def seconds_for_minutes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the next round of the water leak warning come after a second."""
+    for name in WATER_LEAK:
+        text = (BLUEPRINT_DIR / name).read_text(encoding="utf-8")
+        assert text.count(' minutes: "{{') == 1
+        (tmp_path / name).write_text(
+            text.replace(' minutes: "{{', ' seconds: "{{'), encoding="utf-8"
+        )
+    monkeypatch.setattr("tests.test_blueprints.BLUEPRINT_DIR", tmp_path)
+
+
+@pytest.mark.usefixtures("seconds_for_minutes")
+@pytest.mark.parametrize("name", WATER_LEAK)
+async def test_a_failing_message_neither_stops_the_siren_nor_the_repeats(
+    hass: HomeAssistant, name: str
+) -> None:
+    siren = _record(hass, "siren", "turn_on")
+    notes = _record(hass, "persistent_notification", "create")
+
+    async def fail(call: ServiceCall) -> None:
+        raise HomeAssistantError("the phone is away")
+
+    hass.services.async_register("notify", "phone", fail)
+    hass.states.async_set(LEAK, "off")
+    await _use(
+        hass,
+        name,
+        {
+            "leak_sensors": [LEAK],
+            "warning": [{"action": "notify.phone", "data": {"message": "x"}}],
+            "protection": [
+                {"action": "siren.turn_on", "target": {"entity_id": "siren.a"}}
+            ],
+            "repeat_minutes": 2,
+        },
+    )
+    hass.states.async_set(LEAK, "on")
+    await _settle()
+    assert len(siren) == 1
+    assert _runs(hass) == 1
+    assert len(notes) == 1
+
+    await asyncio.sleep(ROUND)
+    assert len(siren) == 2
+
+    hass.states.async_set(LEAK, "off")
+    await _settle()
+    assert _runs(hass) == 0
+
+
+@pytest.mark.usefixtures("seconds_for_minutes")
+@pytest.mark.parametrize("name", WATER_LEAK)
+@pytest.mark.parametrize("event", ["homeassistant_started", "automation_reloaded"])
+async def test_a_leak_reported_before_the_start_is_warned_about(
+    hass: HomeAssistant, name: str, event: str
+) -> None:
+    messages = _record(hass, "persistent_notification", "create")
+    hass.states.async_set(LEAK, "on", {"friendly_name": "Basement"})
+    hass.states.async_set(SECOND_LEAK, "on", {"friendly_name": "Kitchen"})
+    hass.states.async_set("binary_sensor.attic", "unavailable")
+    sensors = [LEAK, SECOND_LEAK, "binary_sensor.attic"]
+    if event == "homeassistant_started":
+        await _use(
+            hass,
+            name,
+            {"leak_sensors": sensors, "repeat_minutes": 2},
+            state=CoreState.starting,
+        )
+        hass.bus.async_fire("homeassistant_started")
+    else:
+        await _use(hass, name, {"leak_sensors": sensors, "repeat_minutes": 2})
+        hass.bus.async_fire(event)
+    await _settle()
+    assert len(messages) == 1
+    # The notification is Markdown and shows the comma alone.
+    assert "Basement\\, Kitchen" in messages[0].data["message"]
+
+    # Another reload leaves the warning to the run that is active.
+    hass.bus.async_fire("automation_reloaded")
+    hass.states.async_set(LEAK, "off")
+    await _settle()
+    assert len(messages) == 1
+    assert _runs(hass) == 1
+    await asyncio.sleep(ROUND)
+    assert len(messages) == 2
+    assert "Basement" not in messages[1].data["message"]
+    hass.states.async_set(SECOND_LEAK, "off")
+    await _settle()
+    assert _runs(hass) == 0
+
+
+@pytest.mark.parametrize("name", WATER_LEAK)
+async def test_a_message_of_your_own_also_works_at_the_start(
+    hass: HomeAssistant, name: str
+) -> None:
+    """What a trigger of a sensor offers is there after a start, too."""
+    messages = _record(hass, "notify", "phone")
+    notes = _record(hass, "persistent_notification", "create")
+    hass.states.async_set(
+        LEAK, "on", {"friendly_name": "Oma's cellar", "device_class": "moisture"}
+    )
+    texts = {
+        "name": "{{ trigger.to_state.attributes.friendly_name }}",
+        "kind": "{{ trigger.to_state.attributes.device_class }}",
+        "changed": "{{ trigger.to_state.last_changed | as_timestamp }}",
+        "updated": "{{ (trigger.to_state.last_updated | as_datetime).isoformat() }}",
+    }
+    await _use(
+        hass,
+        name,
+        {
+            "leak_sensors": [LEAK],
+            "warning": [{"action": "notify.phone", "data": texts}],
+        },
+        state=CoreState.starting,
+    )
+    hass.bus.async_fire("homeassistant_started")
+    await _settle()
+    assert not notes
+    (message,) = messages
+    state = hass.states.get(LEAK)
+    assert state is not None
+    assert message.data["name"] == "Oma's cellar"
+    assert message.data["kind"] == "moisture"
+    assert message.data["changed"] == pytest.approx(state.last_changed.timestamp())
+    assert message.data["updated"] == state.last_updated.isoformat()
+
+
+async def test_a_reload_does_not_repeat_a_warning_that_was_given_once(
+    hass: HomeAssistant,
+) -> None:
+    messages = _record(hass, "persistent_notification", "create")
+    hass.states.async_set(LEAK, "off")
+    await _use(hass, WATER_LEAK[0], {"leak_sensors": [LEAK]})
+    hass.states.async_set(LEAK, "on")
+    await _settle()
+    hass.bus.async_fire("automation_reloaded")
+    await _settle()
+    assert len(messages) == 1
+
+
+async def test_outages_during_a_leak_do_not_hide_a_second_leak(
+    hass: HomeAssistant,
+) -> None:
+    messages = _record(hass, "persistent_notification", "create")
+    hass.states.async_set(LEAK, "off")
+    hass.states.async_set(SECOND_LEAK, "off")
+    await _use(
+        hass,
+        WATER_LEAK[0],
+        {"leak_sensors": [LEAK, SECOND_LEAK], "repeat_minutes": 5},
+    )
+    hass.states.async_set(LEAK, "on")
+    await _settle()
+    for _ in range(30):
+        hass.states.async_set(LEAK, "unavailable")
+        await asyncio.sleep(0.02)
+        assert _runs(hass) == 1
+        warned = len(messages)
+        hass.states.async_set(LEAK, "on")
+        # The new run warns, and the one before it ends.
+        await wait_until(
+            lambda warned=warned: len(messages) > warned and _runs(hass) == 1
+        )
+    before = len(messages)
+    hass.states.async_set(SECOND_LEAK, "on")
+    await _settle()
+    assert len(messages) == before + 1
+    assert _runs(hass) == 2
+    hass.states.async_set(LEAK, "off")
+    hass.states.async_set(SECOND_LEAK, "off")
+    await _settle()
+    assert _runs(hass) == 0
 
 
 # ── simple sun shading ─────────────────────────────────────────────────────
@@ -626,6 +971,75 @@ async def test_shading_waits_for_confirmed_closed_contact(
     assert sent == [30]
 
 
+@pytest.mark.parametrize(
+    "name", ["simple_sun_shading.yaml", "simple_sun_shading.de.yaml"]
+)
+@pytest.mark.parametrize("moves", [True, False])
+async def test_a_lost_answer_does_not_end_the_watch_over_the_door(
+    hass: HomeAssistant, name: str, moves: bool
+) -> None:
+    """The blind may move although the command reports an error."""
+    door = "binary_sensor.door"
+    hass.states.async_set(door, "off")
+    await _shading_setup(hass, name, 80, door_contacts=[door])
+    calls: list[str] = []
+
+    async def drive(call: ServiceCall) -> None:
+        calls.append(call.service)
+        if call.service == "set_cover_position":
+            if moves:
+                hass.states.async_set(
+                    "cover.blind", "closing", {"current_position": 60}
+                )
+            raise HomeAssistantError("no answer")
+
+    hass.services.async_register("cover", "set_cover_position", drive)
+    hass.services.async_register("cover", "stop_cover", drive)
+    _bright(hass, "30000")
+    await wait_until(lambda: calls == ["set_cover_position"])
+    hass.states.async_set(door, "on")
+    await _settle()
+    _bright(hass, "100")
+    await _settle()
+    assert calls == ["set_cover_position", "stop_cover"]
+
+
+@pytest.mark.parametrize(
+    "name", ["simple_sun_shading.yaml", "simple_sun_shading.de.yaml"]
+)
+@pytest.mark.parametrize("returns", ["cover.blind", "sensor.lux"])
+async def test_an_outage_does_not_close_a_blind_that_was_opened_meanwhile(
+    hass: HomeAssistant, name: str, returns: str
+) -> None:
+    sent = await _shading_setup(hass, name, 80)
+    _bright(hass, "30000")
+    await _settle()
+    assert sent == [30]
+    hass.states.async_set("cover.blind", "open", {"current_position": 100})
+    await _settle()
+
+    before = hass.states.get(returns)
+    assert before is not None
+    hass.states.async_set(returns, "unavailable")
+    await _settle()
+    hass.states.async_set(returns, before.state, before.attributes)
+    await _settle()
+    assert sent == [30]
+
+
+async def test_shading_starts_when_the_blind_comes_back_and_no_run_is_active(
+    hass: HomeAssistant,
+) -> None:
+    sent = await _shading_setup(hass, "simple_sun_shading.yaml", 80)
+    hass.states.async_set("cover.blind", "unavailable")
+    _bright(hass, "30000")
+    await _settle()
+    assert not sent
+    hass.states.async_set("cover.blind", "open", {"current_position": 80})
+    await _settle()
+    assert sent == [30]
+
+
 async def test_sun_shading_neither_closes_fully_nor_raises_a_closed_blind(
     hass: HomeAssistant,
 ) -> None:
@@ -640,3 +1054,30 @@ async def test_sun_shading_neither_closes_fully_nor_raises_a_closed_blind(
     _bright(hass, "100")
     await _settle()
     assert sent == [10]
+
+
+@pytest.mark.parametrize(
+    ("name", "inputs", "expected"),
+    [
+        (
+            "water_leak_warning.yaml",
+            {"leak_sensors": ["sensor.named"]},
+            "{} reports a water leak.",
+        ),
+        (
+            "window_handle_notification.yaml",
+            {"handle_sensor": "sensor.named", "handle_states": ["on"]},
+            "{}: on",
+        ),
+    ],
+)
+async def test_a_device_name_is_no_markdown_in_the_notification(
+    hass: HomeAssistant, name: str, inputs: dict[str, Any], expected: str
+) -> None:
+    messages = _record(hass, "persistent_notification", "create")
+    shown = "Küche 1 [x](http://192.0.2.1) ![](a) <b>*_`~\\"
+    hass.states.async_set("sensor.named", "off", {"friendly_name": shown})
+    await _use(hass, name, inputs)
+    hass.states.async_set("sensor.named", "on", {"friendly_name": shown})
+    await wait_until(lambda: messages)
+    assert messages[0].data["message"] == expected.format(markdown_text(shown))

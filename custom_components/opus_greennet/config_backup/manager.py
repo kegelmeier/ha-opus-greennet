@@ -36,7 +36,7 @@ from ..api import (
     OpusConnectionError,
 )
 from ..const import CONF_EAG_ID, DOMAIN
-from ..coordinator import OpusGreenNetCoordinator, mask_gateway_identifiers
+from ..coordinator import OpusGreenNetCoordinator, gateway_mask
 from ..write_access import setting_writes_allowed
 from . import gateway_engine, gateway_restore, ha_engine, undo, undo_home
 from .client import InternalClient
@@ -75,7 +75,13 @@ from .texts import BAD, GOOD, LANGUAGE, WARN, tr
 _LOGGER = logging.getLogger(__name__)
 
 MAX_LINES = 10_000
-MAX_BLUEPRINT_PARTS = 10_000
+# The longest blueprint that is read, in characters.
+MAX_BLUEPRINT_TEXT = 5_000_000
+# The values of a blueprint with every alias written out. Long texts count as
+# several. The largest blueprints in use have a few tens of thousands.
+MAX_BLUEPRINT_PARTS = 200_000
+# How deep the lists and mappings of a blueprint may be nested.
+MAX_BLUEPRINT_DEPTH = 200
 OUTCOME_MARKS = {"successful": GOOD, "note": WARN, "incomplete": BAD}
 NOTIFY_SECONDS = 0.2
 # A check is only good for writing this long.
@@ -184,12 +190,73 @@ class _GatewayReader:
             )
 
 
+# They load as sets and tuples, which JSON and the code here do not know.
+REFUSED_TAGS = frozenset(
+    f"tag:yaml.org,2002:{name}" for name in ("omap", "pairs", "set")
+)
+
+
 class _BlueprintLoader(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):  # type: ignore[misc]
     """Reads a blueprint without following it.
 
     Home Assistant's own loader opens the files that ``!include`` or
-    ``!secret`` name, and a blueprint can come from a backup file.
+    ``!secret`` name, and a blueprint can come from a backup file. What a blueprint
+    never needs and what would grow without end is not read at all.
     """
+
+    def __init__(self, text: str) -> None:
+        """Start without any tag found."""
+        super().__init__(text)
+        # Found in the text itself: equal keys replace each other in the result.
+        self.local_tags: set[str] = set()
+
+    def get_single_node(self) -> Any:
+        """Return the parsed text once it is known to stay small.
+
+        This comes before merge keys ("<<") are written out.
+        """
+        root = super().get_single_node()
+        if root is not None:
+            self._check(root)
+        return root
+
+    def _check(self, root: Any) -> None:
+        """Refuse what contains itself or is too large; note the local tags."""
+        # Size and depth of each node; None while its parts are looked at.
+        measured: dict[int, tuple[int, int] | None] = {}
+        left = [(root, False)]
+        while left:
+            node, parts_known = left.pop()
+            parts = _node_parts(node)
+            if parts_known:
+                sizes = [known for part in parts if (known := measured[id(part)])]
+                size = 1 + sum(size for size, _ in sizes)
+                depth = 1 + max((depth for _, depth in sizes), default=0)
+                if size > MAX_BLUEPRINT_PARTS or depth > MAX_BLUEPRINT_DEPTH:
+                    raise yaml.YAMLError("too large")
+                measured[id(node)] = size, depth
+                continue
+            if id(node) in measured:
+                if measured[id(node)] is None:
+                    raise yaml.YAMLError("contains itself")
+                continue
+            if node.tag in REFUSED_TAGS:
+                raise yaml.YAMLError(f"not supported: {node.tag}")
+            if node.tag.startswith("!") and node.tag != "!input":
+                self.local_tags.add(node.tag)
+            if isinstance(node, yaml.ScalarNode):
+                measured[id(node)] = 1 + len(node.value) // 50, 1
+                continue
+            measured[id(node)] = None
+            left.append((node, True))
+            left.extend((part, False) for part in parts)
+
+
+def _node_parts(node: Any) -> list[Any]:
+    """Return what a list or a mapping holds, keys included."""
+    if isinstance(node, yaml.MappingNode):
+        return [part for pair in node.value for part in pair]
+    return node.value if isinstance(node, yaml.SequenceNode) else []
 
 
 def _input(_: Any, node: Any) -> Input:
@@ -202,30 +269,35 @@ def _unread(_: Any, suffix: str, node: Any) -> ha_engine.UnreadTag:
     return ha_engine.UnreadTag(f"!{suffix}", value)
 
 
+def _parse_blueprint(text: str) -> tuple[Any, set[str]]:
+    """Return what a blueprint says and its tags that were left unread.
+
+    One that cannot be read, or is refused, gives None.
+    """
+    if len(text) > MAX_BLUEPRINT_TEXT:
+        return None, set()
+    try:
+        loader = _BlueprintLoader(text)
+        try:
+            return loader.get_single_data(), loader.local_tags
+        finally:
+            loader.dispose()
+    except yaml.YAMLError, ValueError, RecursionError:
+        return None, set()
+
+
 _BlueprintLoader.add_constructor("!input", _input)
 _BlueprintLoader.add_multi_constructor("!", _unread)
 
 
 def _load_yaml(text: str) -> Any:
     """Parse the YAML of a blueprint, or return None."""
-    try:
-        return yaml.load(text, Loader=_BlueprintLoader)  # noqa: S506
-    except yaml.YAMLError, ValueError, RecursionError:
-        return None
+    return _parse_blueprint(text)[0]
 
 
-def _is_small(data: Any) -> bool:
-    """Whether data stays small when repeated objects are written out."""
-    left = [data]
-    for _ in range(MAX_BLUEPRINT_PARTS):
-        if not left:
-            return True
-        item = left.pop()
-        if isinstance(item, dict):
-            left.extend(item.values())
-        elif isinstance(item, list):
-            left.extend(item)
-    return False
+def _yaml_tags(text: str) -> set[str]:
+    """Return the tags of a blueprint that Home Assistant would follow."""
+    return _parse_blueprint(text)[1]
 
 
 def _load_blueprint(text: str) -> Any:
@@ -234,7 +306,7 @@ def _load_blueprint(text: str) -> Any:
     Home Assistant before 2026.12 writes them into the file when it saves one.
     """
     data = _load_yaml(text)
-    if not isinstance(data, dict) or not _is_small(data.get("blueprint")):
+    if not isinstance(data, dict):
         return data
     try:
         return BLUEPRINT_SCHEMA(data)
@@ -290,7 +362,7 @@ def _say_plan(say: Say, plan: gateway_restore.DevicePlan) -> None:
     """Write what a check has found about one device to the log."""
     for line in plan.changes.values():
         say(f"  {line}")
-    for line in (*plan.manual.values(), *_open_lines(plan)):
+    for line in (*plan.manual.values(), *_open_lines(plan), *plan.notes):
         say(f"  {WARN}{line}")
     for line in plan.errors:
         say(f"  {BAD}{line}")
@@ -458,6 +530,12 @@ class BackupManager:
             lines: list[str] = job["lines"]
             if len(lines) < MAX_LINES:
                 lines.extend(mask(_sendable(text)).split("\n"))
+                if len(lines) >= MAX_LINES:
+                    del lines[MAX_LINES:]
+                    lines.append(
+                        WARN
+                        + tr("The log is too long. What came after this is missing.")
+                    )
             self._notify_soon()
 
         try:
@@ -507,7 +585,7 @@ class BackupManager:
         ids = ha_engine.gateway_ids(backup or {})
         for entry in self.hass.config_entries.async_entries(DOMAIN):
             ids.add(entry.data.get(CONF_EAG_ID) or "")
-        return lambda text: mask_gateway_identifiers(text, *ids)
+        return gateway_mask(*ids)
 
     async def _async_load(self, backup_id: str) -> tuple[dict[str, Any], str]:
         def load() -> tuple[dict[str, Any], str]:
@@ -654,6 +732,7 @@ class BackupManager:
             integration=DOMAIN,
             config_dir=self.hass.config.config_dir,
             load_yaml=_load_yaml,
+            yaml_tags=_yaml_tags,
             load_blueprint=_load_blueprint,
             **values,
         )
@@ -706,7 +785,10 @@ class BackupManager:
             )
             if result is None:
                 raise JobError(tr("No OPUS gateway is set up."))
-            return _masked({"sections": result.sections}, mask)
+            sections = result.sections
+            return await self.async_executor(
+                lambda: _masked({"sections": sections}, mask)
+            )
 
         return self._start("compare", work, backup_id)
 
@@ -775,8 +857,8 @@ class BackupManager:
             undoing = undo_home.KEY in saved
             if undoing:
                 original, now = saved, await self._async_home(client)
-                saved = undo_home.prepare(original, now)
-                by_hand = undo_home.by_hand(original, now)
+                saved = await self.async_executor(undo_home.prepare, original, now)
+                by_hand = await self.async_executor(undo_home.by_hand, original, now)
             if apply:
                 if checked is None or checked.digest != digest:
                     raise JobError(
@@ -790,7 +872,9 @@ class BackupManager:
                 except ha_engine.HAError as err:
                     raise _not_saved(err) from err
                 before = undo_home.mark(state, backup_id, failed)
-                by_hand += undo_home.options_lost(before, saved)
+                by_hand += await self.async_executor(
+                    undo_home.options_lost, before, saved
+                )
                 if (await run(False, lambda _: None)).plan != checked.plan:
                     raise JobError(
                         tr(
@@ -800,7 +884,9 @@ class BackupManager:
                     )
                 # Only now: the check had to show the same with all of it. What
                 # could not be saved is then not written, and that is said.
-                saved, unsaved = undo_home.leave_out(saved, failed)
+                saved, unsaved = await self.async_executor(
+                    undo_home.leave_out, saved, failed
+                )
                 undo_id = await self._async_keep(say, "ha", before)
             report = await run(apply, lambda text: say(mask(text)))
             if undo_id is not None:
@@ -829,11 +915,15 @@ class BackupManager:
                 "references": report.references,
                 "overwrite": overwrite,
                 "undo_id": undo_id,
+                # What is not in the log is only counted.
+                "log_cut": self.job is not None and len(self.job["lines"]) > MAX_LINES,
             }
             if undoing:
-                shown["stays"] = undo_home.stays(original, now)
+                shown["stays"] = await self.async_executor(
+                    undo_home.stays, original, now
+                )
                 shown["whole"] = undo_home.is_whole(original)
-            return _masked(shown, mask)
+            return await self.async_executor(_masked, shown, mask)
 
         return self._start("restore" if apply else "check", work, backup_id)
 
@@ -936,7 +1026,10 @@ class BackupManager:
             )
             # Kept for the restore: writing a name can change one of them.
             places = async_places(self.hass, self._entry_of(source) or entry_id)
-            labels = undo.known_labels(backup, device_labels(saved, places), present)
+            known = {*present, *places}
+            labels = undo.marked_labels(
+                undo.known_labels(backup, device_labels(saved, places), present), known
+            )
             tables = [links_of(device) for device in present.values()]
             tables += [device.links for device in saved.values()]
             mask = self._mask(coordinator, source, *unknown_receivers(tables, labels))
@@ -957,7 +1050,7 @@ class BackupManager:
                     )
                     continue
                 plan = await gateway_restore.async_plan(
-                    coordinator, device, now, label=label, labels=labels
+                    coordinator, device, now, label=label, labels=labels, known=known
                 )
                 plan.title, plan.place = restore_title(device, places)
                 await self.open_parts.async_checked(backup_id, entry_id, plan)
@@ -1107,7 +1200,11 @@ class BackupManager:
         now = await self._async_replan(coordinator, device, plan, skip=plan.open)
         # A part that has fallen silent since the check is left out.
         shown = plan.without(now.open)
-        if now.errors or (now.writes, now.changes) != (shown.writes, shown.changes):
+        if (
+            now.errors
+            or (now.writes, now.changes) != (shown.writes, shown.changes)
+            or now.only_listed - plan.only_listed
+        ):
             nothing = tr("Nothing is written to this device. Please check again.")
             errors = now.errors or [tr("Changed since the check.")]
             result["changes"] = []
@@ -1180,6 +1277,8 @@ class BackupManager:
                 for part in sorted(unread)
             )
         result["errors"] = errors
+        if not result["changes"]:
+            result["notes"] = []
         for line in errors:
             say(f"  {BAD}{line}")
         for line in _open_lines(now):
@@ -1235,7 +1334,7 @@ class BackupManager:
         """
         entries = self.hass.config_entries.async_entries(DOMAIN)
         hidden = [*others, *(entry.data.get(CONF_EAG_ID) for entry in entries)]
-        return lambda text: mask_gateway_identifiers(text, *hidden)
+        return gateway_mask(*hidden)
 
     def _entry_of(self, eurid: str | None) -> str | None:
         """Return the entry of the gateway a backup came from; never its ID."""
@@ -1262,8 +1361,14 @@ class BackupManager:
     async def async_show(self, backup_id: str) -> dict[str, Any]:
         """Return the names of what a Home Assistant backup holds."""
         saved, _ = await self._async_load(backup_id)
-        shown = {"contents": _contents(saved), "skipped": saved.get("skipped") or []}
-        return _sendable(_masked(shown, self._ha_mask(saved)))
+        mask = self._ha_mask(saved)
+
+        def show() -> dict[str, Any]:
+            skipped = saved.get("skipped") or []
+            shown = {"contents": _contents(saved), "skipped": skipped}
+            return _sendable(_masked(shown, mask))
+
+        return await self.async_executor(show)
 
     async def async_gateway_show(
         self, backup_id: str, password: str, entry_id: str | None = None
@@ -1380,11 +1485,12 @@ def _contents(backup: dict[str, Any]) -> dict[str, list[str]]:
         "script": tr("Scripts"),
         "scene": tr("Scenes"),
     }
+    areas = ha_engine.area_names(backup)
     result = {
         "Gateways": names("gateways", "title"),
         tr("Devices"): sorted(
             (
-                ha_engine.device_title(device, ha_engine.area_names(backup))
+                ha_engine.device_title(device, areas)
                 for device in backup.get("devices") or []
             ),
             key=str.casefold,

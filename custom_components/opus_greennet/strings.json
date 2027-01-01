@@ -34,6 +34,22 @@
           "password": "API password. For gateways before WebUI 2026 this is by default the gateway's EURID in capital letters, as printed on the gateway. For a gateway with WebUI 2026 enter the password of that user; Home Assistant never creates users on the gateway."
         }
       },
+      "reauth_announced": {
+        "title": "Is this gateway {eag_id}?",
+        "description": "Gateway {eag_id} has to be connected directly. Exactly one OPUS gateway announced itself in your network, at {announced}. Any device can do that, and nobody has checked the address yet. Compare it with the address of your gateway, for example in your router, before you enter the password: a gateway before WebUI 2026 gets it unencrypted. Your devices and entities will be kept. Before WebUI 2026 the password is by default the gateway's EURID in capital letters.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "username": "Username",
+          "password": "Password"
+        },
+        "data_description": {
+          "host": "IP address or host name of the OPUS gateway in your network.",
+          "port": "Port of the gateway's REST API: 8080 for gateways before WebUI 2026. A gateway with WebUI 2026 is recognised automatically and uses port 443 (HTTPS).",
+          "username": "API user of the gateway (admin by default). For a gateway with WebUI 2026 enter a user of its web interface (role admin or installer).",
+          "password": "API password. For gateways before WebUI 2026 this is by default the gateway's EURID in capital letters, as printed on the gateway. For a gateway with WebUI 2026 enter the password of that user; Home Assistant never creates users on the gateway."
+        }
+      },
       "reconfigure": {
         "title": "Change the connection to gateway {eag_id}",
         "description": "Update the address or API credentials of gateway {eag_id}. After upgrading to WebUI 2026, enter port 443 and the username and password you use to sign in to the web interface. The old API password is often the gateway EURID.",
@@ -58,6 +74,24 @@
         "title": "Confirm the gateway certificate",
         "description": "The gateway at {host} uses WebUI 2026 and presents a self-signed certificate that Home Assistant cannot check. It will be remembered, and later connections accept only this certificate. Nothing was sent to the gateway yet. Fingerprint (SHA-256): {fingerprint}. Continue only if this is your gateway; compare the fingerprint with the one in the gateway's web interface if you can."
       },
+      "certificate_known": {
+        "title": "Replace the certificate of a configured gateway?",
+        "description": "The gateway at {host} says that it is gateway {eag_id}. That one is already configured, with a different certificate. This happens after a factory reset or when the gateway was replaced, but any other device can claim the same. If you continue, Home Assistant looks for gateway {eag_id} at this address from now on and accepts only the new certificate. Fingerprint (SHA-256): {fingerprint}. Continue only if you expect the change."
+      },
+      "unencrypted_new": {
+        "title": "Connect without encryption",
+        "description": "No gateway with WebUI 2026 answered over HTTPS at {host}. No password was sent yet. If you continue, the user name and password go unencrypted through your network to {host}:{port}. Gateways with firmware before 2.0 know no other way. If your gateway has WebUI 2026 (firmware 2.0 or newer), close this dialog: it has to answer on its HTTPS port (443, unless it was changed)."
+      },
+      "unencrypted": {
+        "title": "Use the gateway without encryption?",
+        "description": "Gateway {eag_id} was connected over HTTPS until now. At {host} no gateway with WebUI 2026 answered over HTTPS. This happens after a return to an earlier firmware, but also when another device answers at this address. If you continue, the user name and password go unencrypted to {host}:{port}, and Home Assistant no longer checks the certificate. If the gateway has WebUI 2026, close this dialog and enter its HTTPS port (443, unless it was changed).",
+        "data": {
+          "unencrypted": "Send the password unencrypted"
+        },
+        "data_description": {
+          "unencrypted": "Only tick this if you expect the gateway without HTTPS."
+        }
+      },
       "adopt_address": {
         "title": "Use the new gateway address?",
         "description": "An OPUS gateway announced itself at {host} while Home Assistant cannot reach the gateways below. If you choose one of them, Home Assistant asks the address with the stored credentials of this gateway only. Gateways before WebUI 2026 send the password unencrypted, so only choose one if you expect it at the new address.",
@@ -71,6 +105,7 @@
     },
     "error": {
       "cannot_connect": "Failed to connect to the gateway. Check the host and port.",
+      "unencrypted_not_confirmed": "Tick the box to continue without encryption, or close the dialog.",
       "https_unclear": "There was no clear answer on the HTTPS port (443, or the port you entered), so no password was sent. Check that the gateway is switched on and the address is right. If a firewall is in between, allow Home Assistant to reach this port on the gateway, also for a gateway that only uses 8080.",
       "invalid_host": "Enter only the gateway's IP address or host name, without http://, port or path.",
       "host_not_local": "Enter an address in your local network (private, link-local, VPN or the network Home Assistant is in). The gateway only speaks unencrypted HTTP, so public addresses are not supported. If a host name fails, enter the gateway's IPv4 address.",
@@ -926,6 +961,9 @@
     "gateway_address_required": {
       "message": "This version connects to the OPUS gateway directly instead of through MQTT. Enter or confirm the gateway's address and password to continue."
     },
+    "answer_not_sent": {
+      "message": "The integration was reloaded before the request for {device_id} was sent. The handle was neither locked nor unlocked by it. Try again."
+    },
     "command_expired": {
       "message": "The OPUS gateway was busy for too long, so the command for device {device_id} was not sent. Try again."
     },
@@ -1201,7 +1239,7 @@
   "issues": {
     "non_local_gateway_address": {
       "title": "The gateway address is not in the local network",
-      "description": "The address of this gateway is outside the local network. The gateway only speaks unencrypted HTTP, so its login can be read on the way. The integration keeps working, but re-authentication and reconfiguration only accept a local address.\n\nOpen the Opus GreenNet Bridge integration, choose Reconfigure from its menu and enter the gateway's address in your local network, or reach the gateway through a VPN. The notice disappears when the integration is loaded again with a local address."
+      "description": "The address of this gateway is outside the local network. The gateway only speaks unencrypted HTTP, so its login can be read on the way. With an IP address the integration keeps working. A host name is only connected to its local addresses; if it has none, the gateway stays unavailable. Re-authentication and reconfiguration only accept a local address.\n\nOpen the Opus GreenNet Bridge integration, choose Reconfigure from its menu and enter the gateway's address in your local network, or reach the gateway through a VPN. The notice disappears when the integration is loaded again with a local address, or when the host name leads only to local addresses again."
     },
     "legacy_port_sunset": {
       "title": "The gateway will soon stop answering on its HTTP port",
@@ -1229,6 +1267,10 @@
     "device_missing_on_gateway": {
       "title": "Device no longer on the gateway: {device_name}",
       "description": "The gateway no longer lists device {device_name_markdown} ({device_id_markdown}). It was probably deleted there while Home Assistant was not running. Nothing was removed: its names, entity IDs and settings are kept.\n\nIf the gateway lists the device again with the same ID, this notice disappears. If you no longer need it, open the device in Home Assistant and choose Delete. This only removes it from Home Assistant and sends nothing to the gateway."
+    },
+    "too_many_devices": {
+      "title": "Too many devices on the gateway",
+      "description": "The gateway lists more than {most} devices. Home Assistant shows the first {most}; those that were set up before all stay.\n\nNo OPUS gateway is known to have so many devices. Check whether the address of the entry belongs to your gateway and restart the gateway. Then reload the entry."
     },
     "new_device": {
       "title": "New device {name} ({device_id}) found",

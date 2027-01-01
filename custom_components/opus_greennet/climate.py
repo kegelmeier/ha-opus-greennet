@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from math import isfinite
 from typing import Any
 
 from homeassistant.components.climate import ClimateEntity
@@ -214,6 +215,12 @@ class OpusGreenNetClimate(OpusGreenNetEntity, ClimateEntity):
         """Set new target temperature."""
         temperature = kwargs.get(ATTR_TEMPERATURE)
         if temperature is not None:
+            # Home Assistant compares with the limits, which "nan" passes.
+            if not isfinite(temperature):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="invalid_parameter_value",
+                )
             await self._coordinator.async_set_climate_setpoint(
                 self._device.device_id, temperature
             )

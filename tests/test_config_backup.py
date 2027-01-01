@@ -54,6 +54,7 @@ from custom_components.opus_greennet.config_backup.manager import (
     BackupManager,
     JobError,
     _load_yaml,
+    _yaml_tags,
 )
 from custom_components.opus_greennet.config_backup.saved_device import setting_text
 from custom_components.opus_greennet.config_backup.store import (
@@ -679,11 +680,12 @@ def test_a_blueprint_is_parsed_without_opening_files(
 ) -> None:
     """Tags that name a file or a secret stay unread."""
     monkeypatch.setattr("builtins.open", AsyncMock(side_effect=AssertionError))
-    parsed = _load_yaml("a: !include /etc/passwd\nb: !secret x\nc: !input d\n")
-    assert ha_engine.unread_tags(parsed) == {"!include", "!secret"}
+    text = "a: !include /etc/passwd\nb: !secret x\nc: !input d\n"
+    parsed = _load_yaml(text)
+    assert _yaml_tags(text) == {"!include", "!secret"}
     assert parsed["c"].name == "d"
     hidden = "%TAG !e! !\n---\na: !e!include x\nb: !<!secret> y\n"
-    assert ha_engine.unread_tags(_load_yaml(hidden)) == {"!include", "!secret"}
+    assert _yaml_tags(hidden) == {"!include", "!secret"}
     assert _load_yaml("a: !!python/name:os.system") is None
     assert _load_yaml("a: [") is None
 

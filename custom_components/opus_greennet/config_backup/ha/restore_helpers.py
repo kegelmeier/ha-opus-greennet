@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..texts import tr
-from .backup import options_unknown, used_actions
+from .backup import options_unknown, used_actions, web_addresses
 from .common import (
     HAError,
     Maps,
@@ -546,7 +546,7 @@ class HelperRestore(IntegrationRestore):
         if self.dry_run:
             for saved in saved_entities:
                 await self.announce_entity(saved, label)
-            self.report.actions |= used_actions(values)
+            self.note_actions(values, label)
             return
         entry_id = await self.run_config_flow(helper, values, label)
         if entry_id is None:
@@ -560,7 +560,7 @@ class HelperRestore(IntegrationRestore):
                 "title": helper["title"],
             }
         )
-        self.report.actions |= used_actions(values)
+        self.note_actions(values, label)
         try:
             # The flow names the entry itself, e.g. after the wrapped switch.
             await self.client.ws(
@@ -575,6 +575,12 @@ class HelperRestore(IntegrationRestore):
             for current, saved in self.pair_entities(created, saved_entities):
                 await self.adopt_entity(current, saved, label)
         await self.complete_options(helper, entry_id, label)
+
+    def note_actions(self, values: dict[str, Any], label: str) -> None:
+        """Note for the check what a helper runs and loads."""
+        self.report.actions |= used_actions(values) | {
+            f"{label}: {line}" for line in web_addresses(values, templates=True)
+        }
 
     async def hide_wrapped(self, helper: dict[str, Any], entry_id: str) -> None:
         """Hide the switch behind an existing helper again.
@@ -729,16 +735,17 @@ class HelperRestore(IntegrationRestore):
         if values == current and not further:
             return
         failures = len(self.report.errors), len(self.report.manual)
+        values |= {key: stored[key] for key in further if key in stored}
         await self.submit_options(
             entry_id,
             current | further,
-            values | {key: stored[key] for key in further if key in stored},
+            values,
             tr("Helpers updated"),
             label,
             stored,
         )
         if (len(self.report.errors), len(self.report.manual)) == failures:
-            self.report.actions |= used_actions(values)
+            self.note_actions(values, label)
 
     async def fixed_options(
         self, helper: dict[str, Any], entry_id: str, shown: dict[str, Any]
