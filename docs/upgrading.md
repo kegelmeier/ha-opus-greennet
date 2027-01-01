@@ -81,6 +81,16 @@ whose channel count changes, gets new entities; update the dashboards and
 automations that used the old ones. See
 [Switches and dimmers](devices.md#switches-and-dimmers-d2-01).
 
+## Entity IDs of the gateway from an early version
+
+Early versions named the gateway device after its whole EURID, and Home
+Assistant made the entity IDs of the gateway from that name. The name was
+shortened later, the entity IDs stayed. If some are left, a notice appears under
+**Settings → System → Repairs**. It shows the shorter IDs and names the
+automations, scripts and dashboards that use the present ones. Nothing is renamed
+until you confirm, and you have to enter the new IDs in those yourself. Names,
+settings, history and unique IDs stay. New installations are not affected.
+
 ## From the community test versions
 
 - The community fork's `_illumination` and `_window_handle_lock` unique IDs are

@@ -1287,6 +1287,24 @@
           "confirmation_required": "Confirm deletion or close the dialog to keep the devices."
         }
       }
+    },
+    "long_gateway_entity_ids": {
+      "title": "Entity IDs of the gateway contain its whole EURID",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Shorten the entity IDs",
+            "description": "Some entities of the gateway got their ID from an early version, with the whole EURID of the gateway in it. It should not appear in screenshots or posts.\n\nSelect Submit to rename these entities. Only the last four characters of the EURID stay:\n\n{entities}\n\nNo automation, script or dashboard was found that uses them. Templates, YAML files and other systems are not searched completely. Names, settings and history stay. Nothing is sent to the gateway."
+          },
+          "used": {
+            "title": "Shorten the entity IDs",
+            "description": "Some entities of the gateway got their ID from an early version, with the whole EURID of the gateway in it. It should not appear in screenshots or posts.\n\n**These automations, scripts or dashboards use them:**\n\n{users}\n\nHome Assistant does not change them for you. Enter the new IDs there after renaming. Templates, YAML files and other systems are not searched completely.\n\nSelect Submit to rename the entities. Only the last four characters of the EURID stay:\n\n{entities}\n\nNames, settings and history stay. Nothing is sent to the gateway. Close this dialog to change nothing."
+          }
+        },
+        "abort": {
+          "entry_gone": "This gateway is no longer set up. Nothing was renamed."
+        }
+      }
     }
   },
   "selector": {

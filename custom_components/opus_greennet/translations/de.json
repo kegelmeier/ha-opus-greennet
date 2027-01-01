@@ -1287,6 +1287,24 @@
           "confirmation_required": "Bestätige die Löschung oder schließe den Dialog."
         }
       }
+    },
+    "long_gateway_entity_ids": {
+      "title": "Entitäts-IDs des Gateways enthalten seine ganze EURID",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Entitäts-IDs kürzen",
+            "description": "Einige Entitäten des Gateways haben ihre ID aus einer frühen Version, und darin steht die ganze EURID des Gateways. Sie sollte nicht in Screenshots oder Beiträgen stehen.\n\nWähle Absenden, um diese Entitäten umzubenennen. Von der EURID bleiben nur die letzten vier Zeichen:\n\n{entities}\n\nEs wurde keine Automation, kein Skript und kein Dashboard gefunden, das sie verwendet. Vorlagen, YAML-Dateien und andere Systeme werden nicht vollständig durchsucht. Namen, Einstellungen und Verlauf bleiben. Ans Gateway wird nichts gesendet."
+          },
+          "used": {
+            "title": "Entitäts-IDs kürzen",
+            "description": "Einige Entitäten des Gateways haben ihre ID aus einer frühen Version, und darin steht die ganze EURID des Gateways. Sie sollte nicht in Screenshots oder Beiträgen stehen.\n\n**Diese Automationen, Skripte oder Dashboards verwenden sie:**\n\n{users}\n\nHome Assistant passt sie nicht für dich an. Trage dort nach dem Umbenennen die neuen IDs ein. Vorlagen, YAML-Dateien und andere Systeme werden nicht vollständig durchsucht.\n\nWähle Absenden, um die Entitäten umzubenennen. Von der EURID bleiben nur die letzten vier Zeichen:\n\n{entities}\n\nNamen, Einstellungen und Verlauf bleiben. Ans Gateway wird nichts gesendet. Schließe den Dialog, wenn sich nichts ändern soll."
+          }
+        },
+        "abort": {
+          "entry_gone": "Dieses Gateway ist nicht mehr eingerichtet. Es wurde nichts umbenannt."
+        }
+      }
     }
   },
   "selector": {

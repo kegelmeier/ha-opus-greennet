@@ -26,6 +26,7 @@ custom_components/opus_greennet/
 │                         # ha/ holds the parts of ha_engine.py
 ├── write_access.py       # Opt-in for writing device settings (option, notice in Repairs)
 ├── travel_time.py        # Travel times entered in Home Assistant for blinds that report none
+├── gateway_entity_ids.py # Notice in Repairs that shortens the entity IDs the gateway got from an early version
 ├── repairs.py            # Repair flows (taking over a device the gateway found; deleting a removed device on the gateway after confirmation)
 ├── enocean_device.py     # Device and channel data model
 ├── entity.py             # Shared entity and device-registry behaviour
