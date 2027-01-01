@@ -228,14 +228,14 @@ async def test_the_log_tells_who_started_a_job(
     jobs._start("test", work)
     assert "id" in (await _finish(jobs))
     assert "started by the integration itself" in caplog.text
-    asked: Any = SimpleNamespace(user=SimpleNamespace(id="1a2b"))
+    asked: Any = SimpleNamespace(user=SimpleNamespace(id="user-1"))
     token = current_connection.set(asked)
     try:
         jobs._start("test", work)
     finally:
         current_connection.reset(token)
-    assert "1a2b" not in str(await _finish(jobs))
-    assert "started by user 1a2b" in caplog.text
+    assert "user-1" not in str(await _finish(jobs))
+    assert "started by user user-1" in caplog.text
 
 
 async def test_a_crashed_job_names_no_details(
