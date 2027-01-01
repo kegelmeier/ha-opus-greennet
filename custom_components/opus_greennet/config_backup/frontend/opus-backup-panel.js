@@ -466,6 +466,7 @@ const STYLE = `
     .undo { grid-template-columns: minmax(0, 1fr); }
     main { padding: 16px 12px 40px; gap: 14px; } .cards { gap: 14px; } .card { padding: 18px; border-radius: 18px; }
     .item .open { flex-wrap: wrap; } .item .tight { flex: 1 1 150px; } .item .tag { margin-left: 56px; }
+    .item.safety { flex-wrap: wrap; justify-content: flex-end; } .item.safety .open { flex-basis: 100%; }
   }
 `;
 
@@ -1263,7 +1264,7 @@ class OpusBackupPanel extends HTMLElement {
   }
 
   _item(backup) {
-    const row = el("div", { className: "item", "data-key": backup.id },
+    const row = el("div", { className: `item${backup.safety ? " safety" : ""}`, "data-key": backup.id },
       el("button", { type: "button", className: "open", disabled: Boolean(backup.error), onclick: () => this._go(backup.id) },
         badge(backup.safety ? "mdi:undo" : backup.kind === "ha" ? "mdi:home-assistant" : "mdi:router-wireless", backup.error ? "bad" : "", true),
         el("span", { className: "tight" }, el("span", {}, `${this._name(backup)}, ${inText(made(backup))}`),
