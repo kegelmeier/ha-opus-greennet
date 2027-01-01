@@ -932,3 +932,48 @@ def test_a_dashboard_names_add_ons_and_web_pages_it_opens() -> None:
         "öffnet die Webseite https://example.invalid/a",
         "öffnet die Webseite https://example.invalid/b",
     }
+
+
+def test_a_dashboard_names_where_its_pictures_come_from() -> None:
+    """They are fetched from there by everybody who opens it."""
+    site = "https://example.invalid"
+    config = {
+        "background": f"center / cover url('{site}/a.png')",
+        "views": [
+            {
+                "background": {"image": f"{site}/b.png", "opacity": 50},
+                "cards": [
+                    {"type": "picture", "image": f"{site}/c.png"},
+                    {
+                        "type": "picture-elements",
+                        "image": "/local/plan.png",
+                        "elements": [
+                            {
+                                "type": "image",
+                                "state_image": {"on": "//example.invalid/d.png"},
+                                "style": {"background-image": f"url({site}/e.png)"},
+                            }
+                        ],
+                    },
+                    {"type": "tile", "style": f"a {{ mask: url({site}/f.svg) }}"},
+                    # From here, or nothing that is loaded.
+                    {"type": "picture", "image": "/api/image/serve/1/512x512"},
+                    {
+                        "type": "picture",
+                        "image": {"media_content_id": "media-source://a"},
+                    },
+                    {"type": "button", "name": site},
+                ],
+            }
+        ],
+    }
+
+    assert embedded_pages(config) == {
+        f"lädt ein Bild oder einen Stil von {address}"
+        for address in (
+            *(f"{site}/{file}" for file in ("a.png", "b.png", "c.png")),
+            "//example.invalid/d.png",
+            f"{site}/e.png",
+            f"{site}/f.svg",
+        )
+    }

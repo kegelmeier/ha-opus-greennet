@@ -28,7 +28,8 @@ administrator.
   before, and if it shows anything else, nothing is written. A restore continues when the browser is closed.
   For a restore of Home Assistant the check also lists what would come back and runs, such as
   actions of automations and, for dashboards, add-ons ("custom:") as well as web pages that
-  buttons and web page cards show or open. Links written into text cards are not listed.
+  buttons and web page cards show or open, and addresses pictures and styles are loaded from.
+  Links written into text cards are not listed.
 - **Save the gateway**: names, rooms, profiles, parameters, link tables and
   device keys, read only. An opened backup lists the saved values of each device.
   A linked device that neither the backup nor Home Assistant knows can be another
@@ -81,8 +82,11 @@ before considering another scan.
 ## Restoring the Home Assistant backup
 
 **Check** counts what would change and lists what the automations,
-scripts, scenes and dashboards to be written will run, including embedded web
-pages. Read that list before you restore a
+scripts, scenes, helpers and dashboards to be written will run, including the events
+they fire, embedded web pages and the web addresses they name or load pictures from,
+also those of areas. An address that a template puts together is only known when it
+runs: for text cards and helpers the list says so, for automations and scripts it does
+not. Read that list before you restore a
 file you did not create yourself. It is a list of names to look at, not a
 security check.
 
@@ -138,7 +142,9 @@ and scripts in YAML files are not changed; the check names the IDs to replace th
 Some blueprints are left to you, with a notice: those without content in the
 backup (nothing is downloaded, neither for a backup nor for a restore; the notice
 names the source), those that read other files, secrets or environment variables,
-and those whose YAML cannot be checked. One that is there but that Home Assistant
+and those whose YAML cannot be checked. That includes lists and mappings that contain
+themselves, the types `!!set`, `!!pairs` and `!!omap`, and blueprints with more than
+200,000 values once repeated parts are written out. One that is there but that Home Assistant
 cannot read is replaced only with **Overwrite what exists**.
 
 In an installation in daily use only one entity name was restored. A full restore ran in
@@ -254,7 +260,13 @@ its own today. Anything that tidies up later has to keep these for at least 30 d
 You can delete them yourself at any time, but then there is no undo.
 One that is uploaded stays an undo backup only if its file name still holds `-before`,
 and the page then warns that it was uploaded: an undo removes links and overwrites what
-exists, which a restore never does. Renamed, it is a normal backup of those devices.
+exists, which a restore never does. An uploaded gateway backup without `-before` in its name
+is restored like a normal backup of those devices. One of Home Assistant stays an undo under
+any name; the warning then appears as soon as it is open.
+
+A backup of a gateway can also name a button or sensor that neither the gateway nor Home
+Assistant knows. The check then says so and marks its name with "(according to the
+backup)": once linked, it controls the device directly by radio. Only go on if you know it.
 
 **Gateway.** The backup holds only the devices that were written to, with the values
 the check has read. It is encrypted with the password of the backup you wrote back.
@@ -271,7 +283,18 @@ says so. These stay with you, and the check names them:
 
 Links are removed by sending the list without them, which firmware 1.21.30 accepts.
 The page reads the list back afterwards. If the gateway keeps the link, that is
-reported as not accepted.
+reported as not accepted. Settings are written before a link is removed. If an actuator
+should get its own rocker back and the settings fail, the link stays: else it could be left
+without any button at the wall. If only other settings fail, the link is removed all the
+same.
+
+The gateway replaces the list it gets. So before anything is written, the page compares the
+answer of the actuator with the list the gateway has stored (no radio). Only lists that are
+sent count. If the answer lacks links the gateway lists, the actuator is read once more. The
+same answer twice is taken as what it holds, for example after a reset: the check then names
+the links that only the gateway lists, and they are not written. If the answers differ or the
+second one fails, the links of this device are not written and stay open. Links that show up
+only after the check stop the writing as well.
 
 The page never writes an empty list of links. The manufacturer's ConfigTool avoids it as
 well, because some actuators then send their answer to a wrong address. Whether this also
@@ -310,6 +333,9 @@ written and set back. Everything else was tested with the simulated gateway only
   **Check** again before writing.
 - A file that is not an encrypted gateway backup or a Home Assistant backup is refused
   on upload.
+- So is a file with more than any installation holds: over 200 gateways, 5,000 devices in
+  a gateway, 500 links in one direction of a device, 50,000 entries in a list or
+  3 million values in all.
 - A damaged Home Assistant backup is refused on upload. One already in the folder
   is listed with its error, the other backups stay usable. Of a gateway backup only
   the format is checked: whether it is intact shows when it is opened with the

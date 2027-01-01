@@ -8,11 +8,13 @@ survive deleting the gateway, and they are part of a full Home Assistant backup.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import secrets
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import suppress
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -23,10 +25,14 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 from homeassistant.util import dt as dt_util
 
-from ..coordinator import mask_gateway_identifiers
+from ..coordinator import gateway_mask
 from ..wire import sendable
 from . import gateway_engine, ha_engine, undo_home
+from .gateway_engine import as_object
+from .saved_device import MAX_LINKS, SIDES
 from .texts import LANGUAGE, tr
+
+_LOGGER = logging.getLogger(__name__)
 
 type BackupKind = Literal["ha", "gateway"]
 type Seal = Callable[[bytes], bytes]
@@ -66,6 +72,13 @@ SAFETY_NAME_RE = re.compile(
 STAMP = "%Y%m%d-%H%M%S"
 KNOWN_YEARS = range(1970, 9999)
 MAX_FILE_BYTES = 64 * 1024 * 1024
+# What one file may hold, far more than any installation has. Each value takes many
+# times its place in the file as memory, and the whole file is read into it.
+MAX_VALUES = 3_000_000
+MAX_ITEMS = 50_000
+MAX_GATEWAYS = 200
+MAX_DEVICES = 5_000
+MAX_NAME = 10_000
 # An unfinished file this old belongs to no running backup or upload any more.
 PART = ".part"
 PART_SECONDS = 3600
@@ -98,6 +111,8 @@ REQUIRED_FIELDS: dict[str, dict[str, type]] = {
     "blueprints": {"domain": str, "path": str},
     "dashboards": {"config": dict},
 }
+# Names that are shown again and again, beside the required texts.
+NAMES = ("name", "name_by_user", "original_name", "prefix", "title")
 REQUIRED_LISTS = ("gateways", "areas", "devices", "entities")
 
 
@@ -157,8 +172,40 @@ def decrypt(data: bytes, password: str) -> bytes:
         raise BackupFileError(tr("Wrong password, or the file is damaged.")) from err
 
 
+def _check_size(data: bytes) -> None:
+    """Refuse a file with more values than any backup has, before it is decoded.
+
+    Each value in a list or an object needs one of these signs. Those in texts count
+    as well, which only makes the limit a little lower.
+    """
+    if sum(map(data.count, (b",", b"[", b"{"))) > MAX_VALUES:
+        raise BackupFileError(tr("The backup holds more values than can be read."))
+
+
+def _check_list(name: str, items: list[Any], most: int = MAX_ITEMS) -> None:
+    if len(items) > most:
+        raise BackupFileError(
+            tr(
+                "The backup holds more than {count} entries of one kind ({key}).",
+                count=most,
+                key=name,
+            )
+        )
+
+
+def _check_names(items: list[dict[str, Any]], names: Iterable[str]) -> None:
+    names = tuple(names)
+    for item in items:
+        for name in names:
+            if isinstance(text := item.get(name), str) and len(text) > MAX_NAME:
+                raise BackupFileError(
+                    tr("The backup holds a name that is too long ({key}).", key=name)
+                )
+
+
 def parse_ha_backup(data: bytes) -> dict[str, Any]:
     """Decode a Home Assistant backup and check what the engine relies on."""
+    _check_size(data)
     try:
         backup = json.loads(data)
     except (ValueError, RecursionError) as err:
@@ -175,6 +222,10 @@ def parse_ha_backup(data: bytes) -> dict[str, Any]:
             continue
         if not _is_list_of(backup.get(key), fields):
             raise BackupFileError(tr("The backup is incomplete ({key}).", key=key))
+        most = MAX_GATEWAYS if key == "gateways" else MAX_ITEMS
+        _check_list(key, backup[key], most)
+        texts = (name for name, kind in fields.items() if kind is str)
+        _check_names(backup[key], dict.fromkeys((*texts, *NAMES)))
     categories = backup.get("categories", {})
     if not isinstance(categories, dict) or not all(
         _is_list_of(items, {"category_id": str, "name": str})
@@ -185,6 +236,7 @@ def parse_ha_backup(data: bytes) -> dict[str, Any]:
         value = backup.get(key, [])
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
             raise BackupFileError(tr("The backup is incomplete ({key}).", key=key))
+        _check_list(key, value)
     if any(c["kind"] not in ha_engine.CONFIG_KINDS for c in backup.get("configs", [])):
         raise BackupFileError(tr("The backup is damaged (configs)."))
     if not all(_valid_blueprint(b) for b in backup.get("blueprints", [])):
@@ -214,9 +266,27 @@ def _is_list_of(value: Any, fields: dict[str, type]) -> bool:
     )
 
 
+def _link_lists(backup: dict[str, Any]) -> Iterator[Any]:
+    """Yield each list of links of a gateway backup."""
+    written = as_object(as_object(backup.get("undo")).get("devices"))
+    for device in (
+        *backup["devices"],
+        *(
+            as_object(as_object(read).get("linkTables"))
+            for read in as_object(backup.get("radio_reads")).values()
+        ),
+    ):
+        tables = as_object(device.get("linkTables"))
+        yield from (tables.get(side) for side in SIDES)
+    for device in written.values():
+        for lists in as_object(as_object(device).get("links")).values():
+            yield from as_object(lists).values()
+
+
 def parse_gateway_backup(data: bytes, password: str) -> dict[str, Any]:
     """Decrypt and decode a gateway backup."""
     plain = decrypt(data, password)
+    _check_size(plain)
     try:
         backup = gateway_engine.decode_backup(plain)
     except (gateway_engine.GatewayError, ValueError, RecursionError) as err:
@@ -225,6 +295,20 @@ def parse_gateway_backup(data: bytes, password: str) -> dict[str, Any]:
         backup.get("errors", []), {}
     ):
         raise BackupFileError(tr("The gateway backup is damaged."))
+    _check_list("devices", backup["devices"], MAX_DEVICES)
+    _check_list("errors", backup.get("errors", []))
+    _check_names(backup["devices"], ("friendlyId", "location"))
+    if any(
+        isinstance(links, list) and len(links) > MAX_LINKS
+        for links in _link_lists(backup)
+    ):
+        raise BackupFileError(
+            tr(
+                "The backup holds more than {count} links for one device. No device "
+                "can have that many.",
+                count=MAX_LINKS,
+            )
+        )
     return backup
 
 
@@ -255,6 +339,8 @@ class BackupStore:
         """Use ``folder``; it is created with the first backup."""
         self.folder = folder
         self._described: dict[tuple[str, int, int, str], dict[str, Any]] = {}
+        # Held while the files are read for the list.
+        self._describing = threading.Lock()
 
     def path(self, backup_id: str) -> Path:
         """Return the file of a backup ID; anything else than an ID is refused."""
@@ -371,7 +457,15 @@ class BackupStore:
             raise BackupFileError(tr("The backup no longer exists.")) from err
 
     def describe_all(self) -> list[dict[str, Any]]:
-        """Describe all backups, newest first."""
+        """Describe all backups, newest first.
+
+        The page and the sensors ask at the same time. One after the other, only the
+        first of them has to read and decode each file.
+        """
+        with self._describing:
+            return self._describe_all()
+
+    def _describe_all(self) -> list[dict[str, Any]]:
         if not self.folder.is_dir():
             return []
         found: dict[tuple[str, int, int, str], dict[str, Any]] = {}
@@ -411,16 +505,12 @@ class BackupStore:
             backup = parse_ha_backup(self.read(backup_id))
         except BackupFileError as err:
             return {**info, "error": str(err)}
+        mask = gateway_mask(*ha_engine.gateway_ids(backup))
         described = {
             **info,
             "created_at": gateway_engine.as_text(backup.get("created_at")),
             "ha_version": gateway_engine.as_text(backup.get("ha_version")),
-            "gateways": [
-                mask_gateway_identifiers(
-                    str(g.get("title")), *ha_engine.gateway_ids(backup)
-                )
-                for g in backup["gateways"]
-            ],
+            "gateways": [mask(str(g.get("title"))) for g in backup["gateways"]],
             "skipped": [str(part) for part in backup.get("skipped") or []],
             "counts": {
                 "devices": len(backup["devices"]),

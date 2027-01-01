@@ -206,7 +206,11 @@ async def test_the_output_of_a_job_is_limited(
         return {}
 
     jobs._start("create", work)
-    assert (await _finish(jobs))["lines"] == ["0", "1"]
+    assert (await _finish(jobs))["lines"] == [
+        "0",
+        "1",
+        "! The log is too long. What came after this is missing.",
+    ]
 
 
 async def test_nothing_is_saved_without_a_gateway(
@@ -242,7 +246,7 @@ def test_a_crafted_blueprint_does_not_stall_the_comparison() -> None:
     """Nested aliases would make the defaults an endless task."""
     lines = ["blueprint:", "  name: A", "  x0: &a0 {k: 1}"]
     lines += [f"  x{n}: &a{n} [*a{n - 1}, *a{n - 1}]" for n in range(1, 60)]
-    assert manager._load_blueprint("\n".join(lines))["blueprint"]["name"] == "A"
+    assert manager._load_blueprint("\n".join(lines)) is None
 
 
 # -- files -------------------------------------------------------------------------
@@ -992,9 +996,9 @@ async def test_half_an_emoji_does_not_cost_the_backup(
     assert job["state"] == "done", job
     # Home Assistant could not send it otherwise, and the page would wait forever.
     assert json.dumps(job, ensure_ascii=False).encode()
-    assert ("Lamp ?" in "\n".join(job["lines"])) is radio
+    assert ("Lamp:" in "\n".join(job["lines"])) is radio
     shown = await jobs.async_gateway_show(job["result"]["backup_id"], PASSWORD)
-    assert "Lamp ?" in [device["name"] for device in shown["devices"]]
+    assert "Lamp" in [device["name"] for device in shown["devices"]]
 
 
 # -- reading the gateway -------------------------------------------------------------
@@ -1206,7 +1210,13 @@ def _coordinator(**answers: Any) -> Any:
         mocks[name] = (
             AsyncMock(side_effect=answer) if failed else AsyncMock(return_value=answer)
         )
-    return SimpleNamespace(hass=None, mask_gateway_identifiers=str, **mocks)
+    # The gateway lists the device without links of its own.
+    client = SimpleNamespace(
+        async_get=AsyncMock(return_value={"device": {"deviceId": DEVICE}})
+    )
+    return SimpleNamespace(
+        hass=None, mask_gateway_identifiers=str, client=client, **mocks
+    )
 
 
 def test_the_summary_survives_odd_devices() -> None:

@@ -17,6 +17,15 @@ GERMAN: dict[str, str] = {
     "The backup is damaged (blueprints).": "Die Sicherung ist beschädigt (blueprints).",
     "The backup is damaged (storage_helpers).": "Die Sicherung ist beschädigt (storage_helpers).",
     "The content is not a gateway backup.": "Der Inhalt ist keine Gateway-Sicherung.",
+    "The backup holds more values than can be read.": "Die Sicherung enthält mehr Werte, als gelesen werden können.",
+    "The backup holds more than {count} entries of one kind ({key}).": "Die Sicherung enthält mehr als {count} Einträge einer Art ({key}).",
+    "The backup holds a name that is too long ({key}).": "Die Sicherung enthält einen zu langen Namen ({key}).",
+    "The backup holds more than {count} links for one device. No device can have that many.": "Die Sicherung enthält mehr als {count} Verknüpfungen für ein Gerät. So viele kann kein Gerät haben.",
+    "The log is too long. What came after this is missing.": "Das Protokoll ist zu lang. Was danach kam, fehlt.",
+    "Further notes from the backup: {count}": "Weitere Hinweise aus der Sicherung: {count}",
+    "{name} (according to the backup)": "{name} (laut Sicherung)",
+    "Neither the gateway nor Home Assistant knows these buttons or sensors: {names}. Once linked, they control this device directly by radio. Only go on if you know them.": "Weder das Gateway noch Home Assistant kennt diese Taster oder Sensoren: {names}. Sind sie verknüpft, steuern sie dieses Gerät direkt per Funk. Mach nur weiter, wenn du sie kennst.",
+    "The gateway still lists links that the device itself does not have: {names}. They are not written.": "Das Gateway führt noch Verknüpfungen, die das Gerät selbst nicht hat: {names}. Sie werden nicht geschrieben.",
     "The gateway backup is damaged.": "Die Gateway-Sicherung ist beschädigt.",
     "Unknown backup.": "Unbekannte Sicherung.",
     "The backup cannot be read.": "Die Sicherung ist nicht lesbar.",
@@ -83,6 +92,10 @@ GERMAN: dict[str, str] = {
     "Please check first, then write back.": "Bitte zuerst prüfen, dann zurückspielen.",
     "The gateway did not return the requested device.": "Das Gateway hat nicht das angeforderte Gerät gemeldet.",
     "Changed in the meantime, so they were not sent.": "Haben sich inzwischen geändert und wurden darum nicht gesendet.",
+    "The links were not sent, because the settings are not written.": (
+        "Die Verknüpfungen wurden nicht gesendet, weil die Einstellungen nicht "
+        "geschrieben sind."
+    ),
     "Changed since the check.": "Hat sich seit dem Prüfen geändert.",
     (
         "The device could not be read afterwards. Possibly only a part has "
@@ -348,11 +361,20 @@ GERMAN: dict[str, str] = {
         "Restore aber nicht geschrieben."
     ),
     "shows the web page {url}": "zeigt die Webseite {url}",
+    "loads a picture or style from {url}": "lädt ein Bild oder einen Stil von {url}",
+    "uses the web address {url}": "nutzt die Webadresse {url}",
+    "uses an address that is only known when it runs": (
+        "nutzt eine Adresse, die erst beim Ausführen entsteht"
+    ),
     "opens the web page {url}": "öffnet die Webseite {url}",
     "uses the add-on {name}, which may run code": (
         "nutzt die Erweiterung {name}, die Code ausführen kann"
     ),
     "an action from an input (!input)": "eine Aktion aus einer Eingabe (!input)",
+    "fires the event {name}": "löst das Ereignis {name} aus",
+    "fires an event from an input (!input)": (
+        "löst ein Ereignis aus einer Eingabe aus (!input)"
+    ),
     "{domain}: {type} (device action)": "{domain}: {type} (Geräteaktion)",
     "an action whose name is only known when it runs": "eine Aktion, deren Name erst beim Ausführen entsteht",
     "No entries of the integration '{integration}' found.": "Keine Einträge der Integration '{integration}' gefunden.",

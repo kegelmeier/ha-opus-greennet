@@ -40,7 +40,9 @@ FORMAT_NAME = "opus-gateway-backup"
 FORMAT_VERSION = 1
 MAX_DIGITS = 18
 
-DEVICE_ID_RE = re.compile(r"^[0-9A-Fa-f]{8}$")
+DEVICE_ID_RE = re.compile(r"^[0-9A-Fa-f]{8}\Z")
+# A placeholder such as "0" is also in dates and IDs.
+SERIAL_RE = re.compile(r"(?=[^\d]*\d)[\w .:-]{6,40}", re.ASCII)
 RADIO_PARTS = ("configuration", "linkTables", "repeaterState")
 # Profiles of devices that are no heating zone: switches, dimmers, blinds, buttons,
 # contacts and sensors. Any other one could be a zone, which has a calendar.
@@ -177,10 +179,24 @@ def device_list(document: Any) -> tuple[list[dict[str, Any]], int]:
 
 
 def source_eurid(backup: Mapping[str, Any]) -> str | None:
-    """Return the ID of the gateway a backup came from; it is for matching only."""
+    """Return the ID of the gateway a backup came from; it is for matching only.
+
+    It is also hidden in all that is shown, so a file must not put any other text in
+    its place.
+    """
     info = as_object(as_object(backup.get("system_info")).get("systemInfo"))
     eurid = as_text(backup.get("eurid")) or as_text(info.get("eurid"))
-    return eurid.upper() if eurid else None
+    return eurid.upper() if eurid and DEVICE_ID_RE.fullmatch(eurid) else None
+
+
+def source_serial(backup: Mapping[str, Any]) -> str | None:
+    """Return the serial number of the gateway a backup came from, to hide it.
+
+    A word such as "unknown", a short number or a sentence is none.
+    """
+    info = as_object(as_object(backup.get("system_info")).get("systemInfo"))
+    serial = str(info.get("serialNumber") or "").strip()
+    return serial if SERIAL_RE.fullmatch(serial) else None
 
 
 def _without_gateway(devices: list[Any], own: str | None) -> list[Any]:

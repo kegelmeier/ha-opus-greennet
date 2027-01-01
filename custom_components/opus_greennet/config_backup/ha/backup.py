@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import html
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from .common import (
     HELPER_TYPE_KEYS,
     STORAGE_HELPER_DOMAINS,
     HAError,
+    blueprint_inputs,
     blueprint_values,
     config_path,
     device_entry_ids,
@@ -120,16 +122,112 @@ class UnreadTag:
     value: str
 
 
-def unread_tags(config: Any, seen: set[int] | None = None) -> set[str]:
-    """Return the tags in parsed YAML that were left unread."""
-    if isinstance(config, UnreadTag):
-        return {config.tag}
-    seen = set() if seen is None else seen
-    if not isinstance(config, (dict, list)) or id(config) in seen:
+# An address in the text of a card: written out, without "http:" or without both.
+# A browser takes a backslash for a slash and leaves out tabs and line breaks. "www."
+# is a link also right after a sign that makes the text bold or a table. What a
+# template fills in belongs to the address.
+BREAKS = r"[\t\r\n]*"
+TEXT_ADDRESS_RE = re.compile(
+    rf"""(?:(?<![a-z0-9]){BREAKS.join("http")}{BREAKS}(?:s{BREAKS})?:{BREAKS}"""
+    rf"""|(?<![^\x00-\x20\s"'(<>=*_~|\[])(?:[/\\]{BREAKS}[/\\]|www\.))"""
+    r"""(?:\{\{[^{}]{0,300}\}\}|\{%[^{}]{0,300}%\}|[^\s<>"'`()\[\]|])+""",
+    re.IGNORECASE,
+)
+
+
+# A text that Home Assistant only puts together when it is used.
+TEMPLATE_RE = re.compile(r"\{[{%#]")
+
+
+def text_addresses(text: str) -> set[str]:
+    """Return the web addresses in the text of a card: links and pictures.
+
+    What a template puts together only when the card is shown is not found.
+    """
+    return {
+        re.sub(r"[\t\r\n]", "", address).rstrip(".,;:!?*_~\\")
+        for address in TEXT_ADDRESS_RE.findall(html.unescape(text))
+    }
+
+
+# What a picture or a style sheet is fetched from, once a dashboard is opened.
+PICTURE_KEY_RE = re.compile(r"image|picture|background", re.IGNORECASE)
+STYLE_URL_RE = re.compile(
+    r"(?:url|image(?:-set)?)\([^)]*\)|@import[^;]*", re.IGNORECASE
+)
+
+
+def picture_addresses(value: Any, picture: bool = False) -> set[str]:
+    """Return the web addresses a setting loads a picture or a style from.
+
+    With ``picture`` the setting is for pictures, also for one per state.
+    """
+    if isinstance(value, dict):
+        value = [*value.values()] if picture else []
+    if isinstance(value, list):
+        return {page for item in value for page in picture_addresses(item, picture)}
+    if not isinstance(value, str):
         return set()
-    seen.add(id(config))
-    items = [*config, *config.values()] if isinstance(config, dict) else config
-    return {tag for item in items for tag in unread_tags(item, seen)}
+    texts = [value] if picture else STYLE_URL_RE.findall(value)
+    return {address for text in texts for address in text_addresses(text)}
+
+
+def picture_lines(value: Any) -> set[str]:
+    """Return the lines of the check for what a picture is loaded from."""
+    return {
+        tr("loads a picture or style from {url}", url=url)
+        for url in picture_addresses(value, True)
+    }
+
+
+URL_KEY_RE = re.compile(r"url|image|picture", re.IGNORECASE)
+
+
+def web_addresses(config: Any, *, templates: bool = False) -> set[str]:
+    """Return the lines for the web addresses in what is not a dashboard.
+
+    With ``templates`` also for an address that is only known later.
+    """
+    found: set[str] = set()
+    seen: set[int] = set()
+    left: list[tuple[str, Any]] = [("", config)]
+    while left:
+        key, item = left.pop()
+        if isinstance(item, str):
+            addresses = {
+                address
+                for address in text_addresses(item)
+                # Within a text two slashes are mostly a division.
+                if address[0] not in "/\\" or item.lstrip()[:1] == address[0]
+            }
+            found |= {tr("uses the web address {url}", url=url) for url in addresses}
+            if (
+                templates
+                and URL_KEY_RE.search(key)
+                and TEMPLATE_RE.search(item)
+                and not re.match(r"\s*https?://", item, re.IGNORECASE)
+            ):
+                found.add(tr("uses an address that is only known when it runs"))
+        elif isinstance(item, (dict, list)) and id(item) not in seen:
+            seen.add(id(item))
+            left.extend(
+                ((str(name), part) for name, part in item.items())
+                if isinstance(item, dict)
+                else ((key, part) for part in item)
+            )
+    return found
+
+
+def running_parts(config: Any) -> Any:
+    """Return an automation, a script or a blueprint without what only describes it."""
+    if not isinstance(config, dict):
+        return config
+    parts = {key: value for key, value in config.items() if key != "description"}
+    if "blueprint" in parts:
+        parts["blueprint"] = [
+            item.get("default") for _, item in blueprint_inputs(config)
+        ]
+    return parts
 
 
 def embedded_pages(config: Any) -> set[str]:
@@ -143,6 +241,11 @@ def embedded_pages(config: Any) -> set[str]:
     if not isinstance(config, dict):
         return set()
     found = {page for item in config.values() for page in embedded_pages(item)}
+    found |= {
+        tr("loads a picture or style from {url}", url=url)
+        for key, value in config.items()
+        for url in picture_addresses(value, bool(PICTURE_KEY_RE.search(str(key))))
+    }
     kind = config.get("type")
     if kind == "iframe":
         found.add(tr("shows the web page {url}", url=config.get("url")))
@@ -153,6 +256,21 @@ def embedded_pages(config: Any) -> set[str]:
     if config.get("action") == "url" and config.get("url_path"):
         found.add(tr("opens the web page {url}", url=config.get("url_path")))
     return found
+
+
+# All that a step which fires an event can hold.
+EVENT_STEP_KEYS = frozenset(
+    {
+        "event",
+        "event_data",
+        "event_data_template",
+        "alias",
+        "note",
+        "metadata",
+        "enabled",
+        "continue_on_error",
+    }
+)
 
 
 def used_actions(config: Any, seen: set[int] | None = None) -> set[str]:
@@ -174,7 +292,7 @@ def used_actions(config: Any, seen: set[int] | None = None) -> set[str]:
             # Buttons of a notification also have an "action"; services have a dot.
             if "." in value or "{" in value:
                 found.add(value)
-        elif key in ("action", "service") and not isinstance(
+        elif key in (*ACTION_KEYS, "scene") and not isinstance(
             value, (str, list, dict, type(None))
         ):
             found.add(tr("an action from an input (!input)"))
@@ -183,6 +301,14 @@ def used_actions(config: Any, seen: set[int] | None = None) -> set[str]:
         elif key == "use_blueprint" and isinstance(value, dict):
             found.add(f"Blueprint {value.get('path')}")
         found |= used_actions(value, seen)
+    event = config.get("event")
+    # Triggers have an "event" too, but never without further fields of their own.
+    if event is not None and config.keys() <= EVENT_STEP_KEYS:
+        found.add(
+            tr("fires the event {name}", name=event)
+            if isinstance(event, str)
+            else tr("fires an event from an input (!input)")
+        )
     # A device action names no service; triggers and conditions look alike.
     if {"device_id", "domain", "type"} <= config.keys() and not (
         config.keys() & {"trigger", "platform", "condition"}

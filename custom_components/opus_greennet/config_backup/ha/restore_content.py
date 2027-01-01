@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from ..texts import tr
@@ -11,10 +11,11 @@ from .backup import (
     blueprint_file,
     embedded_pages,
     read_blueprint,
+    running_parts,
     same_yaml,
-    unread_tags,
     used_actions,
     valid_blueprint_path,
+    web_addresses,
     yaml_actions,
 )
 from .common import (
@@ -124,7 +125,9 @@ class ContentRestore(HelperRestore):
                     label=label,
                 )
             )
-            actions = used_actions(new_cfg)
+            actions = used_actions(new_cfg) | {
+                f"{label}: {line}" for line in web_addresses(running_parts(new_cfg))
+            }
             if kind == "scene":
                 actions |= {
                     tr("{entity_domain} (scene)", entity_domain=entity_domain(entity))
@@ -736,20 +739,23 @@ class ContentRestore(HelperRestore):
                 payload,
             )
 
-    def blueprint_actions(self, text: str) -> set[str]:
+    def blueprint_actions(self, text: str, label: str) -> set[str]:
         """Return what a blueprint runs, parsed where a YAML loader is at hand."""
         load = getattr(self.args, "load_yaml", None)
         if load is not None:
-            return used_actions(load(text))
+            config = load(text)
+            return used_actions(config) | {
+                f"{label}: {line}" for line in web_addresses(running_parts(config))
+            }
         return yaml_actions(text) | {
             tr("blueprint only searched roughly, please have a look")
         }
 
     def blueprint_tags(self, text: str) -> set[str]:
         """Return the tags of a blueprint that Home Assistant would follow."""
-        load = getattr(self.args, "load_yaml", None)
-        if load is not None:
-            return unread_tags(load(text))
+        find: Callable[[str], set[str]] | None = getattr(self.args, "yaml_tags", None)
+        if find is not None:
+            return find(text)
         return set(UNREAD_TAG_RE.findall(text))
 
     async def save_blueprint(
@@ -781,7 +787,10 @@ class ContentRestore(HelperRestore):
         failures = len(self.report.errors)
         await self.ws_change(kind, text, "blueprint/save", **payload)
         if len(self.report.errors) == failures:
-            self.report.actions |= {label, *self.blueprint_actions(payload["yaml"])}
+            self.report.actions |= {
+                label,
+                *self.blueprint_actions(payload["yaml"], label),
+            }
 
     async def update_blueprint(self, blueprint: dict[str, Any]) -> None:
         """Set an existing blueprint back to the saved content if it differs."""

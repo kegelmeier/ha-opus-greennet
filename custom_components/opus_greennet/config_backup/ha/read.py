@@ -428,9 +428,12 @@ class GatewayMatch:
 
 def unread_before(key: str, failed: Iterable[str]) -> bool:
     """Whether an item belongs to what ``build_backup`` could not read."""
-    return any(
-        key == what or key.startswith((f"{what}|", f"{what} ", f"{what}/"))
-        for what in failed
+    # The whole key, or what is in front of a separator. Looked up, as both the keys
+    # and what failed can be many.
+    what = failed if isinstance(failed, (set, frozenset)) else set(failed)
+    return bool(what) and (
+        key in what
+        or any(key[:end] in what for end, sign in enumerate(key) if sign in "| /")
     )
 
 

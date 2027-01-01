@@ -308,3 +308,28 @@ async def test_only_administrators_reach_the_backups(
             assert response.status == 401
     assert [b["id"] for b in manager.store.describe_all()] == [backup_id]
     assert manager.job is None
+
+
+async def test_a_user_who_is_no_administrator_any_more_gets_no_more_lines(
+    hass: HomeAssistant,
+    admin: User,  # noqa: F811
+    manager: BackupManager,
+    login: Login,
+) -> None:
+    async def work(say: Callable[[str], None]) -> dict[str, Any]:
+        say("one")
+        return {}
+
+    former = await hass.auth.async_create_user("Former", group_ids=["system-admin"])
+    browser = await login(former)
+    async with browser.connect() as call:
+        assert (await call("subscribe"))["type"] == "result"
+        assert (await call())["event"] is None
+        await hass.auth.async_update_user(former, group_ids=["system-users"])
+        manager._start("create", work)
+        await _finish(manager)
+        async with asyncio.timeout(1):
+            while manager._listeners:
+                await asyncio.sleep(0.01)
+        # Nothing was sent: the next message is the answer to this.
+        assert (await call("info"))["error"]["code"] == "unauthorized"

@@ -55,14 +55,14 @@ def test_a_file_with_an_extreme_date_does_not_cost_the_list(tmp_path: Path) -> N
     assert [backup["id"] for backup in files.describe_all()] == [good]
 
 
-def test_many_short_ids_do_not_blow_up_a_title(tmp_path: Path) -> None:
-    """What stands for one ID is not searched for the next one."""
+def test_what_is_no_gateway_id_leaves_a_title_alone(tmp_path: Path) -> None:
+    """Single letters would be hidden in every text of the backup."""
     files = BackupStore(tmp_path / "backups")
     title = "gateway-id"
     gateways = [{"title": title, "prefix": letter} for letter in title]
     files.import_file(json.dumps(MINIMAL | {"gateways": gateways}).encode())
     (backup,) = files.describe_all()
-    assert backup["gateways"] == ["<gateway-id>" * len(title)] * len(title)
+    assert backup["gateways"] == [title] * len(title)
 
 
 async def test_a_backup_with_half_an_emoji_can_be_opened(hass: HomeAssistant) -> None:
