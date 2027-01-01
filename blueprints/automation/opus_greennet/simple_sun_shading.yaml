@@ -501,6 +501,20 @@ actions:
         then:
           - stop: "Another run is active. Nothing to do here."
 
+  # ── 2b. Back after an outage: an active shading stays responsible ──────
+  # When the blind or a sensor becomes available again, the trigger fires a second
+  # time. Whoever opened the blind meanwhile must not see it close again.
+  - alias: "After an outage: another run is active"
+    if:
+      - condition: template
+        value_template: >-
+          {% set before = trigger.from_state | default(none) %}
+          {{ trigger.id == 'shade' and before is not none
+             and before.state in ['unavailable', 'unknown']
+             and state_attr(this.entity_id, 'current') | int(0) > 1 }}
+    then:
+      - stop: "Another run is active. Nothing to do here."
+
   # ── 3. Read the situation once ─────────────────────────────────────────
   - alias: "Read the situation once"
     variables:
@@ -634,12 +648,20 @@ actions:
 
   # ── 5. Close to the shading position ───────────────────────────────────
   # From here on this run owns the shading: it knows the start position.
+  # Without an answer the blind may move all the same. So the drive is watched in
+  # any case, and the command is never sent a second time.
+  - variables:
+      answered: false
   - alias: "Close the blind to the shading position"
-    action: cover.set_cover_position
-    target:
-      entity_id: !input cover
-    data:
-      position: "{{ shade | int }}"
+    continue_on_error: true
+    sequence:
+      - action: cover.set_cover_position
+        target:
+          entity_id: !input cover
+        data:
+          position: "{{ shade | int }}"
+      - variables:
+          answered: true
 
   # ── 6. Watch the drive: a door that opens, or a press ──────────────────
   - alias: "Watch the drive: wait for the target, an open door or a press"
@@ -681,6 +703,13 @@ actions:
         value_template: "{{ after.paused }}"
     then:
       - stop: "Paused today: manual operation detected during the drive. Nothing else is moved."
+
+  - alias: "No answer, and the blind is not at the shading position"
+    if:
+      - condition: template
+        value_template: "{{ not answered and not after.arrived }}"
+    then:
+      - stop: "The closing command failed, and the blind is not at the shading position. Nothing else is moved."
 
   # ── 7. Shading is active: wait until it ends ───────────────────────────
   # One round: wait for a reason to end, wait for the confirmation time, look
