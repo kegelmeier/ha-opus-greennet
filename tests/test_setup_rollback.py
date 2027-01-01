@@ -28,7 +28,7 @@ def _background_work(gateway: FakeGateway) -> list[str]:
 @pytest.mark.parametrize(
     "step",
     [
-        "_flag_missing_devices",
+        "async_update_long_entity_ids_issue",
     ],
 )
 async def test_the_next_setup_works_after_a_late_failure(

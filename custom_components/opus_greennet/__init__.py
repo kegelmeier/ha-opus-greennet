@@ -513,12 +513,12 @@ async def async_setup_entry(
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         async_setup_write_access_notice(hass, entry)
         _flag_missing_devices(hass, entry, coordinator)
+        async_update_long_entity_ids_issue(hass, entry)
     except BaseException:
         if entities:
             await _async_unload_entities(hass, entry)
         await coordinator.async_unload()
         raise
-    async_update_long_entity_ids_issue(hass, entry)
 
     _LOGGER.info("Opus GreenNet Bridge setup complete: %s", log_eurid(eag_id))
     return True

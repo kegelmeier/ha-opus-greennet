@@ -68,8 +68,8 @@ def _choices(form: Any) -> list[str]:
 
 async def _choose(hass: HomeAssistant, form: Any, entry: Any) -> Any:
     """Answer that the gateway of ``entry`` announced itself."""
-    return await hass.config_entries.flow.async_configure(
-        form["flow_id"], {"announced_gateway": entry.entry_id}
+    return await submit_connection(
+        hass, form["flow_id"], {"announced_gateway": entry.entry_id}
     )
 
 
@@ -396,7 +396,7 @@ async def test_an_unreachable_announced_address_is_offered_as_a_new_gateway(
         # Which gateway is there stays open, so it is asked again.
         assert result["step_id"] == "adopt_address"
         assert result["errors"] == {"base": "address_not_checked"}
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], NEW)
+        result = await submit_connection(hass, result["flow_id"], NEW)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
     assert entry.data["host"] == "localhost"
@@ -695,3 +695,28 @@ async def test_discovery_ignores_ipv6_announcements(hass: HomeAssistant) -> None
     result = await _discover(hass, "fe80::1")
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "not_ipv4_address"
+
+
+async def test_an_unclear_https_port_at_a_new_address_is_named(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """A firewall can drop the request: then trying again does not help."""
+    with patch.object(gateway, "host", "localhost"):
+        entry = await setup_bridge(hass, gateway)
+    await hass.config_entries.async_unload(entry.entry_id)
+    before = len(gateway.requests)
+    with (
+        patch(
+            f"{CONFIG_FLOW}.async_resolve_host",
+            AsyncMock(return_value=[ip_address("192.0.2.9")]),
+        ),
+        patch(
+            f"{CONFIG_FLOW}.async_detect_webui_2026",
+            AsyncMock(side_effect=OpusConnectionError("no answer")),
+        ),
+    ):
+        result = await _discover(hass, "127.0.0.1")
+        result = await _choose(hass, result, entry)
+    assert result["errors"] == {"base": "https_unclear"}
+    assert len(gateway.requests) == before
+    assert entry.data["host"] == "localhost"

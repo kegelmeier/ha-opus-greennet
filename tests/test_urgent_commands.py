@@ -14,6 +14,7 @@ from custom_components.opus_greennet.api import BlindMove
 from custom_components.opus_greennet.const import DOMAIN
 from custom_components.opus_greennet.coordinator import (
     blind_move,
+    command_replaces,
     command_urgency,
 )
 from tests.fake_gateway import EURID, FakeGateway, device_object
@@ -311,3 +312,45 @@ async def test_a_stop_given_after_an_outage_does_not_end_with_the_one_before(
     assert not isinstance(ended[2], BaseException)
     assert _sent(gateway)[1:] == [(BLINDS[0], STOP)]
     assert not coordinator._shared
+
+
+def _functions(**values: str) -> list[dict[str, str]]:
+    return [{"key": key, "value": value} for key, value in values.items()]
+
+
+@pytest.mark.parametrize(
+    ("newer", "older", "replaces"),
+    [
+        ({"switch": "off"}, {"switch": "on"}, True),
+        ({"switch": "on"}, {"switch": "off"}, True),
+        ({"switch": "on"}, {"dimValue": "40"}, False),
+        ({"switch": "off"}, {"dimValue": "40", "rampingMode": "1"}, True),
+        ({"dimValue": "40"}, {"switch": "on"}, True),
+        # Only by one that sets the same; the slats would stay as they are.
+        ({"position": "0"}, {"position": "100", "angle": "50"}, False),
+        ({"position": "0"}, {"position": "100"}, True),
+        ({"position": "30", "angle": "0"}, {"position": "100", "angle": "50"}, True),
+        # Opening a blind is never dropped.
+        ({"position": "100"}, {"position": "0"}, False),
+        ({"position": "0"}, {"angle": "50"}, False),
+        ({"angle": "0"}, {"angle": "50"}, True),
+        ({"angle": "0"}, {"position": "50"}, False),
+        ({"stop": "true"}, {"position": "50", "angle": "0"}, True),
+        ({"stop": "true"}, {"lockingMode": "block"}, False),
+        ({"position": "0"}, {"stop": "true"}, False),
+        ({"position": "0"}, {"lockingMode": "unblock"}, False),
+        ({"lockingMode": "block"}, {"lockingMode": "unblock"}, False),
+        ({"unlock": "allowed"}, {"unlock": "notAllowed"}, False),
+        ({"temperatureSetpoint": "21"}, {"temperatureSetpoint": "17"}, True),
+        ({"temperatureSetpoint": "21"}, {"heaterMode": "off"}, False),
+        ({"heaterMode": "off"}, {"heaterMode": "heating"}, True),
+    ],
+)
+def test_what_a_newer_command_replaces(
+    newer: dict[str, str], older: dict[str, str], replaces: bool
+) -> None:
+    channel = {"channel": "1"}
+    assert (
+        command_replaces(_functions(**channel, **newer), _functions(**channel, **older))
+        is replaces
+    )

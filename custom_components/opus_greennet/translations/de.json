@@ -114,6 +114,7 @@
       "unsupported_gateway": "Das Gerät unter dieser Adresse hat nicht wie ein OPUS-Gateway geantwortet.",
       "setup_required": "Auf dem Gateway ist noch kein Benutzer eingerichtet. Richte ihn zuerst im WebUI des Gateways ein und versuche es dann erneut.",
       "address_not_checked": "Die Adresse konnte nicht geprüft werden, deshalb wurde nichts geändert. Versuche es noch einmal oder richte es als neues Gateway ein.",
+      "webui_2026_there": "Das Gateway unter dieser Adresse hat die WebUI 2026 und braucht eine andere Anmeldung. Das gespeicherte Passwort wurde nicht gesendet. Richte es als neues Gateway mit dem Benutzer seiner Weboberfläche ein: Deine Geräte und Entitäten bleiben erhalten.",
       "another_gateway": "Das gewählte Gateway ist nicht unter dieser Adresse, oder sein Passwort wurde geändert. Es wurde nichts geändert. Wähle noch einmal oder richte es als neues Gateway ein.",
       "wrong_gateway": "Diese Adresse gehört zu einem anderen Gateway als {eag_id}.",
       "unknown": "Unerwarteter Fehler",

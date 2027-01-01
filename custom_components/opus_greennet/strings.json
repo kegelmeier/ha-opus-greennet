@@ -114,6 +114,7 @@
       "unsupported_gateway": "The device at this address did not answer like an OPUS gateway.",
       "setup_required": "The gateway has no user yet. Set up the user in the gateway's WebUI first, then try again.",
       "address_not_checked": "The address could not be checked, so nothing was changed. Try again, or set it up as a new gateway.",
+      "webui_2026_there": "The gateway at this address has WebUI 2026 and needs another login. The stored password was not sent. Set it up as a new gateway with the user of its web interface: your devices and entities are kept.",
       "another_gateway": "The gateway you chose is not at this address, or its password was changed. Nothing was changed. Choose again, or set it up as a new gateway.",
       "wrong_gateway": "This address belongs to a different gateway than {eag_id}.",
       "unknown": "Unexpected error",

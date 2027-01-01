@@ -977,3 +977,65 @@ def test_a_dashboard_names_where_its_pictures_come_from() -> None:
             f"{site}/f.svg",
         )
     }
+
+
+def test_a_dashboard_names_texts_with_a_template() -> None:
+    """Nobody knows before it is shown which pictures such a text loads."""
+    note = (
+        "enthält einen Text, der erst beim Anzeigen entsteht und Bilder von Adressen "
+        "laden kann, die hier nicht stehen"
+    )
+
+    def pages(content: str) -> set[str]:
+        return embedded_pages({"cards": [{"type": "markdown", "content": content}]})
+
+    assert pages("Hall {no template}") == set()
+    for content in (
+        "![]({{ 'htt' ~ 'ps:/' ~ '/example.invalid/?' ~ states('person.a') }})",
+        "{% set a = 1 %}",
+        "ht{# #}tps://example.invalid",
+    ):
+        assert pages(content) == {note}
+    assert pages("https://example.invalid/?a={{ states('person.a') }}&b=1") == {
+        note,
+        "enthält in einem Text die Adresse "
+        "https://example.invalid/?a={{ states('person.a') }}&b=1",
+    }
+    # A browser leaves out tabs and line breaks.
+    for content in ('<img src="ht\ntps:&#9;//example.invalid">', "/\n/example.invalid"):
+        (line,) = pages(content)
+        assert line.endswith("//example.invalid")
+
+
+def test_a_dashboard_names_the_web_addresses_in_its_texts() -> None:
+    """A link looks like any other text, and a picture is fetched at once."""
+    text = """[Manual](https://example.invalid/a) and ![Plan](//example.invalid/b.png)
+        <a href="HTTP://example.invalid/c">c</a>, https://example.invalid/d. End
+        www.example.invalid/e &#104;ttps://example.invalid/f
+        <img src="/\\example.invalid/g.png"> **www.example.invalid/h**
+        |www.example.invalid/i|
+        _https://example.invalid/j_ [Home](/lovelace/0) and/or 1 // 2"""
+    config = {
+        "views": [
+            {"cards": [{"type": "markdown", "content": text}]},
+            # Not shown as a text with links.
+            {"cards": [{"type": "button", "content": "https://example.invalid/z"}]},
+            {"cards": [{"type": "markdown", "content": None}]},
+        ]
+    }
+
+    assert embedded_pages(config) == {
+        f"enthält in einem Text die Adresse {address}"
+        for address in (
+            "https://example.invalid/a",
+            "//example.invalid/b.png",
+            "HTTP://example.invalid/c",
+            "https://example.invalid/d",
+            "www.example.invalid/e",
+            "https://example.invalid/f",
+            "/\\example.invalid/g.png",
+            "www.example.invalid/h",
+            "www.example.invalid/i",
+            "https://example.invalid/j",
+        )
+    }

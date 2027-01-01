@@ -574,7 +574,7 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
                 # A WebUI 2026 entry is pinned to its certificate: a device
                 # that cannot present it fails the TLS handshake before any
                 # credential is sent, so its address is updated directly.
-                if await self._async_adopt_address(entry.entry_id, host):
+                if await self._async_adopt_address(entry.entry_id, host, {}):
                     return self.async_abort(reason="already_configured")
             else:
                 # An entry of the earlier generation would send its password
@@ -664,7 +664,7 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         ]
 
     async def _async_adopt_address(
-        self, entry_id: str, host: str, errors: dict[str, str] | None = None
+        self, entry_id: str, host: str, errors: dict[str, str]
     ) -> bool:
         """Point a configured entry to ``host`` if its gateway answers there.
 
@@ -695,18 +695,19 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
                     self.hass, host, connection[CONF_PORT], strict=True
                 )
             except OpusConnectionError:
+                errors["base"] = "https_unclear"
                 return False
             if endpoint is not None:
-                # Updated meanwhile: it needs another login, and is offered as a
-                # new one.
+                # Updated meanwhile: it needs another login, and the stored one
+                # would go there unencrypted.
+                errors["base"] = "webui_2026_there"
                 return False
         try:
             found = await async_read_gateway_id(self.hass, connection)
         except OpusAuthError:
             return False
         except OpusApiError:
-            if errors is not None:
-                errors["base"] = "address_not_checked"
+            errors["base"] = "address_not_checked"
             return False
         if found != eag_id:
             return False
