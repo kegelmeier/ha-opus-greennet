@@ -554,3 +554,29 @@ async def test_discovery_ignores_ipv6_announcements(hass: HomeAssistant) -> None
     result = await _discover(hass, "fe80::1")
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "not_ipv4_address"
+
+
+async def test_an_unclear_https_port_at_a_new_address_sends_no_password(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """It stays open whether the gateway there needs another login."""
+    with patch.object(gateway, "host", "localhost"):
+        entry = await setup_bridge(hass, gateway)
+    await hass.config_entries.async_unload(entry.entry_id)
+    before = len(gateway.requests)
+    with (
+        patch(
+            f"{CONFIG_FLOW}.async_resolve_host",
+            AsyncMock(return_value=[ip_address("192.0.2.9")]),
+        ),
+        patch(
+            f"{CONFIG_FLOW}.async_detect_webui_2026",
+            AsyncMock(side_effect=OpusConnectionError("no answer")),
+        ),
+    ):
+        result = await _discover(hass, "127.0.0.1")
+        assert result["step_id"] == "adopt_address"
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "user"
+    assert len(gateway.requests) == before
+    assert entry.data["host"] == "localhost"
