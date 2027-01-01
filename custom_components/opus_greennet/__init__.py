@@ -38,7 +38,6 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service import async_register_admin_service
-from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
 from .api import (
@@ -89,6 +88,7 @@ from .entity import (
 )
 from .protocol import firmware_major_version
 from .repairs import async_offer_gateway_removal
+from .stores import Store
 from .travel_time import async_store_travel_times, local_travel_times
 from .wire import json_body_problem
 from .write_access import async_setup_write_access_notice, setting_writes_allowed

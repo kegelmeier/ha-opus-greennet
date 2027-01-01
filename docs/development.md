@@ -20,6 +20,7 @@ custom_components/opus_greennet/
 ├── const.py              # Constants and EEP mappings
 ├── readings.py           # Read-only readings of profiles without a dedicated model (from the gateway catalog)
 ├── wire.py               # Typed JSON boundary helpers
+├── stores.py             # Store for every file in .storage: a failed save is logged, also since Home Assistant 2027.1
 ├── config_backup/        # Backup page in the sidebar (see docs/backup-page.md)
 │                         # English texts are in the code, German ones in german.py and at the top of the panel's JS file
 │                         # ha/ holds the parts of ha_engine.py

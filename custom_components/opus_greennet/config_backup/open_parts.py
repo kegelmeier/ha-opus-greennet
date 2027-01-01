@@ -13,9 +13,9 @@ from collections.abc import Iterable, Mapping
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.storage import Store
 
 from ..const import DOMAIN
+from ..stores import Store
 from .gateway_restore import DevicePlan, part_of
 
 _LOGGER = logging.getLogger(__name__)
