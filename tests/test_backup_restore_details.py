@@ -305,8 +305,8 @@ async def test_what_cannot_be_saved_is_named(home: _Home) -> None:
     assert "input_boolean.holiday is defined in YAML" in warnings[1]
 
     file = Path(home.hass.config.path("automations.yaml"))
-    secret = "\n- id: '99'\n  alias: x\n  triggers: []\n  actions: !secret foo\n"
-    file.write_text(file.read_text() + secret)
+    unreadable = "\n- id: '99'\n  alias: x\n  triggers: []\n  actions: !secret foo\n"
+    file.write_text(file.read_text() + unreadable)
     _, warnings = await _backup(home)
     assert "could not read them (HTTP 500)" in warnings[0]
     assert "automation.evening" in warnings[0]
