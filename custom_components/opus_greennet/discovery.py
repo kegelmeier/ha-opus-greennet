@@ -21,10 +21,21 @@ from typing import Any, Final
 
 from homeassistant.components import network
 from homeassistant.components import zeroconf as ha_zeroconf
-from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PASSWORD,
+    CONF_PORT,
+    CONF_USERNAME,
+    EVENT_HOMEASSISTANT_CLOSE,
+)
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers.aiohttp_client import (
+    SERVER_SOFTWARE,
+    async_get_clientsession,
+)
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.util.hass_dict import HassKey
+from yarl import URL
 from zeroconf import IPVersion, ServiceStateChange, Zeroconf
 from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo
 
@@ -32,11 +43,13 @@ from .api import (
     GENERATION_LEGACY,
     GENERATION_WEBUI_2026,
     GatewayLoginState,
+    GatewaySession,
     OpusConnectionError,
     OpusGatewayClient,
     OpusResponseError,
     async_probe_webui_2026_status,
     async_read_certificate_fingerprint,
+    create_checked_session,
 )
 from .const import (
     CONF_CERTIFICATE_FINGERPRINT,
@@ -50,10 +63,16 @@ from .wire import as_object
 
 _LOGGER = logging.getLogger(__name__)
 
+# Sent with the host name and whether one of its addresses is not local, each
+# time a connection to a gateway without TLS resolves it.
+SIGNAL_HOST_RESOLVED: Final = "opus_greennet_host_resolved"
+
 ZEROCONF_TYPE: Final = "_enocean._tcp.local."
 # Time to collect announcements; answers from the shared cache arrive at once.
 BROWSE_SECONDS: Final = 3.0
 RESOLVE_TIMEOUT_MS: Final = 3000
+# Any device can announce as many names as it likes. More are not asked for.
+MAX_ANNOUNCED: Final = 64
 
 # The EAG identifier is the gateway's EURID: eight hexadecimal characters.
 EAG_ID_PATTERN = re.compile(r"[0-9A-Fa-f]{8}")
@@ -92,6 +111,15 @@ def parse_host_literal(host: str) -> IPAddress | None:
         return ipaddress.ip_address(literal)
     except ValueError:
         return None
+
+
+def connected_name(host: str) -> str:
+    """Return a host name as a connection resolves it: in its IDNA form."""
+    try:
+        return URL.build(scheme="http", host=host.strip()).raw_host or ""
+    except ValueError:
+        # Nothing is ever connected with it.
+        return ""
 
 
 def is_local_address(
@@ -158,6 +186,40 @@ async def async_resolve_host(hass: HomeAssistant, host: str) -> list[IPAddress]:
         return []
 
 
+_BASIC_SESSION = HassKey[GatewaySession]("opus_greennet_basic_session")
+
+
+@callback
+def async_get_basic_session(hass: HomeAssistant) -> GatewaySession:
+    """Return the session for gateways without TLS, shared by all entries.
+
+    It connects a host name only to addresses in the local network, also when
+    the name leads elsewhere long after the setup.
+    """
+    session = hass.data.get(_BASIC_SESSION)
+    if session is not None:
+        return session
+
+    async def _local_addresses(host: str) -> list[str]:
+        addresses = await async_resolve_host(hass, host)
+        networks = await async_local_networks(hass)
+        local = [str(found) for found in addresses if is_local_address(found, networks)]
+        if addresses:
+            async_dispatcher_send(
+                hass, SIGNAL_HOST_RESOLVED, host, len(local) < len(addresses)
+            )
+        return local
+
+    session = create_checked_session(_local_addresses, SERVER_SOFTWARE)
+    hass.data[_BASIC_SESSION] = session
+
+    async def _async_close(_event: Event) -> None:
+        await session.close()
+
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_CLOSE, _async_close)
+    return session
+
+
 async def async_reverse_lookup(address: IPAddress) -> str | None:
     """Return the host name of ``address``, or None when there is none.
 
@@ -219,7 +281,9 @@ async def async_read_gateway_id(hass: HomeAssistant, data: Mapping[str, Any]) ->
     """
     generation = data.get(CONF_GENERATION, GENERATION_LEGACY)
     client = OpusGatewayClient(
-        async_get_clientsession(hass),
+        async_get_basic_session(hass)
+        if generation == GENERATION_LEGACY
+        else async_get_clientsession(hass),
         data[CONF_HOST].strip(),
         data[CONF_PORT],
         data[CONF_USERNAME],
@@ -261,7 +325,12 @@ async def async_detect_webui_2026(
     chosen", so the HTTPS port 443 is tried; any other port is tried as
     entered. No credentials are sent.
 
-    With ``strict``, an answer that does not settle the question raises
+    With ``strict``, the HTTPS port is asked besides any other port as well: a
+    gateway that was updated answers there, while its old port still speaks plain
+    HTTP. Behind a port forward something else may be there, so only an answer as
+    WebUI 2026 counts on it.
+
+    An answer on the entered port that does not settle the question then raises
     ``OpusConnectionError`` instead of returning None: a timeout or a lost
     connection, or a WebUI 2026 answer whose certificate cannot be read. A
     caller that would otherwise send credentials over plain HTTP uses it, so
@@ -272,6 +341,9 @@ async def async_detect_webui_2026(
     status = await async_probe_webui_2026_status(session, host, tls_port)
     if status is None and strict:
         raise OpusConnectionError(f"No clear answer from {host} on port {tls_port}")
+    if not status and strict and tls_port != WEBUI_2026_PORT:
+        tls_port = WEBUI_2026_PORT
+        status = await async_probe_webui_2026_status(session, host, tls_port)
     if not status:
         return None
     try:
@@ -311,7 +383,10 @@ async def async_browse_gateway_hosts(hass: HomeAssistant) -> list[str]:
         name: str,
         state_change: ServiceStateChange,
     ) -> None:
-        if state_change is not ServiceStateChange.Removed:
+        if (
+            state_change is not ServiceStateChange.Removed
+            and len(names) < MAX_ANNOUNCED
+        ):
             names.add(name)
 
     browser = AsyncServiceBrowser(
@@ -322,13 +397,17 @@ async def async_browse_gateway_hosts(hass: HomeAssistant) -> list[str]:
     finally:
         await browser.async_cancel()
 
-    networks = await async_local_networks(hass)
-    hosts: list[str] = []
-    for name in sorted(names):
+    async def _addresses(name: str) -> list[str]:
         info = AsyncServiceInfo(ZEROCONF_TYPE, name)
         if not await info.async_request(aiozc.zeroconf, RESOLVE_TIMEOUT_MS):
-            continue
-        for address in info.parsed_addresses(IPVersion.V4Only):
+            return []
+        return info.parsed_addresses(IPVersion.V4Only)
+
+    networks = await async_local_networks(hass)
+    hosts: list[str] = []
+    # All at once: names that nobody answers for must not add up.
+    for addresses in await asyncio.gather(*map(_addresses, sorted(names))):
+        for address in addresses:
             # Credentials are tried against announced addresses: a forged
             # announcement of a public address must not receive them.
             if not is_local_address(ipaddress.ip_address(address), networks):

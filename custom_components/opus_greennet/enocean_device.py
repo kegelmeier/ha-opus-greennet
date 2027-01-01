@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from math import isfinite
+from time import monotonic
 from types import MappingProxyType
 from typing import ClassVar, Final
 
@@ -210,6 +211,8 @@ class EnOceanChannel:
     # Answer the gateway gives the handle's next unlock request (its stored
     # target state): True = allowed (green), False = not allowed (red).
     unlock_allowed: bool | None = None
+    # When that answer was reported or set last, on the monotonic clock.
+    unlock_allowed_at: float = field(default=0.0, repr=False, compare=False)
     mechanics_fault: bool | None = None
     # Climate fields
     temperature: float | None = None
@@ -241,6 +244,11 @@ class EnOceanChannel:
     # emitted by the event entity. Reset on every update_from_telegram call.
     last_button: str | None = None
     last_button_action: str | None = None
+
+    def set_unlock_allowed(self, allowed: bool | None) -> None:
+        """Set the answer stored for a handle, and note when."""
+        self.unlock_allowed = allowed
+        self.unlock_allowed_at = monotonic()
 
 
 @dataclass(frozen=True, eq=False)
@@ -993,15 +1001,6 @@ class EnOceanDevice:
         channel.locking_mode = locking_mode
         return True
 
-    def apply_unlock_permission_estimate(
-        self, snapshot: ChannelStateSnapshot, allowed: bool
-    ) -> bool:
-        """Assume an accepted unlock answer; return whether it applied."""
-        if (channel := self._estimate_channel(snapshot)) is None:
-            return False
-        channel.unlock_allowed = allowed
-        return True
-
     def apply_cover_tilt_estimate(
         self, snapshot: ChannelStateSnapshot, angle: int
     ) -> bool:
@@ -1431,7 +1430,7 @@ class EnOceanDevice:
                 # "allowed"/"notAllowed" is the answer to the handle (a "to"
                 # telegram or the gateway's target state), not a request.
                 if value in (UNLOCK_ALLOWED, UNLOCK_NOT_ALLOWED):
-                    channel.unlock_allowed = value == UNLOCK_ALLOWED
+                    channel.set_unlock_allowed(value == UNLOCK_ALLOWED)
                 else:
                     channel.unlock_request = self._parse_detector_boolean(
                         value, "requested", "notRequested"

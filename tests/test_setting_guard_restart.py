@@ -13,14 +13,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from pathlib import Path
 from time import monotonic, time
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import storage
+from homeassistant.util.file import WriteError
 
 from custom_components.opus_greennet import (
+    _former_setting_guard_store,
     _setting_guard_store,
     async_remove_entry,
 )
@@ -35,7 +39,9 @@ from custom_components.opus_greennet.coordinator import (
     SettingGuard,
 )
 from custom_components.opus_greennet.enocean_device import EnOceanDevice
+from custom_components.opus_greennet.stores import async_take_over_file
 from tests.fake_gateway import device_object
+from tests.ha_helpers import setup_bridge
 from tests.test_coordinator_commands import (
     connected_coordinator as connected_coordinator,
 )
@@ -428,9 +434,11 @@ async def test_without_a_store_nothing_is_saved_or_failing(
 
 
 async def test_removing_the_entry_removes_the_saved_protection(hass) -> None:
-    store = _setting_guard_store(hass, EAG_ID)
-    assert store.key == f"{SETTING_GUARD_STORE_KEY}.{EAG_ID}"
+    store = _setting_guard_store(hass, "entry-1")
+    assert store.key == f"{SETTING_GUARD_STORE_KEY}.entry-1"
     await store.async_save({"guards": {}})
+    former = _former_setting_guard_store(hass, EAG_ID)
+    await former.async_save({"guards": {}})
     entry = MagicMock(entry_id="entry-1", data={CONF_EAG_ID: EAG_ID})
 
     await async_remove_entry(hass, entry)
@@ -491,3 +499,99 @@ async def test_the_saved_file_keeps_its_format(
         ("off",),
         0.3,
     )
+
+
+GUARDS = {
+    "guards": {"DEV1": {KEY: {"stale": [12.0], "written": 29.0, "written_at": 1.0}}}
+}
+
+
+async def test_the_file_is_no_longer_named_by_the_gateway_id(
+    hass, gateway, caplog
+) -> None:
+    """Home Assistant writes the name of a file to its log when a save fails."""
+    entry = await setup_bridge(hass, gateway)
+    entry.runtime_data.coordinator._guard_changed = True
+
+    with patch.object(storage.Store, "_async_write_data", side_effect=WriteError("x")):
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+    assert "Error writing config for opus_greennet.setting_guards." in caplog.text
+    assert gateway.eurid not in caplog.text
+
+
+async def test_background_work_is_not_named_by_the_gateway_id(hass, gateway) -> None:
+    await setup_bridge(hass, gateway)
+    assert not [
+        name
+        for task in asyncio.all_tasks()
+        if gateway.eurid in (name := task.get_name())
+    ]
+
+
+async def test_the_data_of_the_former_file_is_taken_over(hass) -> None:
+    former = _former_setting_guard_store(hass, EAG_ID)
+    await former.async_save(GUARDS)
+    store = _setting_guard_store(hass, "entry-1")
+
+    await async_take_over_file(hass, former, store)
+    await async_take_over_file(hass, former, store)
+
+    assert await _setting_guard_store(hass, "entry-1").async_load() == GUARDS
+    assert not Path(former.path).exists()
+
+
+async def test_the_former_file_stays_until_the_new_one_is_written(hass) -> None:
+    former = _former_setting_guard_store(hass, EAG_ID)
+    await former.async_save(GUARDS)
+
+    with patch.object(storage.Store, "_async_write_data", side_effect=WriteError("x")):
+        await async_take_over_file(hass, former, _setting_guard_store(hass, "entry-1"))
+    assert Path(former.path).exists()
+
+    store = _setting_guard_store(hass, "entry-1")
+    await async_take_over_file(hass, former, store)
+    assert await store.async_load() == GUARDS
+
+
+@pytest.mark.parametrize(("former_is_newer", "kept"), [(True, 1), (False, 2)])
+async def test_the_newer_of_both_files_counts(hass, former_is_newer, kept) -> None:
+    """After a downgrade the former name can be the newer one."""
+    former = _former_setting_guard_store(hass, EAG_ID)
+    store = _setting_guard_store(hass, "entry-1")
+    await former.async_save({"guards": {"n": 1}})  # type: ignore[typeddict-item]
+    await store.async_save({"guards": {"n": 2}})  # type: ignore[typeddict-item]
+    os.utime(former.path, (100, 100))
+    os.utime(store.path, (50, 50) if former_is_newer else (200, 200))
+
+    await async_take_over_file(hass, former, store)
+
+    saved = json.loads(Path(store.path).read_text())
+    assert saved["data"] == {"guards": {"n": kept}}
+    assert not Path(former.path).exists()
+
+
+@pytest.mark.parametrize("text", ["{", "[1]", "{}"])
+async def test_a_damaged_former_file_is_dropped_without_its_name(
+    hass, caplog, text
+) -> None:
+    former = _former_setting_guard_store(hass, EAG_ID)
+    await former.async_save(GUARDS)
+    Path(former.path).write_text(text)
+
+    await async_take_over_file(hass, former, _setting_guard_store(hass, "entry-1"))
+
+    assert not Path(former.path).exists()
+    assert EAG_ID not in caplog.text
+
+
+async def test_a_file_that_cannot_be_read_stays(hass, caplog) -> None:
+    former = _former_setting_guard_store(hass, EAG_ID)
+    await former.async_save(GUARDS)
+
+    with patch.object(Path, "read_bytes", side_effect=OSError(5, "I/O", former.path)):
+        await async_take_over_file(hass, former, _setting_guard_store(hass, "entry-1"))
+
+    assert Path(former.path).exists()
+    assert "A file could not be renamed: OSError" in caplog.text
+    assert EAG_ID not in caplog.text

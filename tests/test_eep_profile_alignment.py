@@ -8,6 +8,7 @@ event entities, and the new diagnostic sensors.
 
 from __future__ import annotations
 
+import asyncio
 from time import monotonic as monotonic_now
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -612,6 +613,41 @@ async def test_profiles_are_read_once_per_eep_combination() -> None:
     assert coord.devices["A"].channel_count == 2
     assert coord.devices["BROKEN"].profile is None
     assert coord.profiles[("D2-01-12",)] is None
+
+
+async def test_profiles_that_take_too_long_do_not_hold_up_setup(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A gateway can name any number of EEPs, and each request can take seconds."""
+    coord = OpusGreenNetCoordinator(MagicMock(), MagicMock(), EAG_ID)
+    asked: list[str] = []
+
+    async def answer(path: str, **_: object) -> dict:
+        asked.append(path)
+        if len(asked) > 1:
+            await asyncio.sleep(0.05)
+        return {"profile": TWO_CHANNEL_SWITCH_PROFILE}
+
+    coord.client.async_get = AsyncMock(side_effect=answer)
+    with (
+        patch(f"{MODULE}.async_dispatcher_send"),
+        patch(
+            "custom_components.opus_greennet.coordinator.PROFILES_TIMEOUT",
+            0.08,
+            create=True,
+        ),
+    ):
+        for number in range(40):
+            coord._apply_device_object(  # noqa: SLF001
+                _listed(f"DEV{number}", f"D2-01-{number:02X}"), authoritative=True
+            )
+        await coord._async_load_profiles()  # noqa: SLF001
+    assert len(asked) < 10
+    assert "did not send all device profiles" in caplog.text
+    assert EAG_ID not in caplog.text
+    # What was read counts; the EEP tables decide for the others.
+    assert coord.devices["DEV0"].profile is not None
+    assert coord.devices["DEV39"].profile is None
 
 
 async def test_profile_assigned_when_a_device_gains_known_eeps() -> None:

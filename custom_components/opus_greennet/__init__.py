@@ -24,6 +24,7 @@ from homeassistant.core import (
     ServiceCall,
     ServiceResponse,
     SupportsResponse,
+    callback,
 )
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
@@ -37,6 +38,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
@@ -73,12 +75,15 @@ from .coordinator import (
     mask_gateway_identifiers,
 )
 from .discovery import (
+    SIGNAL_HOST_RESOLVED,
     async_detect_webui_2026,
+    async_get_basic_session,
     async_local_networks,
-    async_locate_gateway,
     async_resolve_host,
+    connected_name,
     gateway_login_state,
     is_local_address,
+    parse_host_literal,
 )
 from .enocean_device import EnOceanDevice
 from .entity import (
@@ -88,8 +93,8 @@ from .entity import (
 )
 from .protocol import firmware_major_version
 from .repairs import async_offer_gateway_removal
+from .stores import async_take_over_file
 from .travel_time import async_store_travel_times, local_travel_times
-from .wire import json_body_problem
 from .write_access import async_setup_write_access_notice, setting_writes_allowed
 
 _LOGGER = logging.getLogger(__name__)
@@ -288,30 +293,6 @@ async def _async_require_control(
         )
 
 
-async def _async_locate_legacy_gateway(
-    hass: HomeAssistant, entry: OpusGreenNetConfigEntry
-) -> None:
-    """Store the address of a former MQTT entry's gateway if it can be found.
-
-    Only the address is stored, no credentials: the reauthentication form
-    shows it and asks for the password, so nothing is sent to an announced
-    address the user has not confirmed.
-    """
-    eag_id = entry.data[CONF_EAG_ID]
-    host = await async_locate_gateway(hass, eag_id)
-    if host is None:
-        _LOGGER.info(
-            "OPUS gateway %s was not found in the local network", log_eurid(eag_id)
-        )
-        return
-    _LOGGER.info(
-        "OPUS gateway %s probably found in the local network; the address "
-        "has to be confirmed",
-        log_eurid(eag_id),
-    )
-    hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_HOST: host})
-
-
 async def async_migrate_entry(
     hass: HomeAssistant, entry: OpusGreenNetConfigEntry
 ) -> bool:
@@ -337,12 +318,10 @@ async def async_setup_entry(
 ) -> bool:
     """Set up Opus GreenNet Bridge from a config entry."""
     eag_id = entry.data[CONF_EAG_ID]
-    if CONF_HOST not in entry.data:
-        # Entries created for the former MQTT transport only know the EAG
-        # identifier. Look for the gateway in the local network first; the
-        # reauthentication flow asks for the address only if it is not found.
-        await _async_locate_legacy_gateway(hass, entry)
     if CONF_HOST not in entry.data or CONF_PASSWORD not in entry.data:
+        # Entries created for the former MQTT transport only know the EAG
+        # identifier. The reauthentication looks for the gateway in the local
+        # network and asks for the rest.
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key="gateway_address_required"
         )
@@ -354,7 +333,7 @@ async def async_setup_entry(
         # A host name is judged like the config flow judges it: by every
         # address it resolves to now. A name that does not resolve (or not in
         # time, RESOLVE_HOST_SECONDS) raises no notice; the connection then
-        # fails on its own.
+        # fails on its own. Each later connection resolves and judges it again.
         addresses = await async_resolve_host(hass, entry.data[CONF_HOST])
         if addresses:
             networks = await async_local_networks(hass)
@@ -367,15 +346,28 @@ async def async_setup_entry(
         # its gateway cannot be reached yet.
         async_set_legacy_port_sunset_issue(hass, entry.entry_id, active=False)
     if non_local:
-        # Existing entries keep working. The gateway speaks unencrypted HTTP,
-        # so credentials sent to a non-local address can be read on the way.
+        # An existing entry with an IP address keeps working. The gateway speaks
+        # unencrypted HTTP, so credentials sent to it can be read on the way. A
+        # host name is connected only to those of its addresses that are local.
         _LOGGER.warning(
             "The configured OPUS gateway address is not in a local network; "
             "the gateway has no TLS. Use a VPN or a private address instead"
         )
     if generation == GENERATION_LEGACY:
+        if parse_host_literal(entry.data[CONF_HOST]) is None:
+
+            @callback
+            def _host_resolved(host: str, non_local: bool) -> None:
+                if connected_name(host) == connected_name(entry.data[CONF_HOST]):
+                    async_set_non_local_address_issue(
+                        hass, entry.entry_id, non_local=non_local
+                    )
+
+            entry.async_on_unload(
+                async_dispatcher_connect(hass, SIGNAL_HOST_RESOLVED, _host_resolved)
+            )
         client = OpusGatewayClient(
-            async_get_clientsession(hass),
+            async_get_basic_session(hass),
             entry.data[CONF_HOST],
             entry.data.get(CONF_PORT, DEFAULT_PORT),
             entry.data.get(CONF_USERNAME, DEFAULT_USERNAME),
@@ -431,9 +423,11 @@ async def async_setup_entry(
     )
 
     try:
-        await coordinator.async_restore_setting_guards(
-            _setting_guard_store(hass, eag_id)
+        guard_store = _setting_guard_store(hass, entry.entry_id)
+        await async_take_over_file(
+            hass, _former_setting_guard_store(hass, eag_id), guard_store
         )
+        await coordinator.async_restore_setting_guards(guard_store)
         await coordinator.async_setup()
     except OpusAuthError as err:
         await coordinator.async_unload()
@@ -487,6 +481,7 @@ async def async_setup_entry(
         await coordinator.async_unload()
         raise
 
+    entities = False
     try:
         version = coordinator.gateway_info.get("version")
         if generation == GENERATION_LEGACY:
@@ -513,15 +508,30 @@ async def async_setup_entry(
             gateway_device_id=gateway_device.id,
         )
         _remove_daily_read_entities(hass, eag_id)
+        entities = True
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         async_setup_write_access_notice(hass, entry)
         _flag_missing_devices(hass, entry, coordinator)
     except BaseException:
+        if entities:
+            await _async_unload_entities(hass, entry)
         await coordinator.async_unload()
         raise
 
     _LOGGER.info("Opus GreenNet Bridge setup complete: %s", log_eurid(eag_id))
     return True
+
+
+async def _async_unload_entities(
+    hass: HomeAssistant, entry: OpusGreenNetConfigEntry
+) -> None:
+    """Unload what a failed setup already added; else no later setup can add it."""
+    for platform in PLATFORMS:
+        try:
+            await hass.config_entries.async_forward_entry_unload(entry, platform)
+        except ValueError:
+            # This one had not been set up yet.
+            continue
 
 
 # Entities of the daily settings read of v1.2.0b1, which was removed again.
@@ -565,12 +575,22 @@ def _flag_missing_devices(
 
 
 def _setting_guard_store(
+    hass: HomeAssistant, entry_id: str
+) -> Store[StoredSettingGuards]:
+    """Return where the protection of confirmed settings of an entry is saved.
+
+    Home Assistant names the file in its log when it cannot be written.
+    """
+    return Store(
+        hass, SETTING_GUARD_STORE_VERSION, f"{SETTING_GUARD_STORE_KEY}.{entry_id}"
+    )
+
+
+def _former_setting_guard_store(
     hass: HomeAssistant, eag_id: str
 ) -> Store[StoredSettingGuards]:
-    """Return where the protection of confirmed settings of a gateway is saved."""
-    return Store(
-        hass, SETTING_GUARD_STORE_VERSION, f"{SETTING_GUARD_STORE_KEY}.{eag_id}"
-    )
+    """Return where it was saved before: named by the EURID."""
+    return _setting_guard_store(hass, eag_id)
 
 
 async def async_unload_entry(
@@ -589,8 +609,9 @@ async def async_remove_entry(
 ) -> None:
     """Remove repair issues and the saved bookkeeping of the removed entry."""
     async_delete_config_entry_issues(hass, entry.entry_id)
+    await _setting_guard_store(hass, entry.entry_id).async_remove()
     if eag_id := entry.data.get(CONF_EAG_ID):
-        await _setting_guard_store(hass, eag_id).async_remove()
+        await _former_setting_guard_store(hass, eag_id).async_remove()
 
 
 async def async_remove_config_entry_device(
@@ -653,17 +674,12 @@ def _register_services(hass: HomeAssistant) -> None:
         device_id = call.data[ATTR_DEVICE_ID]
         _validate_service_device(coordinator, device_id)
         configuration = call.data[ATTR_CONFIGURATION]
-        # Radio write: refuse a body that cannot be encoded as JSON before it
-        # is queued or sent.
-        if (problem := json_body_problem(configuration)) is not None:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="invalid_configuration",
-                translation_placeholders={"device_id": device_id, "reason": problem},
-            )
         # One after the other with entities and a restore of the backup page.
         async with coordinator.setting_lock(device_id):
-            await coordinator.async_set_device_configuration(device_id, configuration)
+            # Refused before it is queued or sent.
+            await coordinator.async_set_device_configuration(
+                device_id, configuration, check=True
+            )
 
     async def handle_get_device_parameters(call: ServiceCall) -> ServiceResponse:
         coordinator = _coordinator_for_call(hass, call)

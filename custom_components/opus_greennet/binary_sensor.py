@@ -9,10 +9,15 @@ from typing import Final
 from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.components.binary_sensor.const import BinarySensorDeviceClass
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import EntityCategory
+from homeassistant.const import STATE_ON, EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import (
+    ExtraStoredData,
+    RestoredExtraData,
+    RestoreEntity,
+)
 
 from . import OpusGreenNetConfigEntry
 from .binary_sensor_descriptions import (
@@ -43,6 +48,10 @@ BOOLEAN_CHANNEL_STATES: Final[dict[str, Callable[[EnOceanChannel], bool | None]]
         None if channel.is_locked is None else not channel.is_locked
     ),
 }
+
+# What is saved of an alarm, and the attribute while it is shown from before.
+KEPT_ALARM: Final = "alarm"
+ATTR_FROM_BEFORE_RESTART: Final = "from_before_restart"
 
 
 async def async_setup_entry(
@@ -194,12 +203,22 @@ async def async_setup_entry(
                 )
 
         if device.is_smoke_detector:
-            for suffix, attr, device_class in (
-                ("smoke_alarm", "smoke_alarm", BinarySensorDeviceClass.SMOKE),
-                ("battery_low", "battery_low", BinarySensorDeviceClass.BATTERY),
+            for entity_class, suffix, attr, device_class in (
+                (
+                    OpusGreenNetSmokeSensor,
+                    "smoke_alarm",
+                    "smoke_alarm",
+                    BinarySensorDeviceClass.SMOKE,
+                ),
+                (
+                    OpusGreenNetStateBinarySensor,
+                    "battery_low",
+                    "battery_low",
+                    BinarySensorDeviceClass.BATTERY,
+                ),
             ):
                 entities.append(
-                    OpusGreenNetStateBinarySensor(
+                    entity_class(
                         coordinator,
                         eag_id,
                         gateway_device_id,
@@ -211,9 +230,11 @@ async def async_setup_entry(
                 )
 
         entities.extend(
-            OpusGreenNetDescriptiveBinarySensor(
-                coordinator, eag_id, gateway_device_id, device, description
-            )
+            (
+                OpusGreenNetWaterSensor
+                if description.key == "liquid_detected"
+                else OpusGreenNetDescriptiveBinarySensor
+            )(coordinator, eag_id, gateway_device_id, device, description)
             for description in BINARY_SENSOR_DESCRIPTIONS
             if description.applies_to(device)
         )
@@ -315,6 +336,72 @@ class OpusGreenNetStateBinarySensor(OpusGreenNetBaseBinarySensor):
         """Return unknown until a valid state has been received."""
         channel = self._device.channels.get(DEFAULT_CHANNEL)
         return self._read_state(channel) if channel is not None else None
+
+
+class _KeptAlarm(OpusGreenNetBaseBinarySensor, RestoreEntity):
+    """Keep a reported alarm over a restart until the sensor reports again.
+
+    The sensors send when something changes, so after a restart or a reload
+    nothing tells that the alarm is still there. Only an alarm is kept: that
+    there was none before says nothing about now.
+    """
+
+    _kept = False
+    _read_alarm: Callable[[EnOceanChannel], bool | None]
+
+    async def async_added_to_hass(self) -> None:
+        """Take the alarm from before the restart."""
+        await super().async_added_to_hass()
+        if (extra := await self.async_get_last_extra_data()) is not None:
+            self._kept = extra.as_dict().get(KEPT_ALARM) is True
+        elif (last := await self.async_get_last_state()) is not None:
+            self._kept = last.state == STATE_ON
+        self._async_drop_if_reported()
+
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Keep running under the new entity ID; nothing here depends on it."""
+        super().async_entity_id_changed(old_entity_id)
+
+    @property
+    def extra_restore_state_data(self) -> ExtraStoredData:
+        """Save the alarm itself: the state says nothing during an outage."""
+        return RestoredExtraData({KEPT_ALARM: self.is_on is True})
+
+    @callback
+    def _async_drop_if_reported(self) -> None:
+        channel = self._device.channels.get(DEFAULT_CHANNEL)
+        if channel is not None and self._read_alarm(channel) is not None:
+            self._kept = False
+
+    @callback
+    def _handle_state_update(self, device: EnOceanDevice) -> None:
+        """Believe the sensor as soon as it reports."""
+        self._device = device
+        self._async_drop_if_reported()
+        super()._handle_state_update(device)
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return what the sensor reported, or the kept alarm."""
+        return True if self._kept else super().is_on
+
+    @property
+    def extra_state_attributes(self) -> dict[str, bool] | None:
+        """Tell that the sensor has not reported since the restart."""
+        return {ATTR_FROM_BEFORE_RESTART: True} if self._kept else None
+
+
+class OpusGreenNetSmokeSensor(_KeptAlarm, OpusGreenNetStateBinarySensor):
+    """The smoke alarm of a smoke detector."""
+
+    _read_alarm = staticmethod(BOOLEAN_CHANNEL_STATES["smoke_alarm"])
+
+
+class OpusGreenNetWaterSensor(_KeptAlarm, OpusGreenNetDescriptiveBinarySensor):
+    """The water alarm of a leak sensor."""
+
+    _read_alarm = staticmethod(lambda channel: channel.liquid_detected)
 
 
 class OpusGreenNetHandlePositionSensor(OpusGreenNetBaseBinarySensor):

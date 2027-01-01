@@ -19,9 +19,25 @@ Import [sun shading](examples.md#blueprints) separately. If you already
 use the beta 1 blueprint, you can select the rocker directly in the
 automation. The beta 2 blueprints work unchanged in beta 3.
 
+An update of the integration does not change a blueprint that is already
+imported: open it under **Settings → Automations & scenes → Blueprints** and
+choose **Re-import blueprint** to get its corrections. Automations keep their
+settings. If you wrote a text of your own, check two of them afterwards:
+
+- **Window handle, send a notification.** `trigger.for` is empty now. Write
+  `{{ waiting_time }}` for the waiting time as text, for example `0:30:00`, or
+  `{{ waiting_seconds }}` for the number of seconds. A text that calculates with
+  `trigger.for` fails, and no message is sent.
+- **Water leak, warn.** The warning now also comes for a leak that was already
+  reported when Home Assistant started. In that case `trigger.to_state.name`
+  lists all sensors that report a leak. `trigger.to_state.last_changed` is text
+  then; write `{{ trigger.to_state.last_changed | as_datetime }}` to calculate with it.
+
 To return to **v1.3.1**, disable the new automation, reinstall that version
 and restart. Imported blueprints and encrypted files remain on disk, but
 1.3.1 has no backup page.
+For up to 26 hours after going back, a device setting you changed shortly before
+can show its former value, although the device has the new one.
 
 ## Switching to WebUI 2026
 
@@ -55,8 +71,9 @@ directions).
 1. Update the integration and restart Home Assistant.
 2. At the first start the entry looks for its gateway in the local network
    (mDNS, a few seconds). If exactly one OPUS gateway is announced, its address
-   is stored. Nothing is sent to it yet: an announcement proves nothing, and
-   the entry only knows the vendor default password.
+   is suggested in the next step. It is not stored and nothing is sent to it
+   yet: any device can announce itself, and the entry only knows the vendor
+   default password.
 3. The entry reports **Re-authentication required**. Check the port and
    username. Legacy defaults are port `8080`, username `admin` and the
    gateway EURID in capital letters for the password.

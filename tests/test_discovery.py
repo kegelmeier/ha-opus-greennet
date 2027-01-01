@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
 from ipaddress import ip_address
 from typing import Any
@@ -19,25 +20,32 @@ from custom_components.opus_greennet.api import OpusConnectionError
 from custom_components.opus_greennet.const import DOMAIN
 from custom_components.opus_greennet.coordinator import OpusGreenNetCoordinator
 from custom_components.opus_greennet.discovery import (
+    MAX_ANNOUNCED,
     ZEROCONF_TYPE,
+    GatewayEndpoint,
     async_browse_gateway_hosts,
     async_locate_gateway,
 )
 from tests.fake_gateway import FakeGateway, device_object
-from tests.ha_helpers import setup_bridge
+from tests.ha_helpers import (
+    setup_bridge,
+    submit_connection,
+)
 
 DISCOVERY = "custom_components.opus_greennet.discovery"
 CONFIG_FLOW = "custom_components.opus_greennet.config_flow"
 
 
-async def _legacy_entry(hass: HomeAssistant, eag_id: str) -> config_entries.ConfigEntry:
+async def _legacy_entry(
+    hass: HomeAssistant, eag_id: str, **data: str
+) -> config_entries.ConfigEntry:
     """Add an entry as the former MQTT transport created it, and set it up."""
     entry = config_entries.ConfigEntry(
         version=1,
         minor_version=1,
         domain=DOMAIN,
         title=f"Opus GreenNet ({eag_id})",
-        data={"eag_id": eag_id},
+        data={"eag_id": eag_id, **data},
         source=config_entries.SOURCE_USER,
         options={},
         unique_id=eag_id,
@@ -145,6 +153,49 @@ async def test_search_collects_ipv4_addresses_of_announced_gateways(
         ]
 
 
+async def test_many_unanswered_names_do_not_hold_up_the_search(
+    hass: HomeAssistant,
+) -> None:
+    """Any device can announce names; the setup of an entry waits for the search."""
+    hass.config.components.add("zeroconf")
+    asked: list[str] = []
+
+    def browser(zc: Any, types: list[str], handlers: list[Any]) -> MagicMock:
+        for name in ("a", *(f"x{number}" for number in range(500))):
+            handlers[0](
+                zeroconf=zc,
+                service_type=ZEROCONF_TYPE,
+                name=f"{name}.{ZEROCONF_TYPE}",
+                state_change=ServiceStateChange.Added,
+            )
+        return MagicMock(async_cancel=AsyncMock())
+
+    def service_info(service_type: str, name: str) -> MagicMock:
+        async def request(zc: Any, timeout: float) -> bool:
+            asked.append(name)
+            if name.startswith("a."):
+                return True
+            await asyncio.sleep(0.05)
+            return False
+
+        info = MagicMock(async_request=request)
+        info.parsed_addresses = lambda version: ["192.168.2.10"]
+        return info
+
+    with (
+        patch(
+            f"{DISCOVERY}.ha_zeroconf.async_get_async_instance",
+            AsyncMock(return_value=MagicMock()),
+        ),
+        patch(f"{DISCOVERY}.AsyncServiceBrowser", side_effect=browser),
+        patch(f"{DISCOVERY}.AsyncServiceInfo", side_effect=service_info),
+        patch(f"{DISCOVERY}.BROWSE_SECONDS", 0),
+    ):
+        async with asyncio.timeout(1):
+            assert await async_browse_gateway_hosts(hass) == ["192.168.2.10"]
+    assert len(asked) == MAX_ANNOUNCED
+
+
 async def test_locate_sends_nothing_to_the_announced_gateway(
     hass: HomeAssistant, gateway: FakeGateway, found_hosts: list[str]
 ) -> None:
@@ -169,6 +220,38 @@ async def test_locate_attributes_no_address_among_several_gateways(
 # ── migration of former MQTT entries at setup ───────────────────────────────
 
 
+def _assert_warned(form: Any, address: str) -> None:
+    """Check that the form says where the address comes from, without a password."""
+    assert form["step_id"] == "reauth_announced"
+    assert form["description_placeholders"]["announced"] == address
+    host, password = (
+        next(key for key in form["data_schema"].schema if str(key) == name)
+        for name in ("host", "password")
+    )
+    assert host.default() == address
+    assert password.description == {"suggested_value": None}
+
+
+async def test_an_address_an_earlier_version_stored_is_not_trusted_either(
+    hass: HomeAssistant, gateway: FakeGateway, found_hosts: list[str]
+) -> None:
+    """It was announced too; an entry with a checked one has a password."""
+    entry = await _legacy_entry(hass, gateway.eurid, host=gateway.host)
+    flow_id = hass.config_entries.flow.async_progress_by_handler(DOMAIN)[0]["flow_id"]
+    form = await hass.config_entries.flow.async_configure(flow_id)
+    _assert_warned(form, gateway.host)
+    # A form with a mistake keeps what was entered, and the warning.
+    form = await submit_connection(
+        hass, flow_id, {**gateway.config, "password": "wrong"}
+    )
+    assert form["step_id"] == "reauth_announced"
+    assert form["errors"] == {"base": "invalid_auth"}
+    result = await submit_connection(hass, flow_id, gateway.config)
+    assert result["reason"] == "reauth_successful"
+    await hass.async_block_till_done()
+    assert entry.data == {"eag_id": gateway.eurid, **gateway.config}
+
+
 async def test_legacy_entry_asks_for_the_password_at_the_found_address(
     hass: HomeAssistant, gateway: FakeGateway, found_hosts: list[str]
 ) -> None:
@@ -176,15 +259,14 @@ async def test_legacy_entry_asks_for_the_password_at_the_found_address(
     found_hosts[:] = [gateway.host]
     requests = len(gateway.requests)
     entry = await _legacy_entry(hass, gateway.eurid)
-    # Only the address is stored, and nothing was sent to it.
+    # Nobody has checked the address: it is not stored, and nothing was sent.
     assert entry.state is ConfigEntryState.SETUP_ERROR
-    assert entry.data == {"eag_id": gateway.eurid, "host": gateway.host}
+    assert entry.data == {"eag_id": gateway.eurid}
     assert len(gateway.requests) == requests
     flow_id = hass.config_entries.flow.async_progress_by_handler(DOMAIN)[0]["flow_id"]
     form = await hass.config_entries.flow.async_configure(flow_id)
-    host = next(key for key in form["data_schema"].schema if str(key) == "host")
-    assert host.default() == gateway.host
-    result = await hass.config_entries.flow.async_configure(flow_id, gateway.config)
+    _assert_warned(form, gateway.host)
+    result = await submit_connection(hass, flow_id, gateway.config)
     assert result["reason"] == "reauth_successful"
     await hass.async_block_till_done()
     await gateway.wait_for_stream()
@@ -200,12 +282,11 @@ async def test_legacy_entry_asks_only_for_the_password_when_it_was_changed(
     found_hosts[:] = [gateway.host]
     entry = await _legacy_entry(hass, gateway.eurid)
     assert entry.state is ConfigEntryState.SETUP_ERROR
-    assert entry.data["host"] == gateway.host
+    assert "host" not in entry.data
     flow_id = hass.config_entries.flow.async_progress_by_handler(DOMAIN)[0]["flow_id"]
     form = await hass.config_entries.flow.async_configure(flow_id)
-    host = next(key for key in form["data_schema"].schema if str(key) == "host")
-    assert host.default() == gateway.host
-    result = await hass.config_entries.flow.async_configure(flow_id, gateway.config)
+    _assert_warned(form, gateway.host)
+    result = await submit_connection(hass, flow_id, gateway.config)
     assert result["reason"] == "reauth_successful"
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED
@@ -289,6 +370,32 @@ async def test_an_unreachable_announced_address_is_offered_as_a_new_gateway(
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
+    assert entry.data["host"] == "localhost"
+
+
+async def test_a_stored_password_is_not_sent_to_an_updated_gateway(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """It answers on port 443 as well, and needs the login of its web interface."""
+    with patch.object(gateway, "host", "localhost"):
+        entry = await setup_bridge(hass, gateway)
+    await hass.config_entries.async_unload(entry.entry_id)
+    before = len(gateway.requests)
+    with (
+        patch(
+            f"{CONFIG_FLOW}.async_resolve_host",
+            AsyncMock(return_value=[ip_address("192.0.2.9")]),
+        ),
+        patch(
+            f"{CONFIG_FLOW}.async_detect_webui_2026",
+            AsyncMock(return_value=GatewayEndpoint(443, "ab" * 32)),
+        ),
+    ):
+        result = await _discover(hass, "127.0.0.1")
+        assert result["step_id"] == "adopt_address"
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "user"
+    assert len(gateway.requests) == before
     assert entry.data["host"] == "localhost"
 
 
@@ -409,9 +516,7 @@ async def test_discovery_offers_a_new_gateway_with_its_address(
     assert flow["context"]["title_placeholders"] == {"host": gateway.host}
     assert flow["context"]["unique_id"] == "serial-2109201800000128"
 
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], gateway.config
-    )
+    result = await submit_connection(hass, result["flow_id"], gateway.config)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == gateway.eurid
     await hass.async_block_till_done()

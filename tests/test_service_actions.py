@@ -38,6 +38,7 @@ from tests.ha_helpers import configure_bridge, setup_bridge, wait_for_entity, wa
 DEVICE_ID = "AABB1122"
 CONFIGURATION_PATH = f"/devices/{DEVICE_ID}/configuration"
 PARAMETERS_PATH = f"/devices/{DEVICE_ID}/parameters"
+TIMER = {"configuration": {"parameters": [{"key": "timer", "value": 2}]}}
 
 
 @pytest.fixture
@@ -132,12 +133,13 @@ async def test_get_and_set_configuration_and_parameters(
     await hass.services.async_call(
         DOMAIN,
         "set_device_configuration",
-        {"device_id": DEVICE_ID, "configuration": {"b": 2}},
+        {"device_id": DEVICE_ID, "configuration": TIMER},
         blocking=True,
     )
     assert answering_gateway.requests_to("GET", CONFIGURATION_PATH) == [None]
-    assert answering_gateway.requests_to("GET", PARAMETERS_PATH) == [None]
-    assert answering_gateway.requests_to("PUT", CONFIGURATION_PATH) == [{"b": 2}]
+    # Once for the action above and once for the limits of the write.
+    assert answering_gateway.requests_to("GET", PARAMETERS_PATH) == [None, None]
+    assert answering_gateway.requests_to("PUT", CONFIGURATION_PATH) == [TIMER]
 
 
 async def test_status_query_uses_the_selected_channel_and_waits_for_feedback(
@@ -267,7 +269,7 @@ async def test_rejected_write_surfaces_translated_error(
         await hass.services.async_call(
             DOMAIN,
             "set_device_configuration",
-            {"device_id": DEVICE_ID, "configuration": {"b": 2}},
+            {"device_id": DEVICE_ID, "configuration": TIMER},
             blocking=True,
         )
     assert error.value.translation_key == "request_rejected"

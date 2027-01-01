@@ -31,13 +31,26 @@ def parse_json(text: str | bytes | bytearray) -> JsonValue:
     construction. NaN and Infinity literals are accepted here; the domain
     parsers reject non-finite numbers per field. A document nested too
     deeply for the decoder is reported as ``ValueError`` like any other
-    invalid document.
+    invalid document. Half of an emoji is replaced (see ``sendable``): Home
+    Assistant can neither store nor show it.
     """
     try:
         value: JsonValue = json.loads(text)
+        if not isinstance(text, str) or "\\ud" in text.lower():
+            value = sendable(json.loads(text, object_hook=_without_half_emoji))
     except RecursionError as err:
         raise ValueError("The JSON document is nested too deeply") from err
     return value
+
+
+def _without_half_emoji(item: dict[str, object]) -> dict[str, object]:
+    """Leave half an emoji out of a name; in an ID it must stay a difference."""
+    name = item.get("friendlyId")
+    if isinstance(name, str) and (whole := name.encode(errors="ignore")) != (
+        name.encode(errors="replace")
+    ):
+        item["friendlyId"] = whole.decode().rstrip()
+    return item
 
 
 def sendable[T](value: T) -> T:
