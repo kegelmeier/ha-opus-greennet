@@ -5,11 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -200,7 +199,7 @@ class OpusGreenNetCover(OpusGreenNetEntity, CoverEntity):
 
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
-        position = kwargs.get(ATTR_POSITION)
+        position = kwargs.get(CoverServiceArgument.POSITION)
         if position is not None:
             snapshot = self._device.snapshot_channel_state(self._channel_id)
             # Invert: HA position (0=closed,100=open) → OPUS (0=open,100=closed)
@@ -218,7 +217,7 @@ class OpusGreenNetCover(OpusGreenNetEntity, CoverEntity):
         """Set the cover tilt position."""
         if not self._device.supports_tilt_for_channel(self._channel_id):
             return
-        tilt = kwargs.get(ATTR_TILT_POSITION)
+        tilt = kwargs.get(CoverServiceArgument.TILT_POSITION)
         if tilt is not None:
             snapshot = self._device.snapshot_channel_state(self._channel_id)
             delivery = await self._coordinator.async_set_cover_tilt(

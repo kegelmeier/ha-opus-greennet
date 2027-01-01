@@ -6,13 +6,12 @@ from typing import Any
 
 from homeassistant.components.light import LightEntity
 from homeassistant.components.light.const import (
-    ATTR_BRIGHTNESS,
-    ATTR_TRANSITION,
-    ColorMode,
-    LightEntityFeature,
+    DOMAIN as LIGHT_DOMAIN,
 )
 from homeassistant.components.light.const import (
-    DOMAIN as LIGHT_DOMAIN,
+    ColorMode,
+    LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
@@ -145,8 +144,8 @@ class OpusGreenNetLight(OpusGreenNetEntity, LightEntity):
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
-        brightness = kwargs.get(ATTR_BRIGHTNESS)
-        transition = bool(kwargs.get(ATTR_TRANSITION))
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
+        transition = bool(kwargs.get(LightServiceArgument.TRANSITION))
         if brightness == 0 and self._device.is_dimmable:
             await self.async_turn_off(**kwargs)
             return
@@ -188,7 +187,7 @@ class OpusGreenNetLight(OpusGreenNetEntity, LightEntity):
             self._device.device_id,
             self._channel_id,
             is_dimmable=self._device.is_dimmable,
-            transition=bool(kwargs.get(ATTR_TRANSITION)),
+            transition=bool(kwargs.get(LightServiceArgument.TRANSITION)),
         )
         if delivery is CommandDelivery.DEFERRED:
             return
