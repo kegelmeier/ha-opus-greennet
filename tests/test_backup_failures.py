@@ -1264,6 +1264,24 @@ def test_a_device_without_a_valid_id_is_left_out_of_the_list() -> None:
     assert list(saved_devices({"devices": devices})) == [DEVICE]
 
 
+async def test_only_a_button_nobody_knows_is_pointed_out() -> None:
+    """The gateway itself can be linked like a button, and it is no stranger."""
+    gateway, stranger, known = (
+        {"deviceId": f"FEF0000{number}", "eep": "F6-02-01"} for number in (5, 6, 7)
+    )
+    empty: dict[str, Any] = {"inbound": [], "outbound": []}
+    coordinator = _coordinator(get_device_link_tables={"linkTables": empty})
+    coordinator.eag_id = gateway["deviceId"].lower()
+    links = {**empty, "inbound": [gateway, stranger, known]}
+    plan = await gateway_restore.async_plan(
+        coordinator, _saved(links=links), PRESENT, known={known["deviceId"]}
+    )
+    assert plan.tables is not None and len(plan.tables["inbound"]) == 3
+    (note,) = plan.notes
+    assert "…0006" in note
+    assert "…0005" not in note and "…0007" not in note
+
+
 def test_a_link_without_parameters_is_written_without_them() -> None:
     """Nothing is added that the backup does not hold."""
     link = {"deviceId": "FEF00001", "eep": "D2-01-0E"}
