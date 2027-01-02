@@ -713,6 +713,21 @@ async def test_the_job_of_a_deleted_backup_goes_with_it(
         assert manager.job is job
 
 
+@pytest.mark.parametrize("which", ["this", "other"])
+async def test_the_job_that_made_a_deleted_backup_goes_with_it(
+    hass: HomeAssistant, gateway: FakeGateway, which: str
+) -> None:
+    """The page would say that a gateway is backed up, but the backup is gone."""
+    manager, entry_id, other = await _gateway_backup(hass, gateway)
+    manager.async_gateway_create(entry_id, PASSWORD, radio=False)
+    job = await _finish(manager)
+    assert job["state"] == "done", job
+    made = job["result"]["backup_id"]
+    assert made != other
+    await manager.async_delete(made if which == "this" else other)
+    assert manager.job is (None if which == "this" else job)
+
+
 async def test_open_devices_can_be_given_up(
     hass: HomeAssistant, gateway: FakeGateway
 ) -> None:
