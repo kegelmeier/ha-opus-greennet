@@ -782,6 +782,68 @@ async def test_sun_shading_keeps_shading_in_the_hysteresis_band(
     assert sent == [30]
 
 
+@pytest.fixture
+def short_wait(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the look after a start or a reload come at once, not after a minute."""
+    for path in BLUEPRINT_DIR.glob("simple_sun_shading*.yaml"):
+        text = path.read_text(encoding="utf-8")
+        assert text.count("| float, 60] | max") == 1
+        (tmp_path / path.name).write_text(
+            text.replace("| float, 60] | max", "| float, 1] | max"), encoding="utf-8"
+        )
+    monkeypatch.setattr("tests.test_blueprints.BLUEPRINT_DIR", tmp_path)
+
+
+@pytest.mark.usefixtures("short_wait")
+@pytest.mark.parametrize(
+    "name", ["simple_sun_shading.yaml", "simple_sun_shading.de.yaml"]
+)
+@pytest.mark.parametrize("starts", ["before", "meanwhile"])
+async def test_a_reload_leaves_the_blind_to_the_run_that_is_active(
+    hass: HomeAssistant, name: str, starts: str
+) -> None:
+    """Whoever opened the blind by hand meanwhile does not see it close again."""
+    sent = await _shading_setup(hass, name, 80)
+    if starts == "meanwhile":
+        hass.bus.async_fire("automation_reloaded")
+        await _settle()
+    _bright(hass, "30000")
+    await _settle()
+    assert sent == [30]
+    hass.states.async_set("cover.blind", "open", {"current_position": 100})
+    if starts == "before":
+        hass.bus.async_fire("automation_reloaded")
+    await asyncio.sleep(1.5)
+    assert sent == [30]
+
+
+@pytest.mark.usefixtures("short_wait")
+async def test_a_reload_alone_shades_when_it_is_time(hass: HomeAssistant) -> None:
+    sent = await _shading_setup(
+        hass,
+        "simple_sun_shading.yaml",
+        80,
+        start_delay={"hours": 0, "minutes": 0, "seconds": 0},
+    )
+    # Bright already while Home Assistant starts, so the trigger does not fire.
+    await hass.services.async_call(
+        "automation",
+        "turn_off",
+        {"entity_id": "all", "stop_actions": True},
+        blocking=True,
+    )
+    _bright(hass, "30000")
+    await _settle()
+    await hass.services.async_call(
+        "automation", "turn_on", {"entity_id": "all"}, blocking=True
+    )
+    await _settle()
+    assert not sent
+    hass.bus.async_fire("automation_reloaded")
+    await asyncio.sleep(1.5)
+    assert sent == [30]
+
+
 async def test_a_press_on_the_chosen_rocker_pauses_the_day(
     hass: HomeAssistant,
 ) -> None:

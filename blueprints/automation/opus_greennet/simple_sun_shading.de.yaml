@@ -497,7 +497,9 @@ actions:
       - alias: "Anhalten, wenn ein anderer Lauf aktiv ist"
         if:
           - condition: template
-            value_template: "{{ this.attributes.current | int(0) > 1 }}"
+            # Read now: ``this`` is from before this run, so it knows neither this
+            # run nor one that began during the wait.
+            value_template: "{{ state_attr(this.entity_id, 'current') | int(0) > 1 }}"
         then:
           - stop: "Ein anderer Lauf ist aktiv. Hier ist nichts zu tun."
 

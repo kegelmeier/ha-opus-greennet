@@ -1086,6 +1086,17 @@ async def test_optional_documents_may_fail() -> None:
     ("device", "missing"),
     [
         ({"eeps": [{"eep": "D2-05-02"}, {"eep": "f6-02-01"}]}, False),
+        ({"eeps": [{"eep": "D2-05-02"}, {"eep": "D1-6C-00"}]}, False),
+        ({"eeps": [{"eep": "d1-6c-00"}, {"eep": "D2-05-02"}]}, False),
+        ({"eeps": [{"eep": "D1-6C-00"}]}, True),
+        ({"eeps": [{"eep": "D2-01-03"}, {"eep": "D1-6C-00"}]}, True),
+        ({"eeps": [{"eep": "D2-05-FF"}, {"eep": "D1-6C-00"}]}, True),
+        ({"eeps": [{"eep": "D2-05-02"}, {"eep": "D1-6C-01"}]}, True),
+        ({"eeps": [{"eep": "D2-05-02"}, {"eep": "D1-6C-00"}, None]}, True),
+        (
+            {"eeps": [{"eep": e} for e in ("D2-05-02", "D1-6C-00", "D1-4B-05")]},
+            True,
+        ),
         ({"eeps": [{"eep": "D2-01-03"}, {"eep": "D1-4B-05"}]}, True),
         ({"eeps": [{"eep": "F6-"}]}, True),
         ({"eeps": [{"eep": "D2-05-FF"}]}, True),
