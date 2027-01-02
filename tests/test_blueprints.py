@@ -840,7 +840,11 @@ async def test_a_reload_alone_shades_when_it_is_time(hass: HomeAssistant) -> Non
     await _settle()
     assert not sent
     hass.bus.async_fire("automation_reloaded")
-    await asyncio.sleep(1.5)
+    # Due after a second; a busy computer may need longer.
+    for _ in range(100):
+        if sent:
+            break
+        await asyncio.sleep(0.1)
     assert sent == [30]
 
 
