@@ -199,7 +199,9 @@ are in [docs/how-it-works.md](docs/how-it-works.md#vendor-documentation).
 - **Firewall.** Home Assistant connects to the gateway on TCP 443 (or the
   port you entered), an earlier gateway on its HTTP port (8080 by default).
   An entry still on 8080 also checks 443 when it looks for a WebUI 2026
-  gateway, so keep both open during the switch. Discovery uses mDNS
+  gateway, so keep both open during the switch. Setting up any gateway
+  checks 443 first: if a firewall silently drops that request, the setup
+  stops there and says so. Discovery uses mDNS
   (UDP 5353). Across VLANs, allow only these from Home Assistant to the
   gateway, let the replies back (established/related) and reflect mDNS, or
   enter the address by hand.
