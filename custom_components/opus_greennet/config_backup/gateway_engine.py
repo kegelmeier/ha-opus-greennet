@@ -33,7 +33,7 @@ from urllib.parse import quote
 
 from ..api import RECOM_TIMEOUT, REQUEST_TIMEOUT
 from ..const import EEP_MAPPINGS, REMAN_STATES
-from ..protocol import reman_state
+from ..protocol import reman_state, room_text
 from .texts import BAD, GOOD, WARN, tr, when_text
 
 FORMAT_NAME = "opus-gateway-backup"
@@ -671,7 +671,7 @@ def device_label(device: Mapping[str, Any], places: Places | None = None) -> str
     did = device_id(device) or "?"
     name, room = (places or {}).get(did, (None, None))
     own = str(device.get("friendlyId") or "").strip()
-    room = room or as_text(device.get("location"))
+    room = room or room_text(device.get("location"))
     if name and own and own != name.strip():
         room = f"{room}, Gateway: {own}" if room else f"Gateway: {own}"
     return place_text(name or own or did, room) or did
@@ -891,7 +891,7 @@ def summary(backup: dict[str, Any], places: Places | None = None) -> list[str]:
     for device in devices:
         eeps[first_eep(device) or "?"] += 1
     named = sum(1 for d in devices if d.get("friendlyId"))
-    located = sum(1 for d in devices if d.get("location"))
+    located = sum(1 for d in devices if room_text(d.get("location")))
     with_cfg = sum(
         1 for d in devices if as_object(d.get("configuration")).get("parameters")
     )

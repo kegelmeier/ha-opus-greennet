@@ -1259,6 +1259,33 @@ def test_a_radio_read_wins_only_if_it_read_something() -> None:
         assert (saved.name, saved.location) == ("123", None)
 
 
+NO_ROOM = {**PRESENT, "location": "Raum<unbenannt>"}
+
+
+def test_the_name_for_no_room_is_no_room_in_a_backup() -> None:
+    """The file keeps what the gateway sent, only the page does not show it."""
+    backup = {"devices": [NO_ROOM]}
+    assert saved_devices(backup)[DEVICE].location is None
+    assert gateway_engine.device_label(NO_ROOM) == "Lamp"
+    for device, count in ((PRESENT, 1), (NO_ROOM, 0)):
+        text = "\n".join(gateway_engine.summary({"devices": [device]}))
+        assert f"with room {count}," in text
+
+
+@pytest.mark.parametrize(
+    ("saved", "present", "told"),
+    [(None, NO_ROOM, False), ("Bath", NO_ROOM, True), ("Bath", PRESENT, False)],
+)
+async def test_the_name_for_no_room_is_never_to_be_set_by_hand(
+    saved: str | None, present: dict[str, Any], told: bool
+) -> None:
+    device = _saved(location=saved, actuator=False)
+    plan = await gateway_restore.async_plan(_coordinator(), device, present)
+    assert ("location" in plan.manual) is told
+    room = None if present is NO_ROOM else "Bath"
+    assert plan.present["location"] == ("Room", room)
+
+
 def test_no_channel_hides_the_settings_of_another_one() -> None:
     """Both channels of a switch have a timer."""
     rows = [("timer", 1), (5, 0), ("channel", 1), ("timer", 2)]
