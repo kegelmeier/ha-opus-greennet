@@ -49,6 +49,7 @@ from .api import (
     OpusGatewayClient,
     OpusPermissionError,
 )
+from .config_backup import async_setup_backup_page
 from .config_flow import entry_title, former_entry_title
 from .const import (
     CONF_CERTIFICATE_FINGERPRINT,
@@ -180,8 +181,9 @@ type OpusGreenNetConfigEntry = ConfigEntry[OpusGreenNetRuntimeData]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Set up integration-wide service actions."""
+    """Set up integration-wide service actions and the backup page."""
     _register_services(hass)
+    await async_setup_backup_page(hass)
     return True
 
 
@@ -612,6 +614,9 @@ async def async_remove_config_entry_device(
     ]
     if len(child_ids) != 1:
         return False
+    if child_ids[0].upper() == eag_id.upper():
+        # Added by an earlier version; never offer to delete the gateway itself.
+        return True
     if local_travel_times(entry, child_ids[0]):
         async_store_travel_times(hass, entry, child_ids[0], {})
     # Registry-only stale devices can also be removed when this entry is unloaded.
@@ -659,7 +664,9 @@ def _register_services(hass: HomeAssistant) -> None:
                 translation_key="invalid_configuration",
                 translation_placeholders={"device_id": device_id, "reason": problem},
             )
-        await coordinator.async_set_device_configuration(device_id, configuration)
+        # One after the other with entities and a restore of the backup page.
+        async with coordinator.setting_lock(device_id):
+            await coordinator.async_set_device_configuration(device_id, configuration)
 
     async def handle_get_device_parameters(call: ServiceCall) -> ServiceResponse:
         coordinator = _coordinator_for_call(hass, call)

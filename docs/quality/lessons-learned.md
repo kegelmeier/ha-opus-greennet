@@ -36,11 +36,50 @@ Deleting a host on the gateway can remove its associated devices, settings, stat
 
 See [device removal behavior](../devices.md#removing-or-replacing-a-device) and [gateway deletion tests](../../tests/test_remove_device_on_gateway.py).
 
+## Match the device before restoring
+
+While testing [#257](https://github.com/kegelmeier/ha-opus-greennet/pull/257) for
+1.4.0 beta 2, the fake gateway returned another D2-05-02 blind during the
+final check. Both devices had identical settings. Comparing the proposed
+changes alone let the second blind receive the name, configuration and links.
+This was a simulated failure. The [restore tests](../../tests/test_backup_restore_races.py)
+now require no writes on an ID mismatch and no confirmation from a different
+device after a write. Two missing profiles cannot establish a match either.
+
+## A restore preview can outlive a deleted backup
+
+During simulated testing of [#260](https://github.com/kegelmeier/ha-opus-greennet/pull/260),
+a new check read the backup while file deletion was pending. The check finished
+after deletion and its preview could still be confirmed. Invalidate the old
+preview and block new jobs until the worker finishes deleting the file and
+clearing its reminders. Cancelling the caller cannot stop the worker. The
+[deletion tests](../../tests/test_backup_open_parts.py) cover cancellation and
+failure as well as a successful deletion.
+
 ## A scan coincided with an outage
 
 During one experimental thorough backup in [PR #242](https://github.com/kegelmeier/ha-opus-greennet/pull/242), the gateway went offline and its reported uptime reset. The first pass saw timeouts interspersed with successful reads. The large retry batch came **after** the disconnect. The observations do not establish that the scan caused a restart. Uptime alone cannot distinguish a gateway service restart from a full reboot.
 
 For future bulk reads, pace requests, bound retry rounds and pause on repeated failures. Stop on lost connectivity and surface incomplete results. Simulate timeouts and disconnection before a live test. On an authorized run, record request timing, queue depth, availability and uptime. Compare redacted gateway service and system logs around the outage before assigning a cause. This experiment was outside the 1.3.0 release.
+
+## Thorough backup on firmware 1.21.31
+
+In [beta 3 testing](https://github.com/kegelmeier/ha-opus-greennet/pull/260#issuecomment-8172307696)
+a scan completed without disconnecting. A gateway with no heating devices
+returned HTTP 500 for the heating query. The same query on [firmware
+1.21.30](https://github.com/kegelmeier/ha-opus-greennet/pull/260#issuecomment-8177528014)
+returned an empty list. Keep the query and report any failure if even one
+device might need a calendar.
+
+In beta 4 testing the backup was still marked incomplete on that gateway. Its
+Becker blinds list two profiles, D2-05-02 and D1-6C-00. The second one is
+Becker's own (manufacturer ID 0x06C) and was unknown to the check. It now counts
+as no heating zone only next to a known blind profile.
+
+A Becker D2-05-02 blind returned HTTP 502 on all three reads. The gateway
+reported `WrongSecureCode`. A 502 alone cannot identify the cause. The
+[simulated tests](../../tests/test_backup_gateway_engine.py) require a fresh
+status for the same device before skipping retries or saving that explanation.
 
 ## HACS reported an invalid file that passed unchanged
 

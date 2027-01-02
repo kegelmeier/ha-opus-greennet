@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 
 from custom_components.opus_greennet import async_remove_config_entry_device
 from custom_components.opus_greennet.const import DOMAIN
@@ -216,3 +217,28 @@ async def test_unloaded_entry_removes_a_stale_child_without_the_coordinator(
     )
     assert await async_remove_config_entry_device(hass, entry, device)
     coordinator.async_forget_device.assert_not_called()
+
+
+async def test_a_gateway_that_was_once_added_as_its_own_device(
+    hass: HomeAssistant, gateway: FakeGateway, caplog: pytest.LogCaptureFixture
+) -> None:
+    """It is not reported as missing, and deleting it offers nothing else."""
+    gateway.devices = [device_object("DEV1", "D2-01-01")]
+    entry = await setup_bridge(hass, gateway)
+    registry = dr.async_get(hass)
+    child = registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, f"{gateway.eurid}_{gateway.eurid}")},
+        name="Gateway",
+    )
+    caplog.clear()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    issues = ir.async_get(hass).issues
+    assert not [key for key in issues if key[0] == DOMAIN]
+    assert "no longer listed" not in caplog.text
+
+    before = list(gateway.requests)
+    assert await async_remove_config_entry_device(hass, entry, child)
+    assert gateway.requests == before
+    assert not [key for key in issues if key[0] == DOMAIN]

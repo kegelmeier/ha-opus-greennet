@@ -2,6 +2,161 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.4.0] - 2027-01-02
+
+You can now back up your OPUS gateway, check what a restore would change and write back selected device settings and links. Two new blueprints automate sun shading for a single blind.
+
+Thanks to @fubu2k for the backup and restore tools, the English and German shading blueprints and hardware testing, and to @shuette42 for the gateway discovery fix and detailed beta testing on Becker blinds and OPUS dimmers.
+
+### Requirement
+
+- **Home Assistant 2026.11.0 or newer.** Update Opus GreenNet Bridge under **Settings → Marketplace** and restart Home Assistant.
+
+### Before you update
+
+- **Start with a standard backup.** Administrators can open **Opus GreenNet Bridge** in the sidebar with device settings write access off. Use HTTPS and a unique password of at least 12 characters. Backups contain device keys. Keep the file and password safe. There is no password recovery.
+- **Restore is opt-in.** Review the target gateway and device in **Check** before enabling device settings write access. **Write back** can change device behavior. Rolling back the integration cannot reverse those changes.
+- **Beta users with shading automations** should re-import the [English or German blueprint](https://github.com/kegelmeier/ha-opus-greennet/blob/v1.4.0/docs/examples.md#blueprints) to get the reload fix. Review the selected rocker, contact and positions before enabling the automation.
+
+### Added
+
+- **Encrypted gateway backups** save names, rooms, profiles, settings, links and device keys. **Thorough backup** optionally reads actuators by radio and captures repeater modes and heating calendars. The [backup guide](https://github.com/kegelmeier/ha-opus-greennet/blob/v1.4.0/docs/backup-page.md) explains the results and any use of cached values. Thanks to @fubu2k for [#242](https://github.com/kegelmeier/ha-opus-greennet/pull/242).
+- **Selective restore** compares the saved name, settings and links with a matching device. The page rechecks the device before writing and preserves existing links when adding saved ones. After an interruption, use **Check what is open** to review outstanding parts. See [#257](https://github.com/kegelmeier/ha-opus-greennet/pull/257).
+- **Sun shading for one blind** uses a Date helper, a configurable time window and a rocker that pauses shading for the day. Import the blueprint separately and select A or B to match the actuator. See [#184](https://github.com/kegelmeier/ha-opus-greennet/pull/184).
+
+### Changed
+
+- **Sidebar access** is available to administrators whenever a gateway is configured. Creating a backup and checking a restore both work with device settings write access disabled.
+
+### Fixed
+
+- **Gateway discovery** ignores a gateway listing itself as a device. A leftover entry no longer raises a missing-device warning or offers to delete the gateway. Thanks to @shuette42 for [#258](https://github.com/kegelmeier/ha-opus-greennet/pull/258) and @fubu2k for the follow-up in [#266](https://github.com/kegelmeier/ha-opus-greennet/pull/266).
+- **Since beta 4**, deleting a new backup clears its banner even without a prior check. Becker blinds with an additional manufacturer profile no longer cause false missing-calendar warnings on gateways without heating zones. @shuette42 verified [deletion](https://github.com/kegelmeier/ha-opus-greennet/pull/264#issuecomment-8224270484) and [the heating check](https://github.com/kegelmeier/ha-opus-greennet/pull/265#issuecomment-8215510506) on firmware 1.21.31.
+- **Shading after a restart or automation reload** now checks for an active run after the startup delay. This avoids closing a manually reopened blind again. Both languages were [tested with a virtual cover](https://github.com/kegelmeier/ha-opus-greennet/pull/266#issuecomment-8277711684).
+
+### Known limitations
+
+- **Restore coverage.** Learn deleted devices in again first. Rooms, repeater modes, calendars, sleeping sensor settings and per-channel settings require manual setup. [Hardware testing on firmware 1.21.30](https://github.com/kegelmeier/ha-opus-greennet/pull/257#issuecomment-8146162232) covered selected switch settings and links. Other device combinations remain unverified.
+- **Thorough scans** add radio traffic and can take several minutes. An earlier experimental scan coincided with a gateway outage of unknown cause. Stop if your gateway goes offline.
+- **Blind contacts** can block closing and request a stop when contact status changes. This behavior was tested in simulation. A physical stop is not guaranteed. Supervise the first run and keep the path clear.
+
+### Unchanged
+
+- **Existing devices and automations** need no migration from 1.3.1. The update does not enable writes, run a backup or create shading automations. Beta 4 encrypted backups remain compatible. Dimmer switch-on behavior is unchanged.
+
+## [1.4.0b4] - 2026-12-29
+
+Beta 4 fixes three backup issues reported in beta 3. Thanks to @shuette42 for [testing the backup page](https://github.com/kegelmeier/ha-opus-greennet/pull/260#issuecomment-8171426691) and [running a thorough backup on firmware 1.21.31](https://github.com/kegelmeier/ha-opus-greennet/pull/260#issuecomment-8172307696), and to @fubu2k for [the fixes in #262](https://github.com/kegelmeier/ha-opus-greennet/pull/262).
+
+### Before you update
+
+- **Home Assistant 2026.11.0 or newer** is required. Select **v1.4.0b4** under **Settings → Marketplace → Opus GreenNet Bridge → Install other version** and restart Home Assistant. To roll back, reinstall **v1.4.0b3** and restart.
+- **Existing encrypted backups** need no changes. Shading, dimmer behavior and write permissions are unchanged.
+
+### Fixed
+
+- **Heating calendars.** A failed heating query no longer marks a thorough backup incomplete when every device profile rules out a heating zone. Unknown or malformed profiles keep the warning.
+- **Wrong secure code.** If all radio reads fail for a device already marked with this error, the integration checks its status once without another radio request. If the gateway confirms the error for that device, the backup explains the cause and skips both retry rounds and the 30-second wait for it.
+- **Deleted backups.** Deleting a backup clears its finished check banner and stops the page polling for that result.
+
+### What to test
+
+- **Leave device settings write access off.** No restore or write-back is needed. If you delete a disposable test backup after checking it, confirm that its banner disappears and stays gone after reloading the page.
+- **Thorough backup is optional.** It generates extra radio traffic. If you already plan to run one, check the result on a gateway without heating zones and the retry log for a device with a known secure code problem. Stop if the gateway goes offline.
+- **Hardware feedback** is welcome, especially on firmware 1.21.31 with Becker D2-05-02 blinds. Beta 4 was tested with a simulated gateway. Please share only firmware, device profiles and redacted results.
+
+## [1.4.0b3] - 2026-12-28
+
+Beta 3 fixes the gateway backup page in beta 2. Thanks to @shuette42 for [testing on firmware 1.21.31](https://github.com/kegelmeier/ha-opus-greennet/pull/257#issuecomment-8151245993) and @fubu2k for [the fixes](https://github.com/kegelmeier/ha-opus-greennet/pull/260) and [testing gateway restore](https://github.com/kegelmeier/ha-opus-greennet/pull/257#issuecomment-8146162232).
+
+### Before you update
+
+- **Home Assistant 2026.11.0 or newer** is required. Select **v1.4.0b3** under **Settings → Marketplace → Opus GreenNet Bridge → Install other version** and restart Home Assistant. To roll back, reinstall **v1.4.0b2** and restart.
+- **Existing encrypted backups and shading blueprints** need no changes. The backup format and write permissions are unchanged.
+
+### Fixed
+
+- **Device counts** exclude the gateway itself in both the progress log and final summary, even when system information is unavailable.
+- **Restore previews** are invalidated when backup deletion starts. New checks are blocked until deletion is complete. If deletion fails, run **Check** again before writing.
+- **Remote management errors** now distinguish a reported *Wrong secure code* from a possible radio problem. After a failed read, the page checks the device status on the gateway without another radio query. HTTP 502 alone does not establish the cause.
+
+### What to test
+
+- **Read-only checks are enough.** Leave device settings write access and **Thorough backup** off. Compare the standard backup count with the opened device list. On an affected blind, run **Check** and compare the message with the gateway’s remote management status.
+- **Hardware feedback** is welcome, especially for Becker D2-05-02 blinds. The beta 3 fixes were tested with a simulated gateway. Please share only firmware, device profile and redacted results. No deletion or write-back is needed.
+
+## [1.4.0b2] - 2026-12-28
+
+Beta 2 lets administrators preview and restore selected device settings from an encrypted gateway backup. Thanks to @fubu2k for the restore feature and beta 1 hardware reports, and to @shuette42 for fixing the gateway discovery notice.
+
+### Before you update
+
+- **Home Assistant 2026.11.0 or newer** is required. Choose **v1.4.0b2** under **Settings → Marketplace → Opus GreenNet Bridge → Install other version** and restart Home Assistant.
+- **Start with a preview.** Keep a copy of your encrypted backup and its password. Use HTTPS. Leave device settings write access off for read-only checks. You do not need to delete a device or run a thorough scan.
+- **Write back changes the gateway and can change device behavior.** Use a spare device for testing. A release rollback cannot undo gateway writes. To return to beta 1 or stable 1.3.1, reinstall that version and restart. Beta 1 can open backups. Stable 1.3.1 has no backup page.
+
+### What changed
+
+- **Gateway restore** by @fubu2k ([#257](https://github.com/kegelmeier/ha-opus-greennet/pull/257)). Open **Opus GreenNet Bridge** in the sidebar, open a backup, select a device and choose **Check**. Review the target gateway, name, settings and links. **Write back** requires administrator access, device settings write access and confirmation of a recent check. Existing links are preserved when adding saved links.
+- **Device matching.** The preview and final check require the same device ID and a valid matching profile. A reply for another device cannot confirm a write. If interrupted, use **Check what is open** and verify current values before deciding whether to continue.
+- **Sun shading** ([hardware report](https://github.com/kegelmeier/ha-opus-greennet/pull/184#issuecomment-8143609480)). Both [blueprints](https://github.com/kegelmeier/ha-opus-greennet/blob/beta/1.4.0b2/docs/examples.md#blueprints) now explain rocker selection. A remains the default. Choose B if your actuator reports B. Existing automations can be edited directly.
+- **Gateway discovery** by @shuette42 ([#258](https://github.com/kegelmeier/ha-opus-greennet/pull/258)). A gateway listing itself no longer produces a spurious new-device repair.
+
+### What to test
+
+- **Preview first.** Compare the proposed changes with a known device. For a supervised write on spare hardware, confirm the readback and check that existing button links still work. Report the firmware, device profile and any unconfirmed parts. Keep backups, passwords, logs with identifying data and device IDs private.
+- **Limits.** Deleted devices must be learned in again. Room, repeater mode, heating calendars and per-channel settings require manual setup. Home Assistant data restore is outside this beta. See the [backup guide](https://github.com/kegelmeier/ha-opus-greennet/blob/beta/1.4.0b2/docs/backup-page.md).
+- **Hardware evidence.** @fubu2k tested an earlier restore build on one-channel switches with firmware 1.21.30, including interrupted writes. The beta 2 restore changes have been tested with a simulated gateway only. Thorough backup remains optional and adds radio traffic. An earlier experimental scan coincided with a gateway outage of unknown cause.
+
+## [1.4.0b1] - 2026-12-28
+
+This first 1.4 beta adds encrypted gateway backups and automatic sun shading for one blind. Thanks to @fubu2k for both features, the bilingual interfaces and the gateway tests.
+
+### Before you update
+
+- **Home Assistant 2026.11.0 or newer** is required. Under **Settings → Marketplace → Opus GreenNet Bridge → Install other version**, choose **v1.4.0b1** and restart Home Assistant. The fixes from [1.3.1](https://github.com/kegelmeier/ha-opus-greennet/releases/tag/v1.3.1) are included.
+- **To roll back**, disable any shading automation you created, reinstall **v1.3.1** and restart. Imported blueprints and encrypted backup files remain on disk. Version 1.3.1 cannot open these backups.
+
+### What to test
+
+- **Gateway backup** ([#242](https://github.com/kegelmeier/ha-opus-greennet/pull/242)). As an administrator, open **Opus GreenNet Bridge** in the sidebar. Leave **Thorough backup** off for your first run. Save a backup, reopen it and compare device names, rooms and settings. Use HTTPS and a unique password of at least 12 characters. Keep the password safe. There is no password recovery or automatic restore.
+- **Optional thorough backup** adds radio reads and can take several minutes. An earlier experimental scan coincided with a gateway outage and an uptime reset. The cause is unknown. The beta limits retries and stops on a detected disconnect. If you try it, please report the firmware, duration, completion message and any disconnect. See the [backup guide](https://github.com/kegelmeier/ha-opus-greennet/blob/beta/1.4.0b1/docs/backup-page.md).
+- **Sun shading** ([#184](https://github.com/kegelmeier/ha-opus-greennet/pull/184)). Import the [English or German blueprint](https://github.com/kegelmeier/ha-opus-greennet/blob/beta/1.4.0b1/docs/examples.md#blueprints) separately. Choose one blind, a rocker and a Date helper. Review the default 10:00–18:00 window before enabling it. Check the return position and whether a press pauses shading for the day.
+- **Contact handling** has been tested in simulation. An open, unknown or unavailable contact blocks closing. If a contact stops reporting closed while the blind is closing, the automation requests a stop. A physical stop is not guaranteed. Supervise any test and keep the path clear.
+
+Please share redacted results only. Backups can contain device keys. Keep backup files, passwords and device identifiers private.
+
+## [1.3.1] - 2026-12-27
+
+This update fixes missed sensor readings, blind movement tracking and unwanted automation triggers after a gateway reconnect. Thanks to @shuette42 for all five fixes and their regression tests.
+
+### Requirement
+- **Home Assistant 2026.11.0 or newer.** Update Opus GreenNet Bridge through **Settings → Marketplace** and restart Home Assistant.
+
+### Before you update
+- **Re-import the affected blueprints** under **Settings → Automations & scenes → Blueprints**. Choose **Re-import blueprint** for the rocker light, window handle notification and window handle blind automations you use. Marketplace updates do not replace imported copies. Check for local edits before re-importing.
+- **Verification.** These fixes were tested with simulated devices. Physical gateway and actuator testing is still pending.
+
+### Added
+- **Regression tests** cover native JSON sensor values, overlapping blind commands, device removal during setup, cancelled lock requests and gateway reconnects.
+
+### Changed
+- **Window handle automations** now wait for a change from a known position. A handle returning from `unknown` or `unavailable` to an open or tilted position no longer triggers a notification or opens a blind.
+
+### Fixed
+- **Sensor readings.** Profiles that use true/false flags now accept native JSON booleans as well as strings. This affects readings such as leak detection, power failure and motion. ([#252](https://github.com/kegelmeier/ha-opus-greennet/pull/252))
+- **Blind movement.** If a repeated command fails or is deferred, Home Assistant keeps tracking the accepted movement. A rejected repeat or a rejection on another channel leaves the original status checks scheduled. A reference run to the same target now accounts for the trip to the end stop. ([#253](https://github.com/kegelmeier/ha-opus-greennet/pull/253))
+- **Device discovery and setup.** A late gateway reply can no longer bring back a removed device or overwrite newer discovery data. Unloading the integration during the inventory check stops the pending add-device request. ([#254](https://github.com/kegelmeier/ha-opus-greennet/pull/254))
+- **AutoLock handles.** Cancelling a request during the ten-second wait clears the pending locking or unlocking state. ([#255](https://github.com/kegelmeier/ha-opus-greennet/pull/255))
+- **Blueprints.** A gateway reconnect no longer replays a rocker press. The window handle blueprint skips blinds that are unavailable or already opening. ([#256](https://github.com/kegelmeier/ha-opus-greennet/pull/256))
+
+### Known limitations
+- **Changes during an outage** cannot reliably be distinguished from restored window handle states. If a window opened while the gateway was offline, the first restored reading alone will not trigger the updated window handle blueprints.
+
+### Unchanged
+- **Water leak warnings** can still trigger when the gateway reconnects and reports a leak. The rocker blueprint still accepts the first real button press from an unknown state.
+- **Existing entity IDs and settings** are preserved. No gateway reconfiguration is required.
+
 ## [1.3.0] - 2026-12-27
 
 This release adds on-demand status checks, better position estimates for blinds and optional gateway device management. It also improves WebUI 2026 logins and recovery from missed radio reports. Thanks to @fubu2k and @shuette42 for the code and hardware tests, @nlsrchtr and @haxx-voyager for testing migration and reconnects, and @DC-KZaiser for the official gateway documentation.

@@ -85,15 +85,24 @@ software, logs and recorded device lists of a gateway with firmware 1.21.30
 | `GET /devices/stream` | Event stream | See §3 **[HW]** |
 | `GET /devices/{id}` | Late discovery of a device that sends telegrams but was missing from the list | Retried at most once per hour per device **[Code][Test]** |
 | `PUT /devices/{id}/state` | Commands, status queries | Body `{"state": {"functions": [...]}}`; answers in ~30 ms **[HW]** |
+| `GET /devices?category=Heating` | Thorough backup | Query even if the device list appears to have no zones. A failure only leaves a gap when the list could include a zone, including unknown profiles or skipped entries. See [field reports](lessons-learned.md#thorough-backup-on-firmware-12131) **[Code][Test]** |
+| `GET /devices/{id}` after failed radio reads | Thorough backup | For an actuator listed with `WrongSecureCode` and no successful parts, check the status once without radio. Only a matching device ID and another `WrongSecureCode` confirm the diagnosis. A timeout still stops further reads of that actuator **[Code][Test]** |
 | `GET/PUT /devices/{id}/configuration` | Services (ReCom) | Several seconds over the radio (8 s observed) **[HW]**. A **text value** is accepted too (`{"key": "ledColor", "value": "green"}`), changed on the device and confirmed by reading back (`ledColor` on one D2-01-01, firmware 1.21.30) |
 | `GET /devices/{id}/linkTablesMetadata` | Service (read only, on request) | `maxSize` and `currentLength` of `inbound` and `outbound` (REST API 1.0, section 5.5, firmware 2.1.002 or later) **[Ref]**; not yet read on a gateway. Other fields are ignored, a missing or invalid number keeps the known value. Section 5.5 names a radio read only for `linkTables` and says nothing for this path, so it is queued like a radio request with the ReCom timeout and never repeated. Refused before any request unless `systemInfo.version` names firmware 2.1.002 or newer **[Code][Test]** |
 | `GET /devices/{id}/parameters` | Service (ReCom) | **[HW]** |
 | `GET /devices/{id}/keyOverrides` | Service (read only, on request) | Object per measurement with `factor`, `offset`, `decimalPlaces`, `unit` (REST API 1.0, section 5.5, firmware 2.1.002 or later). Only these four fields with a value of the documented type are passed on; an invalid field is left out, a missing block reads as no corrections. Queued like a radio request with the ReCom timeout, because the documentation does not say whether the gateway asks the device. Firmware 1.21.30 answers HTTP 400 with code 2000 (unknown path) **[HW]**, so the action is refused before any request unless `systemInfo.version` names firmware 2.1.002 or newer (first three dotted numbers; no version, older or unknown means refused) **[Code][Test]**. `PUT` replaces the whole list and is not used **[Ref][Code][Test]** |
 | `POST /system/receiveMode` | Buttons *Start learn mode* / *Stop learn mode*, firmware 1.21 or newer only, with write access | Body `{"receiveMode": "learnMode"}` or `"normalMode"` (no envelope, exact spelling), no `baseId`; the answer reports the mode now in force; learn mode ends after 180 s (REST API 4.1). Sent once, never repeated; only the answer to the newest request changes what is shown, and an answer arriving after unloading changes nothing **[Code][Test]**. On 1.21.30 `learnMode` and `normalMode` were each answered with HTTP 200 and the new mode, and `GET` read the same mode back; the end after 180 s was not observed **[HW]** |
+| `PUT /devices/{id}/linkTables`, `POST /devices/{id}` with `friendlyId` and, before firmware 2.x, `deviceId` | Gateway restore of the backup page (administrator, write access, after a check) | Sent once, never repeated, then read back; the link table sent is the present one plus the saved links **[Code][Test]**. Firmware 1.21.30 answers a name without `deviceId` in the body with status 400 (`missing device ID`) and keeps room, settings and links when it is sent **[HW]**. On one D2-01-01 with firmware 1.21.30, `PUT linkTables` replaced each list (`inbound`, `outbound`) that was sent and kept one that was left out: an entry went away only with an explicit empty list **[HW]**. Link tables and names on 2.x **[Assumption]** |
 | `GET /devices/{id}/linkTables` | Service (ReCom, read only) | Same structure as the `linkTables` block of the device object plus `lastUpdateTime`; `outbound` names the gateway itself **[HW]** |
 | `DELETE /devices/{id}` | Separate opt-in after local removal | Warn about host deletion including all associated devices before the first confirmation. A 3804 stops the flow. Only a 3808 and a second confirmation permit `forceDelete=true` (REST API §5.4) **[Code][Test]** |
 | `POST /devices` | Add by IoT label with write access on WebUI 2026 | Send once after checking a complete device list for the normalized ID, including devices awaiting adoption (REST API §5.4) **[Code][Test]** |
 | `POST /devices/{id}` | Taking over a found device (Repairs, with write access and after the user submits the form) | Body `{"device": {"operable": true, "friendlyId": "<name>"}}` and nothing else (REST API 5.4: any other field is code 2005); sent once, never repeated; the `device` object of the answer is applied like a list entry **[Ref][Code][Test]**; on firmware 1.21.x **[Assumption]** |
+
+Some gateways list their own EURID in the device inventory. Exclude that entry
+from discovery, adoption and restore targets. For restore, compare device IDs
+case-insensitively and require a matching, well-formed EEP. A single-device
+reply must identify the requested device before planning writes or confirming
+them. A different ID must never redirect a write. **[Code][Test]**
 
 The device object of `GET /devices` and of the stream snapshot carries the same
 `linkTables` block for actuators (37 of them in the recorded list), without a
@@ -227,6 +236,9 @@ pretty-printed JSON documents back to back without delimiters
   queue. **[Code][Test]**
 - A queued background status check is dropped before sending if feedback or a
   newer command made it unnecessary (`superseded`). **[Code][Test]**
+- A rejected repeat of an accepted blind movement preserves the original
+  status checks. Rejecting a command on another channel also leaves those
+  checks intact. **[Code][Test]**
 - A delayed status check whose timer fires while the previous check of the
   same channel is in flight is sent after that one; it is not lost.
   **[Code][Test]**
@@ -636,6 +648,7 @@ earlier firmware the same routes without the prefix are avoided as well
 | Network and radio writes of the Base API | Restart the gateway, the WLAN interface or services |
 | `PUT /api/core/devices/discover` | Starts a device search |
 
-Further documented writes (`learnIn`, measurement corrections, writing link tables) are not used either.
+Further documented writes (`learnIn`, measurement corrections) are not used either. Link
+tables are written only by the gateway restore (section 2).
 `GET /api/base/system/release/status` returns only a result code, not a
 version, so it is no basis for a firmware check. **[Ref][Code]**

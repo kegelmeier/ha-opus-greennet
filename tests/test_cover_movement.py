@@ -358,6 +358,7 @@ async def test_rejected_command_does_not_clear_another_channels_motion(
     assert other.movement == "opening"
     assert ("DEV1", 0) not in coord._cover_movements
     assert ("DEV1", 1) in coord._cover_movements
+    assert ("DEV1", 1) in coord._pending_reconciliation_queries
     assert timers[-1][2].called
 
 
@@ -642,8 +643,15 @@ async def test_failed_or_deferred_repeated_command_keeps_active_movement(
     assert coord._cover_movements["DEV1", 0] is running  # noqa: SLF001
     assert running.accepted is True
     assert channel.movement == "opening"
-    if status == 201:
-        assert ("DEV1", 0) in coord._pending_reconciliation_queries
+    assert ("DEV1", 0) in coord._pending_reconciliation_queries
+    # The first move still needs a status read after its original deadline.
+    radio.auto_respond = True
+    clock[0] = running.ends_at
+    timers[0][1](None)
+    clock[0] += 10
+    await fire_timer(coord, timers[1])
+    assert_status_queries(radio, 1)
+    assert len(radio.sent) == 3  # Two user commands and one read.
 
 
 async def test_timed_out_repeated_command_keeps_active_movement(motion, radio, timers):

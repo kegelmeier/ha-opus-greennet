@@ -30,7 +30,7 @@ import math
 import random
 import re
 from collections import deque
-from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -774,6 +774,16 @@ class OpusGreenNetCoordinator:
     def available(self) -> bool:
         """Return whether the gateway answers and its event stream is open."""
         return not self._unloaded and self._gateway_available
+
+    @property
+    def outages(self) -> int:
+        """Return how often the gateway has become unavailable."""
+        return self._outage_generation
+
+    @property
+    def unloaded(self) -> bool:
+        """Return whether the entry was unloaded; a reload makes a new coordinator."""
+        return self._unloaded
 
     async def async_setup(self) -> None:
         """Read identity and uptime, then take the devices from the stream.
@@ -1571,6 +1581,9 @@ class OpusGreenNetCoordinator:
         the gateway lists the device again or the user deletes it in Home
         Assistant.
         """
+        if device_id.upper() == self.eag_id.upper():
+            # Added by an earlier version: the gateway is no device of its own.
+            return
         if device_id in self.devices or device_id in self._deleted_devices:
             return
         _LOGGER.warning(
@@ -2926,7 +2939,11 @@ class OpusGreenNetCoordinator:
                     device.last_command_error = (
                         err.translation_placeholders or {}
                     ).get("reason") or "rejected"
-                    self._cancel_reconciliation_queries(device_id)
+                    # A rejected cover command can repeat an accepted move.
+                    # The exception handler below cleans up only moves this
+                    # request started. Keep checks for earlier moves intact.
+                    if device.entity_type != "cover" or is_query:
+                        self._cancel_reconciliation_queries(device_id)
                     self._dispatch_state(device)
                 elif err.translation_key == "request_timeout":
                     # A missing acknowledgement only fails this entity action.
@@ -3220,14 +3237,16 @@ class OpusGreenNetCoordinator:
         path = OpusGatewayClient.device_path(device_id)
         if force:
             path = f"{path}?forceDelete=true"
-        await self._async_radio_request(
-            device_id,
-            lambda: self.client.async_delete(path),
-            priority=PRIORITY_COMMAND,
-            kind="device_delete",
-            before_send=lambda: self._require_write_access(device_id),
-            values={"forceDelete": True} if force else None,
-        )
+        # Not while its settings are written, for example by a restore.
+        async with self.setting_lock(device_id):
+            await self._async_radio_request(
+                device_id,
+                lambda: self.client.async_delete(path),
+                priority=PRIORITY_COMMAND,
+                kind="device_delete",
+                before_send=lambda: self._require_write_access(device_id),
+                values={"forceDelete": True} if force else None,
+            )
 
     async def _async_inventory_contains(self, device_id: str) -> bool:
         """Check the complete list, including devices awaiting adoption."""
@@ -3474,6 +3493,45 @@ class OpusGreenNetCoordinator:
                 self._save_setting_guards()
         self._dispatch_state(device)
 
+    def setting_lock(self, device_id: str) -> asyncio.Lock:
+        """Return the lock that keeps two changes of a device's settings apart."""
+        return self._setting_locks.setdefault(device_id, asyncio.Lock())
+
+    async def async_read_and_show_settings(
+        self, device_id: str, written: Iterable[str] = ()
+    ) -> JsonObject:
+        """Read the settings of a device for a gateway restore and show them.
+
+        The keys are taken as well: a device that was just learned in may not
+        have listed its settings yet, and only listed ones can be written. The
+        ``written`` settings are protected from an older device list, like
+        after any other confirmed write. Nothing is shown if another write to
+        the device started or finished meanwhile: that one is newer.
+        """
+        started = self._setting_writes.get(device_id, 0)
+        document = await self.async_get_device_configuration(device_id)
+        if self._setting_writes.get(device_id, 0) == started:
+            self._show_read_settings(device_id, document, written)
+        return document
+
+    @callback
+    def _show_read_settings(
+        self, device_id: str, document: JsonObject, written: Iterable[str]
+    ) -> None:
+        if (device := self.get_device(device_id)) is None:
+            return
+        if (keys := protocol.configuration_keys(document)) is not None:
+            device.update_reported_settings(keys)
+        written = frozenset(written)
+        for function in protocol.configuration_state_functions(document):
+            key = str(function.get("key"))
+            previous = device.setting_reading(key)
+            device.update_from_telegram({"functions": [function]})
+            value = device.setting_reading(key)
+            if key in written and value is not None:
+                self._guard_confirmed_setting(device_id, key, previous, value)
+        self._dispatch_state(device)
+
     async def async_restore_setting_guards(
         self, store: Store[StoredSettingGuards]
     ) -> None:
@@ -3631,7 +3689,7 @@ class OpusGreenNetCoordinator:
                 raise request_error("device_not_found", device_id)
             if key == KEY_ROUTING_TIME:
                 self._require_reported_setting(device, key)
-            async with self._setting_locks.setdefault(device_id, asyncio.Lock()):
+            async with self.setting_lock(device_id):
                 if key == KEY_REPEATER_STATE:
                     await self._async_set_repeater_state(device, option)
                 else:
@@ -3674,7 +3732,7 @@ class OpusGreenNetCoordinator:
         if device is None:
             raise request_error("device_not_found", device_id)
         self._require_reported_setting(device, key)
-        async with self._setting_locks.setdefault(device_id, asyncio.Lock()):
+        async with self.setting_lock(device_id):
             if isinstance(value, (int, float)) and (
                 conflicts := device.setting_conflicts(key, value=value)
             ):
@@ -3774,6 +3832,20 @@ class OpusGreenNetCoordinator:
             kind="repeater_state_read",
         )
 
+    async def async_get_device_calendar(self, device_id: str) -> JsonObject:
+        """Read the calendar of a heating zone (``GET .../calendar``).
+
+        Whether the gateway asks the device for it is not documented, so it
+        waits for its turn like a radio request.
+        """
+        path = OpusGatewayClient.device_path(device_id, "calendar")
+        return await self._async_radio_request(
+            device_id,
+            lambda: self.client.async_get(path, timeout=RECOM_TIMEOUT),
+            priority=PRIORITY_QUERY,
+            kind="calendar_read",
+        )
+
     async def _async_set_repeater_state(
         self, device: EnOceanDevice, option: str
     ) -> None:
@@ -3858,12 +3930,60 @@ class OpusGreenNetCoordinator:
         )
         return {"keyOverrides": protocol.key_overrides(document)}
 
-    async def async_get_device_link_tables(self, device_id: str) -> JsonObject:
-        """Read the link tables stored on a device (read only).
+    async def async_rename_gateway_device(
+        self, device_id: str, friendly_id: str
+    ) -> None:
+        """Give a device a name on the gateway; sent once, never repeated.
+
+        Only used by the gateway restore of the backup page. Firmware 1.21
+        refuses the request without the device ID in the body ("missing device
+        ID", status 400). From 2.x on it is left out, as in the documented
+        request that takes over a device.
+        """
+        self._require_write_access(device_id)
+        path = OpusGatewayClient.device_path(device_id)
+        device: JsonObject = {"friendlyId": friendly_id}
+        major = protocol.firmware_major_version(self.gateway_info.get("version"))
+        if major is None or major < 2:
+            device["deviceId"] = device_id
+        body: JsonObject = {"device": device}
+        await self._async_radio_request(
+            device_id,
+            lambda: self.client.async_post(path, body),
+            priority=PRIORITY_QUERY,
+            kind="device_rename",
+            before_send=lambda: self._require_write_access(device_id),
+            values={"friendlyId": friendly_id},
+        )
+
+    async def async_set_device_link_tables(
+        self, device_id: str, tables: JsonObject
+    ) -> None:
+        """Write the link tables of a device; sent once, never repeated.
+
+        Each list in ``tables`` has to be complete and unmasked: the gateway
+        replaces the lists it gets and keeps one that is left out. Only used by
+        the gateway restore of the backup page.
+        """
+        self._require_write_access(device_id)
+        path = OpusGatewayClient.device_path(device_id, "linkTables")
+        body = {"linkTables": tables}
+        await self._async_radio_request(
+            device_id,
+            lambda: self.client.async_put(path, body, timeout=RECOM_TIMEOUT),
+            priority=PRIORITY_QUERY,
+            kind="link_tables_write",
+            before_send=lambda: self._require_write_access(device_id),
+        )
+
+    async def async_get_device_link_tables(
+        self, device_id: str, *, mask: bool = True
+    ) -> JsonObject:
+        """Read the link tables stored on a device.
 
         The wall switches a device listens to and the devices it reports to.
-        The gateway's own EURID is masked in the answer. There is deliberately
-        no write counterpart.
+        The gateway's own EURID is masked in the answer unless ``mask`` is off,
+        which only the gateway restore needs.
         """
         path = OpusGatewayClient.device_path(device_id, "linkTables")
         document = await self._async_radio_request(
@@ -3872,6 +3992,8 @@ class OpusGreenNetCoordinator:
             priority=PRIORITY_QUERY,
             kind="link_tables_read",
         )
+        if not mask:
+            return document
         masked = protocol.mask_gateway_id(document, self.eag_id)
         # mask_gateway_id keeps the type of a JSON object.
         return masked if isinstance(masked, dict) else document
