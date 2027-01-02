@@ -19,7 +19,7 @@ from homeassistant.core import HomeAssistant
 from custom_components.opus_greennet.config_backup.gateway_restore import link_key
 from custom_components.opus_greennet.config_backup.manager import BackupManager
 from tests.fake_gateway import FakeGateway, device_object
-from tests.ha_helpers import setup_bridge
+from tests.ha_helpers import setup_bridge, wait_until
 from tests.test_config_backup import PASSWORD, _finish, _no_rests, _writes
 
 __all__ = ["_no_rests"]
@@ -125,6 +125,12 @@ class House:
         self.manager.async_gateway_restore(check["id"])
         return await _finish(self.manager)
 
+    async def undo(self, undo_id: str) -> dict[str, Any]:
+        """Take back all that a backup from before writing holds, like the page."""
+        shown = await self.manager.async_gateway_show(undo_id, PASSWORD)
+        assert shown["undo"] is True
+        return await self.write(undo_id, [device["id"] for device in shown["devices"]])
+
     async def restart(self) -> None:
         """Stop the job and forget everything that is not on the disk."""
         task = self.manager._task
@@ -177,8 +183,16 @@ async def house(hass: HomeAssistant, gateway: FakeGateway) -> House:
     return house
 
 
-async def test_all_devices_come_back_(house: House) -> None:
-    """Without any trouble, the devices hold exactly what was saved."""
+def _undo_id(job: dict[str, Any]) -> str:
+    undo_id = job["result"]["undo_id"]
+    assert isinstance(undo_id, str)
+    return undo_id
+
+
+async def test_all_devices_come_back_and_the_undo_takes_all_of_it_back(
+    house: House,
+) -> None:
+    """Without any trouble: exactly the saved state, then exactly the one before."""
     assert set(house.differs(house.saved)) == set(IDS)
     job = await house.write()
     assert [d["errors"] for d in job["result"]["devices"]] == [[]] * len(IDS)
@@ -186,12 +200,16 @@ async def test_all_devices_come_back_(house: House) -> None:
     # Each part of each device once.
     assert len(_writes(house.gateway)) == len(set(_writes(house.gateway)))
 
+    undone = await house.undo(_undo_id(job))
+    assert not any(d["errors"] for d in undone["result"]["devices"])
+    assert house.differs(house.new) == {} == await house.open(_undo_id(job))
+
 
 @pytest.mark.parametrize("place", ["name", "settings", "links", "between"])
 async def test_a_restart_in_the_middle_leaves_nothing_unnamed(
     house: House, place: str
 ) -> None:
-    """After it, the page names what is missing, and writes only that."""
+    """After it, the page names what is missing, writes only that and can undo it."""
     third = f"/devices/{IDS[2]}"
     stop_at = {
         "name": ("POST", third),
@@ -221,11 +239,19 @@ async def test_a_restart_in_the_middle_leaves_nothing_unnamed(
     # What was confirmed before is not named any more.
     assert not named.keys() & {IDS[0], IDS[1]}
 
+    first_undo = next(
+        b["id"] for b in house.manager.store.describe_all() if b["safety"]
+    )
     job = await house.write(devices=named)
     assert not any(d["errors"] for d in job["result"]["devices"])
     assert house.differs(house.saved) == {} == await house.open()
     # Nothing is written to a device that is done.
     assert not [p for _, p in _writes(house.gateway) if IDS[0] in p or IDS[1] in p]
+
+    # Both undo backups together lead back to the start.
+    await house.undo(_undo_id(job))
+    await house.undo(first_undo)
+    assert house.differs(house.new) == {}
 
 
 async def test_a_gateway_that_goes_away_in_the_middle(house: House) -> None:
@@ -349,3 +375,58 @@ async def test_names_that_were_swapped_come_back(house: House) -> None:
     assert all(results[key]["errors"] for key in missing)
     named = await house.open()
     assert all(parts <= named.get(key, set()) for key, parts in missing.items())
+
+
+async def test_a_restart_during_the_undo(house: House) -> None:
+    """The undo itself is named as open and can be finished."""
+    undo_id = _undo_id(await house.write())
+    check = await house.check(undo_id, IDS)
+    reached = asyncio.Event()
+
+    async def hold(method: str, path: str, body: Any) -> None:
+        if (method, path) == ("PUT", f"/devices/{IDS[3]}/configuration"):
+            reached.set()
+            await asyncio.sleep(0.3)
+
+    house.gateway.on_request = hold
+    house.manager.async_gateway_restore(check["id"])
+    await wait_until(reached.is_set, 20)
+    await house.restart()
+    house.gateway.on_request = None
+    await asyncio.sleep(0.4)
+    missing = house.differs(house.new)
+    named = await house.open(undo_id)
+    assert missing and all(p <= named.get(k, set()) for k, p in missing.items())
+    job = await house.write(undo_id, named)
+    assert not any(d["errors"] for d in job["result"]["devices"])
+    assert house.differs(house.new) == {} == await house.open(undo_id)
+
+
+@pytest.mark.parametrize("whole", [True, False])
+async def test_the_backup_is_not_open_any_more_after_the_undo(
+    house: House, whole: bool
+) -> None:
+    """Only if all of it was taken back, and not while the undo is unfinished."""
+    silent = f"/devices/{IDS[0]}/configuration"
+    house.gateway.status[silent] = 504
+    undo_id = _undo_id(await house.write())
+    assert await house.open() == {IDS[0]: {"settings"}}
+    house.gateway.status.clear()
+    if not whole:
+        await house.write(undo_id, IDS[1:])
+        assert await house.open() == {IDS[0]: {"settings"}}
+        return
+    refused = f"/devices/{IDS[1]}/configuration"
+
+    async def refuse(method: str, path: str, body: Any) -> None:
+        house.gateway.status.pop(refused, None)
+        if (method, path) == ("PUT", refused):
+            house.gateway.status[refused] = 502
+
+    house.gateway.on_request = refuse
+    await house.undo(undo_id)
+    assert await house.open() == {IDS[0]: {"settings"}}
+    house.gateway.on_request = None
+    house.gateway.status.clear()
+    await house.undo(undo_id)
+    assert house.differs(house.new) == {} == await house.open()

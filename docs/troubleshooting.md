@@ -37,13 +37,16 @@ ignored entry to see it again.
 ### "The gateway address is not in the local network"
 
 For gateways that use unencrypted HTTP, the integration checks the configured
-address during setup. If a host name is configured, it checks every address the
-name resolves to at that point. An entry with an address outside the local
-network still loads if it can connect, and **Settings → System → Repairs**
-shows this notice because the login can be read on the way. Choose
+address during setup, and a host name again with every new connection. An entry
+with an IP address outside the local network still loads if it can connect, and
+**Settings → System → Repairs** shows this notice because the login can be read
+on the way. A host name is connected only to those of its addresses that are in
+the local network. If it has none, nothing is sent and the gateway stays
+unavailable. Choose
 **Reconfigure** in the integration's menu and enter the gateway's local
 address, or reach the gateway through a VPN. The notice disappears the next
-time the integration loads with a local address.
+time the integration loads with a local address, or when the host name leads
+only to local addresses again.
 
 ### "The gateway will soon stop answering on its HTTP port"
 
@@ -107,9 +110,11 @@ HTTPS, even before the gateway answers there.
 diagnostics** creates a redacted report: gateway status, devices, channel
 state, last update source and the latest command error. Addresses,
 credentials, identifiers and the gateway's HomeKit setup code (also as QR
-payload) are redacted, and so is every field whose name contains *password*,
-*passwd*, *passphrase*, *secret*, *token*, *psk*, *credential*, *api key* or
-*private key*, also in gateway data the integration does not know yet. Share
+payload) are redacted. Of the gateway information and of the links of a device, only
+fields the integration knows show their value (versions, model, processes,
+counters, limits, rocker and channel); any other field keeps its name only. A
+field whose name contains *password*, *secret*, *token* or the like is redacted
+wherever it appears. Share
 only the relevant part of the report when asking for help.
 
 The same facts are visible in Home Assistant without a download: the gateway

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import pytest
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from custom_components.opus_greennet.api import OpusApiError
 from custom_components.opus_greennet.config_backup import store
@@ -23,7 +23,7 @@ from custom_components.opus_greennet.config_backup.manager import (
 from custom_components.opus_greennet.config_backup.saved_device import describe_link
 from custom_components.opus_greennet.const import CONF_ALLOW_SETTING_WRITES, DOMAIN
 from custom_components.opus_greennet.coordinator import OpusGreenNetCoordinator
-from tests.fake_gateway import FakeGateway
+from tests.fake_gateway import FakeGateway, device_object
 from tests.ha_helpers import setup_bridge
 from tests.test_config_backup import (
     DEVICE,
@@ -244,6 +244,18 @@ async def test_write_access_turned_off_stops_waiting_requests(
     coordinator._radio_queue.release()
     results = await asyncio.gather(*waiting, return_exceptions=True)
     assert all(isinstance(result, HomeAssistantError) for result in results)
+    assert _writes(gateway) == []
+
+
+async def test_an_empty_list_of_links_is_never_sent(
+    gateway: FakeGateway, checked: Checked
+) -> None:
+    """Whatever wants to write it: the request does not leave Home Assistant."""
+    _, coordinator, _ = checked
+    for tables in ({"inbound": []}, {"inbound": [], "outbound": [LINK]}):
+        with pytest.raises(ServiceValidationError) as error:
+            await coordinator.async_set_device_link_tables(DEVICE, tables)
+        assert error.value.translation_key == "empty_link_table"
     assert _writes(gateway) == []
 
 
@@ -519,6 +531,41 @@ async def test_a_restore_names_its_backup(checked: Checked) -> None:
     assert manager.job["backup_id"] == backup_id is not None
 
 
+@pytest.mark.parametrize("eurid", [None, ", FEF7ABCD", "FEF7ABC", "FEF7ABCD (F6-02"])
+@pytest.mark.parametrize("known", [False, True])
+async def test_a_transmitter_that_only_a_backup_knows_is_pointed_out(
+    gateway: FakeGateway, checked: Checked, eurid: str | None, known: bool
+) -> None:
+    """It can belong to somebody else, whatever name and ID the file gives it."""
+    manager, _, _ = checked
+    (made,) = manager.store.describe_all()
+    backup = store.parse_gateway_backup(manager.store.read(made["id"]), PASSWORD)
+    stranger = "FEF7ABCD"
+    sender = device_object(stranger, "F6-02-01", friendly_id="Wall switch")
+    backup["devices"].append(sender)
+    backup["eurid"] = eurid or backup["eurid"]
+    link = {"deviceId": stranger, "eep": "F6-02-01"}
+    for part in (backup["devices"][0], backup["radio_reads"][DEVICE]["linkTables"]):
+        part["linkTables"]["inbound"] = [link]
+    if known:
+        gateway.devices.append(sender)
+    data = store.encrypt(json.dumps(backup).encode(), PASSWORD)
+    other = manager.store.write("gateway", data)
+    (listed,) = manager.gateways()
+    manager.async_gateway_check(listed["entry_id"], other, PASSWORD, [DEVICE])
+    job = await _finish(manager)
+    assert job["state"] == "done", job
+    (device,) = job["result"]["devices"]
+    (added,) = (line for line in device["changes"] if line.endswith(": add"))
+    if known:
+        assert added == f"Button/sensor Wall switch, {stranger} (F6-02-01): add"
+        assert device["notes"] == []
+    else:
+        name = f"Wall switch (according to the backup), {stranger}"
+        assert added == f"Button/sensor {name} (F6-02-01): add"
+        assert "…ABCD" in str(device["notes"]) and "Only go on" in str(job["lines"])
+
+
 async def test_a_check_and_a_restore_never_show_the_id_of_another_gateway(
     hass: HomeAssistant, gateway: FakeGateway, checked: Checked
 ) -> None:
@@ -536,7 +583,7 @@ async def test_a_check_and_a_restore_never_show_the_id_of_another_gateway(
             "inbound": [],
         }
     text = json.dumps(backup).encode()
-    other = manager.store.write(store.encrypt(text, PASSWORD))
+    other = manager.store.write("gateway", store.encrypt(text, PASSWORD))
     (listed,) = manager.gateways()
     manager.async_gateway_check(listed["entry_id"], other, PASSWORD, [DEVICE])
     job = await _finish(manager)

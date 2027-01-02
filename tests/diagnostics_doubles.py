@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock
 
 
 def diagnostics_coordinator(**fields: Any) -> SimpleNamespace:
@@ -27,3 +29,12 @@ def diagnostics_coordinator(**fields: Any) -> SimpleNamespace:
         "position_origin": lambda device_id, channel_id: None,
     }
     return SimpleNamespace(**{**defaults, **fields})
+
+
+def diagnostics_hass() -> MagicMock:
+    """Return a Home Assistant double that runs executor jobs at once."""
+
+    async def run(job: Callable[..., Any], *args: Any) -> Any:
+        return job(*args)
+
+    return MagicMock(async_add_executor_job=run)

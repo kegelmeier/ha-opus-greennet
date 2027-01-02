@@ -114,7 +114,7 @@ async def test_duplicate_removal_raises_one_persistent_fixable_issue(
     # explains that the gateway does not list it; no second duplicate notice.
     assert set(_domain_issues(hass)) == {
         ISSUE_ID,
-        f"device_deleted_on_gateway_{PREFIX}",
+        f"device_deleted_on_gateway_{entry.entry_id}_{PREFIX.split('_', 1)[1]}",
     }
     # Raising the issue is local: no request was sent to the gateway for it.
     assert not [method for method, _, _ in gateway.requests if method == "PUT"]

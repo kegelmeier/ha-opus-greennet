@@ -7,6 +7,10 @@ blueprint:
     The leak sensor reports only when its state changes. It shows unavailable
     during a gateway outage, which is not treated as dry: a repeated warning
     continues until the sensor reports dry.
+
+    A leak that is already reported when Home Assistant starts or the
+    automations are reloaded is warned about as well. If an action fails, the
+    repeated warning goes on, and a notification in Home Assistant says so.
   domain: automation
   author: Opus GreenNet Bridge
   source_url: https://github.com/kegelmeier/ha-opus-greennet/blob/main/blueprints/automation/opus_greennet/water_leak_warning.yaml
@@ -27,12 +31,28 @@ blueprint:
       description: >-
         The actions that deliver the warning, for example a notify action of
         your phone, a siren or lights. The variable trigger.to_state holds the
-        leak sensor. The default creates a persistent notification.
+        leak sensor; after a start of Home Assistant its name lists all
+        sensors that report a leak, and its times are text: write
+        trigger.to_state.last_changed | as_datetime to calculate with one. If one action fails, the ones after it in
+        this list do not run in that round. Put a siren or a socket into the
+        next field. The default creates a persistent notification.
       default:
         - action: persistent_notification.create
           data:
             title: Water leak
-            message: "{{ trigger.to_state.name }} reports a water leak."
+            # This message is Markdown, and a name must not change how it looks.
+            message: >-
+              {{ trigger.to_state.name | regex_replace('([!-/:-@\\[-`{-~])', '\\\\\\1') }}
+              reports a water leak.
+      selector:
+        action:
+    protection:
+      name: Siren or switch off
+      description: >-
+        Optional actions that must not depend on the warning above, for example
+        to switch on a siren or to switch off a socket. They start at the same
+        time and run even if a message cannot be delivered.
+      default: []
       selector:
         action:
     repeat_minutes:
@@ -47,31 +67,133 @@ blueprint:
           unit_of_measurement: min
           mode: box
 
+# One run per leak. A sensor that reports its leak again after an outage starts a
+# new run, and the older run of that sensor ends, so runs do not pile up.
 mode: parallel
-max: 10
-max_exceeded: silent
+max: 25
 
 variables:
+  leak_sensors: !input leak_sensors
   repeat_minutes: !input repeat_minutes
 
 triggers:
   - trigger: state
     entity_id: !input leak_sensors
     to: "on"
+  # These two do not fire the trigger above for a leak that is already reported.
+  - trigger: homeassistant
+    id: start
+    event: start
+  - trigger: event
+    id: reload
+    event_type: automation_reloaded
 
 actions:
+  - variables:
+      from_start: "{{ trigger.id in ['start', 'reload'] }}"
+      # Each sensor with the time of its report. A reload leaves a leak alone that
+      # another run still warns about, or that was warned about once.
+      wet: >-
+        {%- set ns = namespace(found=[]) -%}
+        {%- if trigger.id not in ['start', 'reload'] -%}
+        {%- set ns.found = [[trigger.entity_id, as_timestamp(trigger.to_state.last_changed)]] -%}
+        {%- elif trigger.id == 'start' or state_attr(this.entity_id, 'current') | int(0) <= 1 -%}
+        {%- set warned = as_timestamp(this.attributes.last_triggered, 0) -%}
+        {%- for sensor in leak_sensors -%}
+        {%- if is_state(sensor, 'on') -%}
+        {%- set since = as_timestamp(states[sensor].last_changed) -%}
+        {%- if trigger.id == 'start' or repeat_minutes | int(0) > 0 or warned < since -%}
+        {%- set ns.found = ns.found + [[sensor, since]] -%}
+        {%- endif -%}
+        {%- endif -%}
+        {%- endfor -%}
+        {%- endif -%}
+        {{ ns.found }}
+  - alias: Nothing reports a leak
+    condition: template
+    value_template: "{{ wet | count > 0 }}"
   - repeat:
       sequence:
+        - if:
+            - condition: template
+              value_template: "{{ from_start }}"
+          then:
+            - alias: "The leak was reported before this run: name the sensors"
+              variables:
+                trigger: >-
+                  {%- set ns = namespace(left=[]) -%}
+                  {%- for sensor, since in wet -%}
+                  {%- set now_state = states[sensor] -%}
+                  {%- if now_state is none or (now_state.state != 'off'
+                        and not (now_state.state == 'on' and as_timestamp(now_state.last_changed) > since)) -%}
+                  {%- set ns.left = ns.left + [sensor] -%}
+                  {%- endif -%}
+                  {%- endfor -%}
+                  {%- set first = ns.left[0] if ns.left else wet[0][0] -%}
+                  {%- set names = ns.left | map('state_attr', 'friendly_name')
+                                  | reject('none') | join(', ') or first -%}
+                  {%- set changed = ((wet | selectattr(0, 'eq', first) | first)[1]
+                                     | as_datetime).isoformat() -%}
+                  {{ {'id': 'start', 'entity_id': first, 'from_state': none,
+                      'to_state': {'entity_id': first, 'state': 'on', 'name': names,
+                                   'attributes': {'friendly_name': names, 'device_class': 'moisture'},
+                                   'last_changed': changed,
+                                   'last_updated': states[first].last_updated.isoformat()
+                                                   if states[first] else changed}} }}
         - alias: Warn
-          sequence: !input warning
+          parallel:
+            - alias: Siren or switch off
+              sequence: !input protection
+              continue_on_error: true
+            - sequence:
+                - variables:
+                    delivered: false
+                - alias: Message
+                  continue_on_error: true
+                  sequence:
+                    - sequence: !input warning
+                    - variables:
+                        delivered: true
+                - if:
+                    - condition: template
+                      value_template: "{{ not delivered }}"
+                  then:
+                    - alias: Say that an action failed
+                      action: persistent_notification.create
+                      data:
+                        title: "Water leak: action failed"
+                        message: >-
+                          An action of the water leak warning failed. Look at the trace of the automation.
+                        notification_id: "opus_water_leak_{{ this.entity_id }}"
         - if:
             - condition: template
               value_template: "{{ repeat_minutes | int(0) <= 0 }}"
           then:
             - stop: Warned once
-        - delay:
+        - alias: "Wait for the next round, or until nothing is left to warn about"
+          wait_template: >-
+            {%- set ns = namespace(left=[]) -%}
+            {%- for sensor, since in wet -%}
+            {%- set now_state = states[sensor] -%}
+            {%- if now_state is none or (now_state.state != 'off'
+                  and not (now_state.state == 'on' and as_timestamp(now_state.last_changed) > since)) -%}
+            {%- set ns.left = ns.left + [sensor] -%}
+            {%- endif -%}
+            {%- endfor -%}
+            {{ ns.left | count == 0 }}
+          timeout:
             minutes: "{{ repeat_minutes | int(0) }}"
+          continue_on_timeout: true
       until:
-        - alias: The sensor reports dry again
+        - alias: "Every sensor reports dry again, or a newer run warns about it"
           condition: template
-          value_template: "{{ is_state(trigger.entity_id, 'off') }}"
+          value_template: >-
+            {%- set ns = namespace(left=[]) -%}
+            {%- for sensor, since in wet -%}
+            {%- set now_state = states[sensor] -%}
+            {%- if now_state is none or (now_state.state != 'off'
+                  and not (now_state.state == 'on' and as_timestamp(now_state.last_changed) > since)) -%}
+            {%- set ns.left = ns.left + [sensor] -%}
+            {%- endif -%}
+            {%- endfor -%}
+            {{ ns.left | count == 0 }}

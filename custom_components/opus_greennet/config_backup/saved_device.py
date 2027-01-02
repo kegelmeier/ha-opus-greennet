@@ -12,7 +12,7 @@ from homeassistant.helpers import device_registry as dr
 
 from ..const import DOMAIN, KEY_CHANNEL
 from ..coordinator import OpusGreenNetCoordinator
-from ..protocol import MASKED_GATEWAY_ID, metadata_text
+from ..protocol import MASKED_GATEWAY_ID, metadata_text, room_text
 from .gateway_engine import (
     DEVICE_ID_RE,
     Places,
@@ -31,6 +31,8 @@ from .texts import tr
 type Link = dict[str, Any]
 
 SIDES = ("inbound", "outbound")
+# More links on one side than any device can hold: actuators have some dozen places.
+MAX_LINKS = 500
 # Profiles of buttons and sensors: a link with one of them leads to no gateway.
 SENDER_EEPS = ("A5-04-", "A5-07-", "A5-08-", "A5-20-", "A5-30-", "D5-", "F6-")
 # Names for the page; any other setting is shown with its own key.
@@ -87,6 +89,22 @@ READ_ONLY_PARAMETERS = frozenset({"lastVerticalMovementTime"})
 
 
 @dataclass(frozen=True)
+class Undo:
+    """What a restore wrote to a device, to take it back."""
+
+    # Name and room from before, None if there was none.
+    label: str | None
+    place: str | None
+    # What was written, and all settings from before.
+    name: str | None
+    parameters: dict[str, Any]
+    before: dict[str, Any]
+    # The links that were added, and those from before.
+    remove: dict[str, list[Link]]
+    links: dict[str, list[Link]]
+
+
+@dataclass(frozen=True)
 class SavedDevice:
     """What a backup holds about one device; never any device key."""
 
@@ -99,6 +117,8 @@ class SavedDevice:
     links: dict[str, list[Link]]
     repeater: str | None = None
     units: dict[str, str] = field(default_factory=dict)
+    # Only if this is to take back a restore.
+    undo: Undo | None = None
 
 
 def name_text(value: Any) -> str | None:
@@ -177,7 +197,7 @@ def saved_devices(backup: Mapping[str, Any]) -> dict[str, SavedDevice]:
         found[key] = SavedDevice(
             device_id=key,
             name=name_text(device.get("friendlyId")),
-            location=name_text(device.get("location")),
+            location=room_text(device.get("location")) or None,
             eep=first_eep(device),
             actuator=is_actuator(device),
             parameters=parameter_values(read.get("configuration"))
@@ -305,12 +325,15 @@ def device_labels(found: Mapping[str, SavedDevice], places: Places) -> dict[str,
 
 def restore_title(device: SavedDevice, places: Places) -> tuple[str, str]:
     """Return the saved name, and where the device is and its name here."""
-    name = device.name or device.device_id
+    before = device.undo.label if device.undo else None
+    name = device.name or before or device.device_id
+    # The room is not written, so ``location`` does not have it.
+    room = device.undo.place if device.undo else device.location
     here, area = places.get(device.device_id, (None, None))
-    notes = [device.location] if device.location else []
+    notes = [room] if room else []
     if here and here.strip() == name:
         here = None
-    if area == device.location:
+    if area == room:
         area = None
     if other := place_text(here, area) if here else area:
         notes.append(tr("in Home Assistant: {name}", name=other))

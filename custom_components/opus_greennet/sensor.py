@@ -54,7 +54,7 @@ from .coordinator import (
 from .enocean_device import EnOceanChannel, EnOceanDevice
 from .entity import OpusGreenNetEntity, migrate_legacy_entity_suffix
 from .number import DEVICE_TIMES, PRESENCE_SETTINGS, DeviceTime
-from .protocol import learn_mode_supported
+from .protocol import finite_number, learn_mode_supported
 from .readings import CHANNEL_READINGS, READINGS, ReadingSpec
 from .select import DEVICE_SELECTS, DeviceSelect, option_slug
 
@@ -1462,10 +1462,7 @@ class OpusGreenNetGatewayNumberSensor(SensorEntity):
     @property
     def native_value(self) -> int | float | None:
         """Return the reading, or None while the gateway did not report it."""
-        value = self._coordinator.gateway_info.get(self._field)
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            return None
-        return value
+        return finite_number(self._coordinator.gateway_info.get(self._field))
 
     async def async_added_to_hass(self) -> None:
         """Show every new reading and every availability change."""

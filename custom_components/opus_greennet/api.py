@@ -25,25 +25,80 @@ import asyncio
 import base64
 import codecs
 import hashlib
-import heapq
 import itertools
 import logging
 import re
 import socket
 import ssl
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import aclosing
 from dataclasses import dataclass, field
+from enum import IntEnum
 from math import ceil, isfinite
 from time import monotonic
 from typing import Final
 from urllib.parse import quote
 
 import aiohttp
+from aiohttp.abc import AbstractResolver, ResolveResult
 
 from .wire import JsonObject, as_object, parse_json
 
 _LOGGER = logging.getLogger(__name__)
+
+
+type GatewaySession = aiohttp.ClientSession
+
+
+class _CheckedResolver(AbstractResolver):
+    """Resolve host names with ``resolve``, which returns only allowed addresses."""
+
+    def __init__(self, resolve: Callable[[str], Awaitable[list[str]]]) -> None:
+        """Remember how a name is resolved and checked."""
+        self._resolve = resolve
+
+    async def resolve(
+        self, host: str, port: int = 0, family: socket.AddressFamily = socket.AF_INET
+    ) -> list[ResolveResult]:
+        """Return the allowed addresses, or raise before anything is connected."""
+        addresses = await self._resolve(host)
+        if not addresses:
+            raise OSError(None, "The name leads to no address in the local network")
+        return [
+            ResolveResult(
+                hostname=host,
+                host=address,
+                port=port,
+                family=socket.AF_INET6 if ":" in address else socket.AF_INET,
+                proto=socket.IPPROTO_TCP,
+                flags=socket.AI_NUMERICHOST,
+            )
+            for address in addresses
+        ]
+
+    async def close(self) -> None:
+        """Nothing to close; the resolver behind it belongs to Home Assistant."""
+
+
+def create_checked_session(
+    resolve: Callable[[str], Awaitable[list[str]]], user_agent: str
+) -> GatewaySession:
+    """Return a session that connects a host name only to what ``resolve`` returns.
+
+    Basic credentials go out with every request. Checking the name before the
+    request would leave the connection free to resolve it again, to another
+    address, so the connection itself uses the checked answer. An IP address is
+    connected as it is.
+    """
+    return aiohttp.ClientSession(
+        connector=aiohttp.TCPConnector(
+            resolver=_CheckedResolver(resolve), use_dns_cache=False, limit=0
+        ),
+        max_line_size=MAX_HEADER_SIZE,
+        max_field_size=MAX_HEADER_SIZE,
+        headers={"User-Agent": user_agent},
+    )
+
 
 # The two access profiles of the client. The integration stores them in its
 # entry data (``const.py`` re-exports them); the client module itself must not
@@ -81,7 +136,11 @@ MAX_GATEWAY_CODE_DIGITS: Final = 9
 MAX_DOCUMENT_SIZE: Final = 8 * 1024 * 1024
 # Upper bound for the body of one ordinary (non-stream) response.
 MAX_RESPONSE_SIZE: Final = MAX_DOCUMENT_SIZE
+# As in the sessions of Home Assistant; the default of aiohttp is 8190 bytes.
+MAX_HEADER_SIZE: Final = 64 * 1024
 _READ_CHUNK_SIZE: Final = 64 * 1024
+# Whoever works longer than this at a stretch lets the rest of Home Assistant go on.
+SECONDS_BEFORE_PAUSE: Final = 0.01
 
 _STREAM_PATH: Final = "/devices/stream"
 # The MyOPUS WebUI 2026 client uses /api/core for the device and system API
@@ -533,17 +592,62 @@ class JsonDocumentSplitter:
         return documents
 
 
+class EventLoopPauses:
+    """Share the event loop during work that can take long.
+
+    Used while the documents of a stream are applied one after the other: none is
+    left out or overtaken, because the next one waits for the pause as well.
+    """
+
+    def __init__(self) -> None:
+        """Start to work."""
+        self._since = monotonic()
+
+    async def async_pause_if_due(self) -> None:
+        """Let others go on if the work has taken long since the last pause."""
+        if monotonic() - self._since < SECONDS_BEFORE_PAUSE:
+            return
+        await asyncio.sleep(0)
+        self._since = monotonic()
+
+
 class _LineFramingRefused(Exception):
     """The gateway refused the line-framing parameters before any document."""
 
 
+class BlindMove(IntEnum):
+    """Whether a command moves a blind."""
+
+    NONE = 0
+    MOVES = 1
+    # Fully, which brings it out of the wind and frees a door.
+    OPENS = 2
+
+
+@dataclass(eq=False, slots=True)
+class _Waiter:
+    """One request that waits for the lock."""
+
+    priority: int
+    urgency: int
+    number: int
+    device_id: str | None
+    future: asyncio.Future[None]
+    move: BlindMove = BlindMove.NONE
+
+    @property
+    def order(self) -> tuple[int, int, int]:
+        """Return the sort key: the lowest goes first."""
+        return self.priority, -self.urgency, self.number
+
+
 class PriorityLock:
-    """An asyncio lock whose waiters are woken by priority, then FIFO."""
+    """An asyncio lock whose waiters are woken by priority, urgency, then FIFO."""
 
     def __init__(self) -> None:
         """Create an unlocked lock without waiters."""
         self._locked = False
-        self._waiters: list[tuple[int, int, asyncio.Future[None]]] = []
+        self._waiters: list[_Waiter] = []
         self._counter = itertools.count()
 
     @property
@@ -555,14 +659,30 @@ class PriorityLock:
         """Return whether the lock is currently held."""
         return self._locked
 
-    async def acquire(self, priority: int = PRIORITY_COMMAND) -> None:
-        """Acquire the lock, queueing by priority while it is held."""
+    async def acquire(
+        self,
+        priority: int = PRIORITY_COMMAND,
+        *,
+        urgency: int = 0,
+        device_id: str | None = None,
+        move: BlindMove = BlindMove.NONE,
+    ) -> None:
+        """Acquire the lock, queueing by priority while it is held.
+
+        ``urgency`` lets a request overtake others of the same priority, but never
+        an earlier one for the same device: that one moves up with it. ``move`` lets
+        a blind that opens take the turn of one that moves elsewhere.
+        """
         if not self._locked and not self._waiters:
             self._locked = True
             return
         future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        entry = (priority, next(self._counter), future)
-        heapq.heappush(self._waiters, entry)
+        if device_id is not None:
+            for waiter in self._waiters:
+                if waiter.priority == priority and waiter.device_id == device_id:
+                    waiter.urgency = max(waiter.urgency, urgency)
+        entry = _Waiter(priority, urgency, next(self._counter), device_id, future, move)
+        self._waiters.append(entry)
         try:
             await future
         except BaseException:
@@ -573,16 +693,62 @@ class PriorityLock:
                 # ``release`` may already have dropped the cancelled entry
                 # before this task resumed; then there is nothing to remove.
                 self._waiters.remove(entry)
-                heapq.heapify(self._waiters)
             raise
+
+    def _opening_first(self, entry: _Waiter) -> _Waiter:
+        """Return who gets the turn of ``entry``.
+
+        A blind that opens gets the one of another movement, which waits in its
+        place then, so nothing else waits longer. The commands for one device keep
+        their order.
+        """
+        if entry.move is not BlindMove.MOVES or entry.urgency:
+            return entry
+        waiting = sorted(
+            (
+                waiter
+                for waiter in self._waiters
+                if waiter.priority == entry.priority and not waiter.future.done()
+            ),
+            key=lambda waiter: waiter.number,
+        )
+        opening = next((one for one in waiting if one.move is BlindMove.OPENS), None)
+        if opening is None:
+            return entry
+        device = opening.device_id
+        first = next(
+            one
+            for one in waiting
+            if one is opening or (device is not None and one.device_id == device)
+        )
+        if first is entry:
+            return entry
+        delayed = [
+            one
+            for one in waiting
+            if one is entry
+            or (
+                entry.device_id is not None
+                and one.device_id == entry.device_id
+                and one.number < first.number
+            )
+        ]
+        numbers = sorted(one.number for one in (first, *delayed))
+        for one, number in zip((first, *delayed), numbers, strict=True):
+            one.number = number
+        return first
 
     def release(self) -> None:
         """Hand the lock to the highest-priority waiter, if any."""
         while self._waiters:
-            _, _, future = heapq.heappop(self._waiters)
-            if not future.done():
+            entry = min(self._waiters, key=lambda waiter: waiter.order)
+            if entry.future.done():
+                self._waiters.remove(entry)
+            else:
+                entry = self._opening_first(entry)
+                self._waiters.remove(entry)
                 # Ownership transfers directly; the lock stays held.
-                future.set_result(None)
+                entry.future.set_result(None)
                 return
         self._locked = False
 
@@ -1021,10 +1187,16 @@ class OpusGatewayClient:
                 self._stream_framing = "line" if line_framing else "plain"
                 _enable_stream_keepalive(response)
                 async for chunk in response.content.iter_any():
-                    for text in splitter.feed(chunk):
-                        document = as_object(parse_json(text))
-                        if document is not None:
-                            yield document
+                    # Waiting for a chunk was a pause already.
+                    pauses = EventLoopPauses()
+                    for start in range(0, len(chunk), _READ_CHUNK_SIZE):
+                        part = chunk[start : start + _READ_CHUNK_SIZE]
+                        for text in splitter.feed(part):
+                            document = as_object(parse_json(text))
+                            if document is not None:
+                                yield document
+                            await pauses.async_pause_if_due()
+                        await pauses.async_pause_if_due()
                 splitter.finish()
         except TimeoutError as err:
             raise OpusTimeoutError("The event stream went silent") from err

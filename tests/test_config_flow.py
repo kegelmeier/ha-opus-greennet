@@ -13,7 +13,11 @@ from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from custom_components.opus_greennet.config_flow import _is_host
 from custom_components.opus_greennet.const import DOMAIN
 from tests.fake_gateway import FakeGateway, device_object
-from tests.ha_helpers import configure_bridge, setup_bridge
+from tests.ha_helpers import (
+    configure_bridge,
+    setup_bridge,
+    submit_connection,
+)
 
 
 async def _entry_with_legacy_mqtt_data(hass: HomeAssistant, eag_id: str):
@@ -80,7 +84,7 @@ async def test_user_flow_unreachable_gateway(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], config)
+    result = await submit_connection(hass, result["flow_id"], config)
     assert result["errors"] == {"base": "cannot_connect"}
 
 
@@ -131,7 +135,7 @@ async def test_legacy_mqtt_entry_asks_for_the_gateway_address(
     # The vendor default password (the EURID) is suggested.
     assert password.description == {"suggested_value": gateway.eurid}
 
-    result = await hass.config_entries.flow.async_configure(flow_id, gateway.config)
+    result = await submit_connection(hass, flow_id, gateway.config)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
     await hass.async_block_till_done()
@@ -145,7 +149,7 @@ async def test_reauth_rejects_a_different_gateway(
 ) -> None:
     entry = await _entry_with_legacy_mqtt_data(hass, "11223344")
     flow_id = hass.config_entries.flow.async_progress_by_handler(DOMAIN)[0]["flow_id"]
-    result = await hass.config_entries.flow.async_configure(flow_id, gateway.config)
+    result = await submit_connection(hass, flow_id, gateway.config)
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "wrong_gateway"}
     assert "host" not in entry.data
@@ -156,8 +160,8 @@ async def test_reauth_reports_connection_errors(
 ) -> None:
     await _entry_with_legacy_mqtt_data(hass, gateway.eurid)
     flow_id = hass.config_entries.flow.async_progress_by_handler(DOMAIN)[0]["flow_id"]
-    result = await hass.config_entries.flow.async_configure(
-        flow_id, {**gateway.config, "password": "wrong"}
+    result = await submit_connection(
+        hass, flow_id, {**gateway.config, "password": "wrong"}
     )
     assert result["errors"] == {"base": "invalid_auth"}
 
@@ -174,8 +178,8 @@ async def test_reconfigure_changes_the_connection(
         },
     )
     assert result["step_id"] == "reconfigure"
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {**gateway.config, "host": "localhost"}
+    result = await submit_connection(
+        hass, result["flow_id"], {**gateway.config, "host": "localhost"}
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
@@ -196,9 +200,7 @@ async def test_reconfigure_rejects_a_different_gateway(
             "entry_id": entry.entry_id,
         },
     )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], gateway.config
-    )
+    result = await submit_connection(hass, result["flow_id"], gateway.config)
     assert result["errors"] == {"base": "wrong_gateway"}
 
 
@@ -223,8 +225,8 @@ async def test_user_flow_rejects_a_url_instead_of_a_host(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {**gateway.config, "host": host}
+    result = await submit_connection(
+        hass, result["flow_id"], {**gateway.config, "host": host}
     )
     assert result["errors"] == {"host": "invalid_host"}
     assert gateway.requests == []
@@ -237,8 +239,8 @@ async def test_user_flow_accepts_host_names_and_ipv6(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {**gateway.config, "host": host, "port": 1}
+    result = await submit_connection(
+        hass, result["flow_id"], {**gateway.config, "host": host, "port": 1}
     )
     # Valid hosts reach the connection attempt (nothing listens on port 1).
     assert result["errors"] == {"base": "cannot_connect"}
@@ -263,8 +265,8 @@ async def test_reauth_rejects_an_invalid_host_and_recovers(
     with patch(
         "custom_components.opus_greennet.config_flow.async_read_gateway_id"
     ) as read_gateway_id:
-        result = await hass.config_entries.flow.async_configure(
-            flow_id, {**gateway.config, "host": host}
+        result = await submit_connection(
+            hass, flow_id, {**gateway.config, "host": host}
         )
     # The host is rejected before any connection attempt.
     read_gateway_id.assert_not_called()
@@ -272,7 +274,7 @@ async def test_reauth_rejects_an_invalid_host_and_recovers(
     assert result["errors"] == {"host": "invalid_host"}
     assert "host" not in entry.data
 
-    result = await hass.config_entries.flow.async_configure(flow_id, gateway.config)
+    result = await submit_connection(hass, flow_id, gateway.config)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
     await hass.async_block_till_done()
@@ -295,8 +297,8 @@ async def test_reconfigure_rejects_an_invalid_host_and_recovers(
     with patch(
         "custom_components.opus_greennet.config_flow.async_read_gateway_id"
     ) as read_gateway_id:
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {**gateway.config, "host": host}
+        result = await submit_connection(
+            hass, result["flow_id"], {**gateway.config, "host": host}
         )
     # The host is rejected before any connection attempt.
     read_gateway_id.assert_not_called()
@@ -304,8 +306,8 @@ async def test_reconfigure_rejects_an_invalid_host_and_recovers(
     assert result["errors"] == {"host": "invalid_host"}
     assert entry.data["host"] == original_host
 
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {**gateway.config, "host": "localhost"}
+    result = await submit_connection(
+        hass, result["flow_id"], {**gateway.config, "host": "localhost"}
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
@@ -322,15 +324,13 @@ async def test_user_flow_rejects_an_invalid_port_and_recovers(
     )
     # The form schema rejects the port before the flow step runs.
     with pytest.raises(InvalidData) as error:
-        await hass.config_entries.flow.async_configure(
-            result["flow_id"], {**gateway.config, "port": port}
+        await submit_connection(
+            hass, result["flow_id"], {**gateway.config, "port": port}
         )
     assert set(error.value.schema_errors) == {"port"}
     assert gateway.requests == []
 
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], gateway.config
-    )
+    result = await submit_connection(hass, result["flow_id"], gateway.config)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"]["port"] == gateway.port
     await hass.async_block_till_done()

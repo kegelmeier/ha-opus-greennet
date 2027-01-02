@@ -19,7 +19,7 @@ from custom_components.opus_greennet.enocean_device import (
     EnOceanChannel,
     EnOceanDevice,
 )
-from tests.diagnostics_doubles import diagnostics_coordinator
+from tests.diagnostics_doubles import diagnostics_coordinator, diagnostics_hass
 from tests.fake_gateway import FakeGateway, device_object
 from tests.ha_helpers import setup_bridge, wait_until
 
@@ -52,7 +52,7 @@ async def test_diagnostics_are_complete_and_redacted() -> None:
         runtime_data=SimpleNamespace(coordinator=coordinator),
     )
 
-    result = await async_get_config_entry_diagnostics(MagicMock(), entry)
+    result = await async_get_config_entry_diagnostics(diagnostics_hass(), entry)
 
     assert result["entry"]["data"] == {
         "eag_id": REDACTED,
@@ -103,7 +103,7 @@ async def test_diagnostics_redact_identifiers_inside_titles_and_raw_errors() -> 
         runtime_data=SimpleNamespace(coordinator=coordinator),
     )
 
-    result = await async_get_config_entry_diagnostics(MagicMock(), entry)
+    result = await async_get_config_entry_diagnostics(diagnostics_hass(), entry)
     serialized = json.dumps(result).casefold()
     for value in (
         gateway_id,
@@ -143,7 +143,7 @@ async def test_friendly_names_do_not_rename_diagnostic_schema_fields(friendly_na
         runtime_data=SimpleNamespace(coordinator=coordinator),
     )
 
-    result = await async_get_config_entry_diagnostics(MagicMock(), entry)
+    result = await async_get_config_entry_diagnostics(diagnostics_hass(), entry)
 
     diagnostic_device = result["devices"][0]
     assert diagnostic_device["friendly_id"] == REDACTED
@@ -153,7 +153,7 @@ async def test_friendly_names_do_not_rename_diagnostic_schema_fields(friendly_na
     assert diagnostic_device["last_command_error"] == (
         f"{REDACTED} ({REDACTED}) on gateway {REDACTED}"
     )
-    assert result["gateway"]["info"] == {REDACTED: {"power": 12.5}}
+    assert result["gateway"]["info"] == {REDACTED: REDACTED}
 
 
 SYSTEM_INFO = {
@@ -200,8 +200,8 @@ async def test_rest_entry_and_gateway_system_info_are_redacted(
         "homekitQR": REDACTED,
         "serialNumber": REDACTED,
         "baseId": REDACTED,
-        "network": {"ipAddress": REDACTED, "macAddress": REDACTED},
-        "status": f"paired with HomeKit using {REDACTED}",
+        "network": REDACTED,
+        "status": REDACTED,
     }
     assert result["gateway"]["available"] is True
     assert result["gateway"]["uptime"] == "3600"
@@ -257,6 +257,70 @@ async def test_rest_diagnostics_redact_gateway_errors_and_report_outage(
     assert result["devices"][0]["last_command_error"] == (
         f"status 409: {REDACTED} busy, base {REDACTED} on <gateway-id>"
     )
+
+
+async def test_only_known_fields_of_the_gateway_show_their_value(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    """A later firmware can add a field whose name tells nothing."""
+    gateway.system_info = {
+        "version": "OPUS-GW 2.4.1",
+        "averageDbm": -61,
+        "processes": [
+            {"featureId": "homekit", "state": "running", "owner": "hidden-1"},
+            "hidden-2",
+        ],
+        "supportedHardware": {"hardwareId": "TCM515", "status": {"at": "hidden-3"}},
+        "gatewayAddress": "hidden-4",
+        "ssid": "hidden-5",
+        "pin": 4711001,
+        "contact": ["hidden-6@example.org"],
+        "location": None,
+    }
+    gateway.devices = [
+        device_object(
+            "AABB1122",
+            "D2-01-00",
+            eeps=[{"eep": "D2-01-00", "version": 1, "room": "hidden-7"}],
+            linkTables={
+                "inbound": [
+                    {
+                        "deviceId": "WALL1",
+                        "eep": "F6-02-01",
+                        "parameters": [
+                            {"key": "rocker", "value": "A0AI"},
+                            {"key": "label", "value": "hidden-8"},
+                        ],
+                    }
+                ],
+                "outbound": [],
+            },
+        )
+    ]
+    entry = await setup_bridge(hass, gateway)
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "note": "hidden-9"}
+    )
+
+    result = await async_get_config_entry_diagnostics(hass, entry)
+
+    text = json.dumps(result)
+    assert "hidden-" not in text
+    assert "4711001" not in text
+    info = result["gateway"]["info"]
+    assert info["version"] == "OPUS-GW 2.4.1"
+    assert info["averageDbm"] == -61
+    assert info["processes"] == [
+        {"featureId": "homekit", "state": "running", "owner": REDACTED},
+        REDACTED,
+    ]
+    assert info["supportedHardware"] == {"hardwareId": "TCM515", "status": REDACTED}
+    assert info["ssid"] == info["pin"] == info["contact"] == REDACTED
+    (device,) = result["devices"]
+    assert device["eeps"] == [{"eep": "D2-01-00", "version": 1, "room": REDACTED}]
+    (link,) = device["link_tables"]["inbound"]
+    assert link["parameters"] == {"rocker": "A0AI", "label": REDACTED}
+    assert result["entry"]["data"]["note"] == REDACTED
 
 
 def test_the_certificate_fingerprint_of_a_new_generation_entry_is_redacted() -> None:

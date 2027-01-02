@@ -43,7 +43,7 @@ from custom_components.opus_greennet.sensor import (
 from custom_components.opus_greennet.sensor import (
     async_setup_entry as async_setup_sensors,
 )
-from tests.diagnostics_doubles import diagnostics_coordinator
+from tests.diagnostics_doubles import diagnostics_coordinator, diagnostics_hass
 from tests.fake_gateway import FakeGateway, device_object
 from tests.test_service_actions import DEVICE_ID, _setup_entry
 
@@ -503,7 +503,7 @@ async def test_diagnostics_show_the_links_without_any_identifier() -> None:
         runtime_data=SimpleNamespace(coordinator=coordinator),
     )
 
-    result = await async_get_config_entry_diagnostics(MagicMock(), entry)
+    result = await async_get_config_entry_diagnostics(diagnostics_hass(), entry)
 
     text = json.dumps(result)
     for identifier in (GATEWAY_ID, DEV, "WALL1", "WALL2", "OTHER", "Desk"):

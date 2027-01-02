@@ -18,9 +18,15 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from homeassistant.auth import auth_manager_from_config
+from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_USER
 from homeassistant.const import STATE_UNKNOWN
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util import dt as dt_util
@@ -43,9 +49,15 @@ STOP = f"{EURID}_learn_mode_stop"
 ENDS = f"{EURID}_learn_mode_end"
 
 
-async def _press(hass: HomeAssistant, entity_id: str) -> None:
+async def _press(
+    hass: HomeAssistant, entity_id: str, user_id: str | None = None
+) -> None:
     await hass.services.async_call(
-        "button", "press", {"entity_id": entity_id}, blocking=True
+        "button",
+        "press",
+        {"entity_id": entity_id},
+        blocking=True,
+        context=Context(user_id=user_id),
     )
 
 
@@ -148,6 +160,30 @@ async def test_start_sends_learn_mode_once_and_shows_the_end(
     assert before + LEARN_MODE_DURATION - timedelta(seconds=1) <= ends
     assert ends <= dt_util.utcnow() + LEARN_MODE_DURATION
     assert [delay for delay, _ in timers] == [LEARN_MODE_DURATION.total_seconds()]
+
+
+async def test_only_an_administrator_or_an_automation_starts_learn_mode(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    hass.auth = await auth_manager_from_config(hass, [], [])
+    await hass.auth.async_create_user("Owner", group_ids=[GROUP_ID_ADMIN])
+    user = await hass.auth.async_create_user("Family", group_ids=[GROUP_ID_USER])
+    admin = await hass.auth.async_create_user("Admin", group_ids=[GROUP_ID_ADMIN])
+    entities = await _setup(hass, gateway)
+
+    with pytest.raises(Unauthorized):
+        await _press(hass, entities["start"], user.id)
+    assert gateway.requests_to("POST", PATH) == []
+
+    await _press(hass, entities["start"], admin.id)
+    await _press(hass, entities["start"])
+    # Ending it is never refused.
+    await _press(hass, entities["stop"], user.id)
+    assert gateway.requests_to("POST", PATH) == [
+        {"receiveMode": "learnMode"},
+        {"receiveMode": "learnMode"},
+        {"receiveMode": "normalMode"},
+    ]
 
 
 async def test_stop_sends_normal_mode_and_clears_the_end(

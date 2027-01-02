@@ -5,6 +5,7 @@ from __future__ import annotations
 from homeassistant.components.button import ButtonEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -211,5 +212,13 @@ class OpusGreenNetLearnModeButton(ButtonEntity):
         )
 
     async def async_press(self) -> None:
-        """Start or end the learn mode."""
+        """Start or end the learn mode.
+
+        New devices get access to the gateway meanwhile, so only an administrator
+        starts it. Anybody may end it, and automations have no user.
+        """
+        if self._active and self._context and self._context.user_id:
+            user = await self.hass.auth.async_get_user(self._context.user_id)
+            if user is None or not user.is_admin:
+                raise Unauthorized(context=self._context, entity_id=self.entity_id)
         await self._coordinator.async_set_learn_mode(self._active)

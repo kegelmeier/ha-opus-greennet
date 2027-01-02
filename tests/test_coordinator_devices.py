@@ -17,10 +17,11 @@ from custom_components.opus_greennet.coordinator import (
     SIGNAL_DEVICE_DISCOVERED,
     SIGNAL_DEVICE_STATE_UPDATE,
     OpusGreenNetCoordinator,
+    request_error,
 )
 from custom_components.opus_greennet.cover import OpusGreenNetCover
 from custom_components.opus_greennet.enocean_device import EnOceanDevice
-from tests.fake_gateway import FakeGateway, device_object
+from tests.fake_gateway import FakeGateway, device_object, telegram
 from tests.ha_helpers import setup_bridge, wait_for_entity, wait_until
 
 MODULE = "custom_components.opus_greennet.coordinator"
@@ -111,23 +112,82 @@ def test_missing_name_falls_back_to_device_id(coord, dispatch) -> None:
 def test_discovery_log_line_cannot_be_split_by_gateway_text(
     coord, dispatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Gateway ids and names are logged without line breaks or controls."""
-    forged = "DEV\n2026-01-01 ERROR (MainThread) [homeassistant] forged"
-    with caplog.at_level("INFO", logger=MODULE):
-        coord._apply_device_object(
-            {
-                "deviceId": forged,
-                "friendlyId": "Lamp\r\u2028\x1b[31m",
-                "eeps": [{"eep": "D2-01-01"}],
-            },
-            authoritative=True,
+    """Names are logged without line breaks or controls."""
+    with caplog.at_level("INFO", logger="custom_components.opus_greennet"):
+        _apply(
+            coord,
+            {"friendlyId": "Lamp\r\u2028\x1b[31m", "eeps": [{"eep": "D2-01-01"}]},
         )
 
     messages = [r.getMessage() for r in caplog.records if "discovered" in r.message]
     assert len(messages) == 1
     assert all(char.isprintable() for char in messages[0])
-    # The device itself keeps its id: only the log line is cleaned.
-    assert forged in coord.devices
+
+
+@pytest.mark.parametrize(
+    "device_id",
+    ["DEV\n2026-01-01 ERROR (MainThread) forged", "0511 A001", "../x", "A" * 33],
+)
+def test_a_text_that_is_no_device_id_names_no_device(
+    coord, dispatch, caplog: pytest.LogCaptureFixture, device_id: str
+) -> None:
+    """It would become part of identifiers, paths, patterns and log lines."""
+    device = device_object(device_id, "D2-01-01")
+    with (
+        caplog.at_level("DEBUG", logger="custom_components.opus_greennet"),
+        patch.object(coord.client, "async_get") as read,
+    ):
+        for entry in (device, {**device, "operable": False}, {**device, "deleted": 1}):
+            coord._apply_device_list({"devices": [entry]}, authoritative=True)
+            coord._handle_document({"header": {"content": "device"}, "device": entry})
+        coord._handle_document(
+            {
+                "header": {"content": "device"},
+                "device": {"deviceId": device_id, "deleted": True},
+            }
+        )
+        for direction in ("from", "to"):
+            for key, value in (("switch", "on"), ("query", "status")):
+                coord._handle_document(
+                    telegram(
+                        device_id, [{"key": key, "value": value}], direction=direction
+                    )
+                )
+        linked = {"deviceId": device_id, "eep": "F6-02-01"}
+        _apply(
+            coord,
+            {"eeps": [{"eep": "D2-01-01"}], "linkTables": {"inbound": [linked]}},
+        )
+
+    assert list(coord.devices) == ["DEV1"]
+    assert coord.devices["DEV1"].link_tables.inbound == ()
+    read.assert_not_called()
+    assert device_id not in caplog.text
+
+
+@pytest.mark.parametrize("device_id", ["0511A001", "ff9a0080", "FEF00001"])
+def test_eurids_and_sender_addresses_name_devices(
+    coord, dispatch, device_id: str
+) -> None:
+    coord._apply_device_object(device_object(device_id, "D2-01-01"), authoritative=True)
+    assert list(coord.devices) == [device_id]
+
+
+def test_a_device_that_waits_is_named_by_its_end_in_the_log(
+    coord, dispatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """It can be another gateway, whose address is its first password."""
+    with caplog.at_level("DEBUG", logger="custom_components.opus_greennet"):
+        coord._apply_device_object(
+            device_object("05AABBCC", "D2-01-01", operable=False), authoritative=True
+        )
+    assert "…BBCC: not operable yet" in caplog.text
+    assert "05AABBCC" not in caplog.text
+
+
+def test_the_error_of_a_request_is_one_line() -> None:
+    error = request_error("gateway_busy", "DEV\nforged")
+    assert error.translation_placeholders == {"device_id": "DEV forged", "reason": ""}
 
 
 def test_device_document_creates_unknown_device(coord, dispatch) -> None:
@@ -897,3 +957,26 @@ async def test_rediscovery_keeps_entities_and_live_state(
     assert hass.states.async_entity_ids("cover") == [entity_id]
     coordinator = entry.runtime_data.coordinator
     assert coordinator.devices["0507C89C"].channels[0].rotation_time == 0
+
+
+def test_texts_of_a_device_are_not_longer_than_they_can_be(coord, dispatch) -> None:
+    """Every page compares and draws them."""
+    far = "x" * 5000
+    profile = {"eep": "D2-01-01"}
+    device = _apply(
+        coord,
+        {
+            "friendlyId": f"Lamp {far}",
+            "manufacturer": far,
+            "eeps": [{"eep": far}, *[profile] * 50],
+        },
+    )
+    assert device.friendly_id == "Lamp " + "x" * 95
+    assert device.manufacturer == "x" * 200
+    assert device.eeps == [profile] * 16
+
+
+def test_a_long_name_stays_whole(coord, dispatch) -> None:
+    name = "Rollladen Arbeitszimmer Obergeschoss links neben der Tür zum Balkon"
+    device = _apply(coord, {"friendlyId": name})
+    assert device.friendly_id == name

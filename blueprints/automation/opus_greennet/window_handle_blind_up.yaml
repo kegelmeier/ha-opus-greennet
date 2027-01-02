@@ -6,7 +6,8 @@ blueprint:
 
     A blind that is already completely open is left alone, so no command is
     sent for it. Nothing happens when the handle sensor is unknown or
-    unavailable. The blinds stay up when the handle is closed again.
+    unavailable. The blinds stay up when the handle is closed again. If one
+    blind does not answer, the others still move.
   domain: automation
   author: Opus GreenNet Bridge
   source_url: https://github.com/kegelmeier/ha-opus-greennet/blob/main/blueprints/automation/opus_greennet/window_handle_blind_up.yaml
@@ -75,3 +76,4 @@ actions:
             - action: cover.open_cover
               target:
                 entity_id: "{{ repeat.item }}"
+              continue_on_error: true
