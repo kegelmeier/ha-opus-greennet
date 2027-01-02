@@ -1152,3 +1152,120 @@ async def test_latest_command_owns_on_off_expiry(coord, timers, dispatched, dim_
     await fire_timer(coord, expiries[1])
     assert device.channels[0].is_on is False
     assert device.channels[0].brightness == 0
+
+
+# Switching on without a brightness -----------------------------------------
+
+
+def sent_dim_values(radio) -> list[str]:
+    return [
+        function["value"]
+        for functions in published_functions(radio)
+        for function in functions
+        if function["key"] == "dimValue"
+    ]
+
+
+async def test_dimmer_returns_to_its_reported_brightness(coord, radio, dispatched):
+    device = add_device(coord, "D2-01-03")
+    entity = add_entity(coord, dispatched, OpusGreenNetLight)
+    feedback(coord, [{"key": "dimValue", "value": 10}])
+
+    await entity.async_turn_off()
+    feedback(coord, [{"key": "dimValue", "value": 0}])
+    assert entity.is_on is False
+    assert entity.brightness == 0
+
+    await entity.async_turn_on()
+    assert sent_dim_values(radio) == ["0", "10"]
+    assert device.channels[0].brightness == 10
+    assert entity.is_on is True
+
+
+async def test_dimmer_without_a_report_switches_on_at_full_brightness(
+    coord, radio, dispatched
+):
+    add_device(coord, "D2-01-03")
+    entity = add_entity(coord, dispatched, OpusGreenNetLight)
+
+    await entity.async_turn_on()
+
+    assert sent_dim_values(radio) == ["100"]
+
+
+async def test_unconfirmed_brightness_is_never_restored(
+    coord, radio, timers, dispatched
+):
+    """An expired command estimate must not replace the last real brightness."""
+    device = add_device(coord, "D2-01-03")
+    entity = add_entity(coord, dispatched, OpusGreenNetLight)
+    feedback(coord, [{"key": "dimValue", "value": 40}])
+    feedback(coord, [{"key": "dimValue", "value": 0}])
+
+    await entity.async_turn_on(brightness=204)
+    assert device.channels[0].brightness == 80
+    await fire_timer(coord, timers[-1])
+    assert entity.is_on is False
+
+    await entity.async_turn_on()
+    assert sent_dim_values(radio) == ["80", "40"]
+
+
+async def test_foreign_command_is_restored_only_after_its_report(
+    coord, radio, dispatched
+):
+    add_device(coord, "D2-01-03")
+    entity = add_entity(coord, dispatched, OpusGreenNetLight)
+    feedback(coord, [{"key": "dimValue", "value": 40}])
+    foreign = telegram("DEV1", [{"key": "dimValue", "value": 75}], direction="to")
+
+    coord._handle_telegram(foreign["telegram"])
+    await entity.async_turn_off()
+    await entity.async_turn_on()
+    assert sent_dim_values(radio) == ["0", "40"]
+
+    feedback(coord, [{"key": "dimValue", "value": 75}])
+    feedback(coord, [{"key": "dimValue", "value": 0}])
+    await entity.async_turn_on()
+    assert sent_dim_values(radio)[-1] == "75"
+
+
+async def test_dimmer_that_is_on_keeps_an_unconfirmed_brightness(
+    coord, radio, dispatched
+):
+    """A second "on" right after dimming must not undo the new brightness."""
+    add_device(coord, "D2-01-03")
+    entity = add_entity(coord, dispatched, OpusGreenNetLight)
+    feedback(coord, [{"key": "dimValue", "value": 40}])
+
+    await entity.async_turn_on(brightness=204)
+    await entity.async_turn_on()
+
+    assert sent_dim_values(radio) == ["80", "80"]
+
+
+async def test_dimmer_channels_restore_their_own_brightness(coord, radio, dispatched):
+    add_device(coord, "D2-01-12")
+    first = add_entity(coord, dispatched, OpusGreenNetLight, 0)
+    second = add_entity(coord, dispatched, OpusGreenNetLight, 1)
+    for channel, value in ((0, 20), (1, 70)):
+        feedback(coord, [{"key": "dimValue", "value": value, "channel": channel}])
+        feedback(coord, [{"key": "dimValue", "value": 0, "channel": channel}])
+
+    await first.async_turn_on()
+    await second.async_turn_on()
+
+    assert sent_dim_values(radio) == ["20", "70"]
+
+
+async def test_invalid_interim_report_keeps_the_restored_brightness(
+    coord, radio, dispatched
+):
+    add_device(coord, "D2-01-03")
+    entity = add_entity(coord, dispatched, OpusGreenNetLight)
+    for value in (40, "invalid", 0):
+        feedback(coord, [{"key": "dimValue", "value": value}])
+
+    await entity.async_turn_on()
+
+    assert sent_dim_values(radio) == ["40"]
