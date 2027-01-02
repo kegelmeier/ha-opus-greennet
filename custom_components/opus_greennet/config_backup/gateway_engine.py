@@ -48,6 +48,9 @@ NO_ZONE_EEPS = (
     *("A5-04-", "A5-07-", "A5-08-", "A5-30-", "A5-38-", "D2-01-", "D2-03-10"),
     *("D2-05-", "D2-06-", "D2-14-", "D2-32-", "D5-", "F6-"),
 )
+# Becker (manufacturer ID 0x06C) blinds list this profile of their own next to their
+# blind profile. Alone it proves nothing: what it carries is not documented.
+BECKER_BLIND_EEP = "D1-6C-00"
 FIRMWARE_RE = re.compile(r"(?<![\d.])\d{1,4}(?:\.\d{1,4}){1,3}(?![\d.])", re.ASCII)
 # The gateway's own time, for example 2026-01-31T21:12:07.267+0100.
 STORED_TIME_RE = re.compile(r"(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})", re.ASCII)
@@ -196,13 +199,14 @@ def has_wrong_code(device: Mapping[str, Any]) -> bool:
 def _is_no_zone(device: Mapping[str, Any]) -> bool:
     """Tell a device that is certainly no heating zone by all of its profiles."""
     profiles = device.get("eeps")
-    if not isinstance(profiles, list) or not profiles:
+    if not isinstance(profiles, list):
         return False
-    for profile in profiles:
-        eep = (as_text(as_object(profile).get("eep")) or "").upper()
-        if eep not in EEP_MAPPINGS or not eep.startswith(NO_ZONE_EEPS):
-            return False
-    return True
+    eeps = {(as_text(as_object(p).get("eep")) or "").upper() for p in profiles}
+    if any(eep in EEP_MAPPINGS and eep.startswith("D2-05-") for eep in eeps):
+        eeps.discard(BECKER_BLIND_EEP)
+    return bool(eeps) and all(
+        eep in EEP_MAPPINGS and eep.startswith(NO_ZONE_EEPS) for eep in eeps
+    )
 
 
 def _is_new(device: Mapping[str, Any]) -> bool:
