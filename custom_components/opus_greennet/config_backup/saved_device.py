@@ -12,7 +12,7 @@ from homeassistant.helpers import device_registry as dr
 
 from ..const import DOMAIN, KEY_CHANNEL
 from ..coordinator import OpusGreenNetCoordinator
-from ..protocol import MASKED_GATEWAY_ID, metadata_text
+from ..protocol import MASKED_GATEWAY_ID, metadata_text, room_text
 from .gateway_engine import (
     DEVICE_ID_RE,
     Places,
@@ -197,7 +197,7 @@ def saved_devices(backup: Mapping[str, Any]) -> dict[str, SavedDevice]:
         found[key] = SavedDevice(
             device_id=key,
             name=name_text(device.get("friendlyId")),
-            location=name_text(device.get("location")),
+            location=room_text(device.get("location")) or None,
             eep=first_eep(device),
             actuator=is_actuator(device),
             parameters=parameter_values(read.get("configuration"))

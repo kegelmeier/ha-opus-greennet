@@ -80,6 +80,11 @@ returned HTTP 500 for the heating query. The same query on [firmware
 returned an empty list. Keep the query and report any failure if even one
 device might need a calendar.
 
+In beta 4 testing the backup was still marked incomplete on that gateway. Its
+Becker blinds list two profiles, D2-05-02 and D1-6C-00. The second one is
+Becker's own (manufacturer ID 0x06C) and was unknown to the check. It now counts
+as no heating zone only next to a known blind profile.
+
 A Becker D2-05-02 blind returned HTTP 502 on all three reads. The gateway
 reported `WrongSecureCode`. A 502 alone cannot identify the cause. The
 [simulated tests](../../tests/test_backup_gateway_engine.py) require a fresh

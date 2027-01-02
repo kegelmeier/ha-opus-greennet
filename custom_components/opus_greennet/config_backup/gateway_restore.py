@@ -30,6 +30,7 @@ from ..const import (
     SETTING_CONSTRAINTS,
 )
 from ..coordinator import OpusGreenNetCoordinator
+from ..protocol import room_text
 from .errors import async_error_text, async_only_device_failed
 from .gateway_engine import (
     DEVICE_ID_RE,
@@ -568,11 +569,12 @@ async def async_plan(
         return plan
     name = name_text(present.get("friendlyId"))
     plan.present["name"] = ("Name", name)
-    plan.present["location"] = (tr("Room"), name_text(present.get("location")))
+    room = room_text(present.get("location"))
+    plan.present["location"] = (tr("Room"), room or None)
     if saved.name and saved.name != name:
         plan.name = saved.name
         plan.set_value("name", "Name", name or "-", saved.name)
-    if saved.location and saved.location != name_text(present.get("location")):
+    if saved.location and saved.location != room:
         plan.manual["location"] = tr(
             "Set the room “{location}” in the gateway by hand, the "
             "gateway does not accept it here.",

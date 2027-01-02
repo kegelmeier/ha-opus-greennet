@@ -210,6 +210,12 @@ Apple Home. An action with a `transition` (any duration) uses the dimmer's own
 configured fade instead; the requested duration itself cannot be passed to the
 device.
 
+**Switching on without a brightness.** A dimmer returns to the last brightness it
+reported before it was switched off, whoever set it. A dimmer that is already on
+keeps its brightness. The value is not kept across a restart of Home Assistant or
+a reload of the integration: a dimmer that is off at that moment switches on at
+100 % the next time, unless the action names a brightness.
+
 **Dimmer times.** D2-01-03 dimmers get three number entities for the times
 stored on the dimmer, in seconds: *Ramping time* (the fade of switching on and
 off, 0 to 25.5, step 0.1), *Short-press time* and *Long-press time* (0 to 2.55,
