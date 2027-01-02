@@ -965,3 +965,28 @@ async def test_device_without_profile_gets_entities_once_its_eeps_arrive(
     # The gateway reports degrees Celsius, so the default metric system shows
     # the temperatures unchanged.
     assert hass.states.get(entity_id).attributes.get("temperature_unit") == "°C"
+
+
+async def test_light_restores_brightness_from_the_device_list_in_home_assistant(
+    hass, gateway: FakeGateway
+):
+    """A dimmer that is on at startup returns to that brightness later."""
+    gateway.devices = [
+        device_object("DEV1", "D2-01-03", states=[{"key": "dimValue", "value": 25}])
+    ]
+    await setup_bridge(hass, gateway)
+    entity_id = await wait_for_entity(hass, "light", f"{EAG_ID}_DEV1")
+    target = {"entity_id": entity_id}
+
+    await hass.services.async_call("light", "turn_off", target, blocking=True)
+    assert hass.states.get(entity_id).state == "off"
+    await hass.services.async_call("light", "turn_on", target, blocking=True)
+
+    sent = [
+        body["state"]["functions"][0]["value"]
+        for body in gateway.requests_to("PUT", "/devices/DEV1/state")
+    ]
+    assert sent == ["0", "25"]
+    state = hass.states.get(entity_id)
+    assert state.state == "on"
+    assert state.attributes["brightness"] == round(25 * 255 / 100)

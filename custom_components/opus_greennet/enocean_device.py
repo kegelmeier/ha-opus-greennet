@@ -146,6 +146,9 @@ class EnOceanChannel:
     state_revision: int = field(default=0, repr=False, compare=False)
     is_on: bool | None = None
     brightness: int | None = None  # 0-100 for dimmers
+    # Last brightness above zero the dimmer itself reported. A command estimate
+    # never sets it; switching on without a brightness restores it.
+    last_reported_brightness: int | None = None
     position: int | None = None  # 0-100 for covers
     angle: int | None = None  # Tilt angle for blinds
     rotation_time: float | None = None  # Zero means the cover has no slat rotation
@@ -940,10 +943,25 @@ class EnOceanDevice:
                 self._dim_estimates[channel_id] = (channel, channel.brightness)
         else:
             self._dim_estimates.pop(channel_id, None)
+            if dim_value > 0:
+                channel.last_reported_brightness = dim_value
         channel.brightness = dim_value
         self._set_switch_state(
             channel, dim_value > 0, estimated=estimated, source=KEY_DIMMER
         )
+
+    def turn_on_brightness(self, channel_id: int) -> int:
+        """Return the ``dimValue`` (1-100) for switching on without a brightness.
+
+        A dimmer that is on keeps its brightness, one that is off returns to the
+        last reported one. Without any report it switches on at full brightness.
+        """
+        channel = self.channels.get(channel_id)
+        if channel is None:
+            return 100
+        if channel.is_on and channel.brightness:
+            return channel.brightness
+        return channel.last_reported_brightness or 100
 
     def expire_dim_estimate(self, channel_id: int) -> bool:
         """Restore the pre-command dimmer state if the estimate is still active."""
