@@ -44,7 +44,8 @@ Works with both OPUS gateways, the black **OPUS greenNet gateway** and the newer
   configuration (ReCom) and [on-demand status queries](docs/examples.md#request-a-device-status-update).
 - **Gateway backup and restore.** Administrators can save encrypted backups
   and preview changes. Writing names, settings and links back to a device
-  requires write access and confirmation. See the [backup page](docs/backup-page.md).
+  requires write access and confirmation. Start with **Thorough backup** off
+  to avoid extra radio traffic. See the [backup page](docs/backup-page.md).
 - **UI setup** with re-authentication and reconfiguration; English and German.
 
 ## Supported devices

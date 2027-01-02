@@ -839,3 +839,89 @@ def test_the_gateway_fills_in_what_home_assistant_does_not_know(
     assert gb.device_label({"deviceId": ACTUATOR}) == ACTUATOR
     nowhere = {"deviceId": ACTUATOR, "friendlyId": "A"}
     assert gb.device_label(nowhere, {ACTUATOR: ("B", None)}) == "B (Gateway: A)"
+
+
+class _WrongCode(FakeGateway):
+    """Lists a wrong secure code for its actuator, as 1.21.31 did for a blind."""
+
+    now = "WrongSecureCode"
+    returned_id = ACTUATOR
+
+    async def get(self, path: str, *, timeout: float = 15.0, query: str = "") -> Any:
+        answer = await super().get(path, timeout=timeout, query=query)
+        if path == f"/devices/{ACTUATOR}":
+            return _doc(device={"deviceId": self.returned_id, "remanState": self.now})
+        if path == "/devices" and not query:
+            other = {**answer["devices"][0], "deviceId": "0000AA99"}
+            answer["devices"][0]["remanState"] = "WrongSecureCode"
+            answer["devices"].insert(1, other)
+        return answer
+
+
+async def test_a_device_with_a_wrong_secure_code_is_asked_once() -> None:
+    """Asking again only takes time; the log says why and what fills the gap."""
+    gw = _WrongCode(fail={f"/devices/{ACTUATOR}/{part}" for part in gb.RADIO_PARTS})
+    lines: list[str] = []
+    pauses: list[float] = []
+
+    async def pause(seconds: float) -> None:
+        pauses.append(seconds)
+
+    backup = await gb.read_gateway(gw, radio=True, progress=lines.append, pause=pause)
+    asked = [path for path in gw.requests if path.startswith(f"/devices/{ACTUATOR}/")]
+    assert asked == [f"/devices/{ACTUATOR}/{part}" for part in gb.RADIO_PARTS]
+    assert set(pauses) == {gb.READ_PAUSE}
+    assert set(backup["radio_reads"]["0000AA99"]) == set(gb.RADIO_PARTS)
+    log = "\n".join(lines)
+    assert "0 Teile gelesen, falscher Sicherheitscode" in log
+    assert log.count("falscher Sicherheitscode") == 1
+    assert "keine Antwort" not in log and "Noch einmal" not in log
+    notes = gb.stored_notes(backup)
+    assert list(notes) == [ACTUATOR]
+    assert any("falschen Sicherheitscode" in note for note in notes[ACTUATOR])
+
+
+async def test_a_device_that_answers_is_asked_again_whatever_is_listed() -> None:
+    """What the gateway lists can be out of date."""
+    path = f"/devices/{ACTUATOR}/linkTables"
+    gw = _WrongCode(once={path})
+    backup = await _run(gw, radio=True)
+    assert gw.requests.count(path) == 2
+    assert set(backup["radio_reads"][ACTUATOR]) == set(gb.RADIO_PARTS)
+    assert gb.stored_notes(backup) == {}
+
+    gw = _WrongCode(fail={path})
+    backup = await _run(gw, radio=True)
+    assert "falschen Sicherheitscode" not in str(gb.stored_notes(backup))
+
+
+@pytest.mark.parametrize("unknown", [False, True])
+async def test_a_wrong_secure_code_has_to_be_confirmed(unknown: bool) -> None:
+    """All reads failed, but the gateway does not list the reason any more."""
+    paths = {f"/devices/{ACTUATOR}/{part}" for part in gb.RADIO_PARTS}
+    gw = _WrongCode(once=set(paths))
+    gw.now = "NoResponse"
+    if unknown:
+        gw.fail = {f"/devices/{ACTUATOR}"}
+    backup = await _run(gw, radio=True)
+    assert all(gw.requests.count(path) == 2 for path in paths)
+    assert set(backup["radio_reads"][ACTUATOR]) == set(gb.RADIO_PARTS)
+
+
+@pytest.mark.parametrize("reason", ["changed", "unavailable", "other_device"])
+async def test_stale_code_is_not_saved_as_the_reason_for_persistent_failures(
+    reason: str,
+) -> None:
+    """Only a matching, fresh status can explain failed reads in a saved backup."""
+    paths = {f"/devices/{ACTUATOR}/{part}" for part in gb.RADIO_PARTS}
+    gw = _WrongCode(fail=set(paths))
+    if reason == "changed":
+        gw.now = "NoResponse"
+    elif reason == "unavailable":
+        gw.fail.add(f"/devices/{ACTUATOR}")
+    else:
+        gw.returned_id = SENSOR
+    backup = await _run(gw, radio=True)
+    assert gw.requests.count(f"/devices/{ACTUATOR}") == 1
+    assert any(gw.requests.count(path) > 1 for path in paths)
+    assert "falschen Sicherheitscode" not in str(gb.stored_notes(backup))
