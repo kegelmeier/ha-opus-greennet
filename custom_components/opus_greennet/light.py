@@ -6,13 +6,12 @@ from typing import Any
 
 from homeassistant.components.light import LightEntity
 from homeassistant.components.light.const import (
-    ATTR_BRIGHTNESS,
-    ATTR_TRANSITION,
-    ColorMode,
-    LightEntityFeature,
+    DOMAIN as LIGHT_DOMAIN,
 )
 from homeassistant.components.light.const import (
-    DOMAIN as LIGHT_DOMAIN,
+    ColorMode,
+    LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
@@ -23,8 +22,8 @@ from homeassistant.util.color import brightness_to_value, value_to_brightness
 from . import OpusGreenNetConfigEntry
 from .const import CONF_EAG_ID, DEFAULT_CHANNEL
 from .coordinator import (
+    NOT_RECEIVED,
     SIGNAL_DEVICE_DISCOVERED,
-    CommandDelivery,
     OpusGreenNetCoordinator,
 )
 from .enocean_device import EnOceanDevice
@@ -145,37 +144,36 @@ class OpusGreenNetLight(OpusGreenNetEntity, LightEntity):
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
-        brightness = kwargs.get(ATTR_BRIGHTNESS)
-        transition = bool(kwargs.get(ATTR_TRANSITION))
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
+        transition = bool(kwargs.get(LightServiceArgument.TRANSITION))
         if brightness == 0 and self._device.is_dimmable:
             await self.async_turn_off(**kwargs)
             return
         snapshot = self._device.snapshot_channel_state(self._channel_id)
 
-        if brightness is not None and self._device.is_dimmable:
-            brightness_pct = max(1, round(brightness_to_value((1, 100), brightness)))
+        if self._device.is_dimmable:
+            brightness_pct = (
+                self._device.turn_on_brightness(self._channel_id)
+                if brightness is None
+                else max(1, round(brightness_to_value((1, 100), brightness)))
+            )
             delivery = await self._coordinator.async_turn_on(
                 self._device.device_id,
                 self._channel_id,
                 brightness_pct,
-                is_dimmable=self._device.is_dimmable,
+                is_dimmable=True,
                 transition=transition,
             )
         else:
             delivery = await self._coordinator.async_turn_on(
-                self._device.device_id,
-                self._channel_id,
-                is_dimmable=self._device.is_dimmable,
-                transition=transition,
+                self._device.device_id, self._channel_id, transition=transition
             )
-        if delivery is CommandDelivery.DEFERRED:
+        if delivery in NOT_RECEIVED:
             # Queued for a sleeping device (201): keep the reported state.
             return
 
         if self._device.is_dimmable:
-            applied = self._device.apply_dim_estimate(
-                snapshot, 100 if brightness is None else brightness_pct
-            )
+            applied = self._device.apply_dim_estimate(snapshot, brightness_pct)
         else:
             applied = self._device.apply_switch_estimate(snapshot, True)
         if applied:
@@ -188,9 +186,9 @@ class OpusGreenNetLight(OpusGreenNetEntity, LightEntity):
             self._device.device_id,
             self._channel_id,
             is_dimmable=self._device.is_dimmable,
-            transition=bool(kwargs.get(ATTR_TRANSITION)),
+            transition=bool(kwargs.get(LightServiceArgument.TRANSITION)),
         )
-        if delivery is CommandDelivery.DEFERRED:
+        if delivery in NOT_RECEIVED:
             return
         if self._device.is_dimmable:
             applied = self._device.apply_dim_estimate(snapshot, 0)

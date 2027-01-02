@@ -14,7 +14,9 @@ from homeassistant.components.climate import ClimateEntityFeature, HVACAction, H
 from homeassistant.components.cover import CoverEntityFeature
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import UnitOfPower
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 
 from custom_components.opus_greennet import OpusGreenNetRuntimeData
 from custom_components.opus_greennet.binary_sensor import (
@@ -32,6 +34,7 @@ from custom_components.opus_greennet.climate import (
 from custom_components.opus_greennet.climate import (
     async_setup_entry as async_setup_climate,
 )
+from custom_components.opus_greennet.const import DOMAIN
 from custom_components.opus_greennet.cover import (
     OpusGreenNetCover,
 )
@@ -45,6 +48,7 @@ from custom_components.opus_greennet.enocean_device import (
 )
 from custom_components.opus_greennet.entity import (
     migrate_legacy_multichannel_entity,
+    migrate_output_entities,
 )
 from custom_components.opus_greennet.event import (
     async_setup_entry as async_setup_events,
@@ -965,3 +969,42 @@ async def test_device_without_profile_gets_entities_once_its_eeps_arrive(
     # The gateway reports degrees Celsius, so the default metric system shows
     # the temperatures unchanged.
     assert hass.states.get(entity_id).attributes.get("temperature_unit") == "°C"
+
+
+@pytest.mark.parametrize(("eep", "suffix"), [("D2-01-11", ""), ("D2-01-01", "_ch0")])
+async def test_the_log_of_a_migration_does_not_name_the_gateway(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, eep: str, suffix: str
+) -> None:
+    """The unique ID begins with the EURID, the first password of a gateway."""
+    registry = er.async_get(hass)
+    registry.async_get_or_create("switch", DOMAIN, f"{EAG_ID}_DEV1{suffix}")
+    caplog.clear()
+    with caplog.at_level("DEBUG", logger="custom_components.opus_greennet"):
+        migrate_output_entities(registry, "switch", EAG_ID, _device(eep))
+    assert "Migrated" in caplog.text
+    assert EAG_ID not in caplog.text
+
+
+async def test_light_restores_brightness_from_the_device_list_in_home_assistant(
+    hass, gateway: FakeGateway
+):
+    """A dimmer that is on at startup returns to that brightness later."""
+    gateway.devices = [
+        device_object("DEV1", "D2-01-03", states=[{"key": "dimValue", "value": 25}])
+    ]
+    await setup_bridge(hass, gateway)
+    entity_id = await wait_for_entity(hass, "light", f"{EAG_ID}_DEV1")
+    target = {"entity_id": entity_id}
+
+    await hass.services.async_call("light", "turn_off", target, blocking=True)
+    assert hass.states.get(entity_id).state == "off"
+    await hass.services.async_call("light", "turn_on", target, blocking=True)
+
+    sent = [
+        body["state"]["functions"][0]["value"]
+        for body in gateway.requests_to("PUT", "/devices/DEV1/state")
+    ]
+    assert sent == ["0", "25"]
+    state = hass.states.get(entity_id)
+    assert state.state == "on"
+    assert state.attributes["brightness"] == round(25 * 255 / 100)

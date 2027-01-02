@@ -183,6 +183,9 @@ rules:
     comment: >-
       The REST client receives Home Assistant's shared aiohttp session
       (async_get_clientsession) in both the config flow and the entry setup.
+      Gateways without TLS use one session of the integration instead
+      (async_get_basic_session), because it connects a host name only to
+      checked local addresses; it resolves names with the shared session.
   strict-typing:
     status: done
     comment: >-

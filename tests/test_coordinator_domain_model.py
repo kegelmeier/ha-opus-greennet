@@ -212,6 +212,18 @@ def test_last_vertical_movement_time_per_channel_parameter() -> None:
     assert protocol.last_vertical_movement_times(_cover()) == {}
 
 
+@pytest.mark.parametrize("channel", [-1, 32, "1000000", 1.5])
+def test_last_run_duration_needs_a_channel_that_can_exist(channel: object) -> None:
+    """What is kept for a device must not grow with every number that is sent."""
+    data = _cover(
+        configuration={
+            "channel": channel,
+            "parameters": [{"key": "lastVerticalMovementTime", "value": 20.0}],
+        }
+    )
+    assert protocol.last_vertical_movement_times(data) == {}
+
+
 def test_last_run_duration_is_stored_but_never_used_as_state(coord) -> None:
     coord._apply_device_list(  # noqa: SLF001
         _list(_configured_cover(31.14)), authoritative=False

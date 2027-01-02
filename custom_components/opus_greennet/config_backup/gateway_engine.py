@@ -33,14 +33,16 @@ from urllib.parse import quote
 
 from ..api import RECOM_TIMEOUT, REQUEST_TIMEOUT
 from ..const import EEP_MAPPINGS, REMAN_STATES
-from ..protocol import reman_state
+from ..protocol import reman_state, room_text
 from .texts import BAD, GOOD, WARN, tr, when_text
 
 FORMAT_NAME = "opus-gateway-backup"
 FORMAT_VERSION = 1
 MAX_DIGITS = 18
 
-DEVICE_ID_RE = re.compile(r"^[0-9A-Fa-f]{8}$")
+DEVICE_ID_RE = re.compile(r"^[0-9A-Fa-f]{8}\Z")
+# A placeholder such as "0" is also in dates and IDs.
+SERIAL_RE = re.compile(r"(?=[^\d]*\d)[\w .:-]{6,40}", re.ASCII)
 RADIO_PARTS = ("configuration", "linkTables", "repeaterState")
 # Profiles of devices that are no heating zone: switches, dimmers, blinds, buttons,
 # contacts and sensors. Any other one could be a zone, which has a calendar.
@@ -180,10 +182,24 @@ def device_list(document: Any) -> tuple[list[dict[str, Any]], int]:
 
 
 def source_eurid(backup: Mapping[str, Any]) -> str | None:
-    """Return the ID of the gateway a backup came from; it is for matching only."""
+    """Return the ID of the gateway a backup came from; it is for matching only.
+
+    It is also hidden in all that is shown, so a file must not put any other text in
+    its place.
+    """
     info = as_object(as_object(backup.get("system_info")).get("systemInfo"))
     eurid = as_text(backup.get("eurid")) or as_text(info.get("eurid"))
-    return eurid.upper() if eurid else None
+    return eurid.upper() if eurid and DEVICE_ID_RE.fullmatch(eurid) else None
+
+
+def source_serial(backup: Mapping[str, Any]) -> str | None:
+    """Return the serial number of the gateway a backup came from, to hide it.
+
+    A word such as "unknown", a short number or a sentence is none.
+    """
+    info = as_object(as_object(backup.get("system_info")).get("systemInfo"))
+    serial = str(info.get("serialNumber") or "").strip()
+    return serial if SERIAL_RE.fullmatch(serial) else None
 
 
 def _without_gateway(devices: list[Any], own: str | None) -> list[Any]:
@@ -655,7 +671,7 @@ def device_label(device: Mapping[str, Any], places: Places | None = None) -> str
     did = device_id(device) or "?"
     name, room = (places or {}).get(did, (None, None))
     own = str(device.get("friendlyId") or "").strip()
-    room = room or as_text(device.get("location"))
+    room = room or room_text(device.get("location"))
     if name and own and own != name.strip():
         room = f"{room}, Gateway: {own}" if room else f"Gateway: {own}"
     return place_text(name or own or did, room) or did
@@ -875,7 +891,7 @@ def summary(backup: dict[str, Any], places: Places | None = None) -> list[str]:
     for device in devices:
         eeps[first_eep(device) or "?"] += 1
     named = sum(1 for d in devices if d.get("friendlyId"))
-    located = sum(1 for d in devices if d.get("location"))
+    located = sum(1 for d in devices if room_text(d.get("location")))
     with_cfg = sum(
         1 for d in devices if as_object(d.get("configuration")).get("parameters")
     )

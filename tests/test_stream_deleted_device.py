@@ -36,7 +36,10 @@ from tests.ha_helpers import setup_bridge, wait_for_entity, wait_until
 
 SWITCH = "050BF714"
 OTHER = "050BF715"
-ISSUE_ID = f"{ISSUE_DEVICE_DELETED}_AABB0011_{SWITCH}"
+
+
+def _issue_id(entry: ConfigEntry[Any], device_id: str = SWITCH) -> str:
+    return f"{ISSUE_DEVICE_DELETED}_{entry.entry_id}_{device_id}"
 
 
 @pytest.fixture(autouse=True)
@@ -102,13 +105,15 @@ async def test_deleted_device_becomes_unavailable_and_keeps_registry(
     assert coordinator.available
     assert hass.states.get(other_id).state == "off"
     # A notice explains the deletion.
-    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID)
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, _issue_id(entry))
     assert issue is not None
     assert issue.translation_key == ISSUE_DEVICE_DELETED
     assert issue.translation_placeholders == markdown_placeholders(
         device_name=f"Device {SWITCH}", device_id=SWITCH
     )
     assert not issue.is_persistent
+    # Every user may list the notices.
+    assert "AABB0011" not in issue.issue_id
 
 
 @pytest.mark.parametrize("fields", [{}, {"deleted": False}])
@@ -121,7 +126,7 @@ async def test_device_document_without_deleted_flag_applies_state(
     await wait_until(lambda: hass.states.get(entity_id).state == "on")
 
     assert not _coordinator(entry).device_deleted_on_gateway(SWITCH)
-    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID) is None
+    assert ir.async_get(hass).async_get_issue(DOMAIN, _issue_id(entry)) is None
 
 
 async def test_recreated_device_becomes_available_again(
@@ -137,7 +142,7 @@ async def test_recreated_device_becomes_available_again(
     await wait_until(lambda: hass.states.get(entity_id).state == "on")
 
     assert not _coordinator(entry).device_deleted_on_gateway(SWITCH)
-    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID) is None
+    assert ir.async_get(hass).async_get_issue(DOMAIN, _issue_id(entry)) is None
     entry_after = er.async_get(hass).async_get(entity_id)
     assert entry_after is not None
     assert entry_after.unique_id == unique_id
@@ -273,16 +278,16 @@ async def test_forget_and_unload_clear_the_notice(
     hass: HomeAssistant, gateway: FakeGateway
 ) -> None:
     entry, entity_id, other_id = await _setup(hass, gateway)
-    other_issue = f"{ISSUE_DEVICE_DELETED}_AABB0011_{OTHER}"
+    other_issue = _issue_id(entry, OTHER)
     await gateway.push(_document(_switch("off", deleted=True)))
     await gateway.push(_document(_switch("off", OTHER, deleted=True)))
     await wait_until(lambda: hass.states.get(other_id).state == "unavailable")
     issues = ir.async_get(hass)
-    assert issues.async_get_issue(DOMAIN, ISSUE_ID) is not None
+    assert issues.async_get_issue(DOMAIN, _issue_id(entry)) is not None
 
     # "Delete device" forgets the child and its notice.
     _coordinator(entry).async_forget_device(SWITCH)
-    assert issues.async_get_issue(DOMAIN, ISSUE_ID) is None
+    assert issues.async_get_issue(DOMAIN, _issue_id(entry)) is None
     assert issues.async_get_issue(DOMAIN, other_issue) is not None
 
     assert await hass.config_entries.async_unload(entry.entry_id)
@@ -305,7 +310,7 @@ async def test_registered_device_missing_at_start_gets_a_notice(
     await hass.async_block_till_done()
 
     issues = ir.async_get(hass)
-    issue = issues.async_get_issue(DOMAIN, ISSUE_ID)
+    issue = issues.async_get_issue(DOMAIN, _issue_id(entry))
     assert issue is not None
     assert issue.translation_key == ISSUE_DEVICE_MISSING
     assert issue.translation_placeholders == markdown_placeholders(
@@ -315,15 +320,12 @@ async def test_registered_device_missing_at_start_gets_a_notice(
     assert not issue.is_persistent
     # Nothing is removed, and listed devices get no notice.
     assert device_registry.async_get(child.id) is not None
-    assert (
-        issues.async_get_issue(DOMAIN, f"{ISSUE_DEVICE_DELETED}_AABB0011_{OTHER}")
-        is None
-    )
+    assert issues.async_get_issue(DOMAIN, _issue_id(entry, OTHER)) is None
     assert hass.states.get(other_id).state == "off"
 
     # The gateway lists the device again: the notice disappears.
     await gateway.push(_document(_switch("on")))
-    await wait_until(lambda: issues.async_get_issue(DOMAIN, ISSUE_ID) is None)
+    await wait_until(lambda: issues.async_get_issue(DOMAIN, _issue_id(entry)) is None)
     assert not _coordinator(entry).device_deleted_on_gateway(SWITCH)
 
 
@@ -341,11 +343,11 @@ async def test_missing_device_can_be_deleted_in_home_assistant(
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     issues = ir.async_get(hass)
-    assert issues.async_get_issue(DOMAIN, ISSUE_ID) is not None
+    assert issues.async_get_issue(DOMAIN, _issue_id(entry)) is not None
 
     assert await async_remove_config_entry_device(hass, entry, child)
 
-    assert issues.async_get_issue(DOMAIN, ISSUE_ID) is None
+    assert issues.async_get_issue(DOMAIN, _issue_id(entry)) is None
     assert not [issue_id for (domain, issue_id) in issues.issues if domain == DOMAIN]
 
 

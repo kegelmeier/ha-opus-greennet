@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from math import isfinite
+from time import monotonic
 from types import MappingProxyType
 from typing import ClassVar, Final
 
@@ -146,6 +147,9 @@ class EnOceanChannel:
     state_revision: int = field(default=0, repr=False, compare=False)
     is_on: bool | None = None
     brightness: int | None = None  # 0-100 for dimmers
+    # Last brightness above zero the dimmer itself reported. A command estimate
+    # never sets it; switching on without a brightness restores it.
+    last_reported_brightness: int | None = None
     position: int | None = None  # 0-100 for covers
     angle: int | None = None  # Tilt angle for blinds
     rotation_time: float | None = None  # Zero means the cover has no slat rotation
@@ -210,6 +214,8 @@ class EnOceanChannel:
     # Answer the gateway gives the handle's next unlock request (its stored
     # target state): True = allowed (green), False = not allowed (red).
     unlock_allowed: bool | None = None
+    # When that answer was reported or set last, on the monotonic clock.
+    unlock_allowed_at: float = field(default=0.0, repr=False, compare=False)
     mechanics_fault: bool | None = None
     # Climate fields
     temperature: float | None = None
@@ -241,6 +247,11 @@ class EnOceanChannel:
     # emitted by the event entity. Reset on every update_from_telegram call.
     last_button: str | None = None
     last_button_action: str | None = None
+
+    def set_unlock_allowed(self, allowed: bool | None) -> None:
+        """Set the answer stored for a handle, and note when."""
+        self.unlock_allowed = allowed
+        self.unlock_allowed_at = monotonic()
 
 
 @dataclass(frozen=True, eq=False)
@@ -940,10 +951,25 @@ class EnOceanDevice:
                 self._dim_estimates[channel_id] = (channel, channel.brightness)
         else:
             self._dim_estimates.pop(channel_id, None)
+            if dim_value > 0:
+                channel.last_reported_brightness = dim_value
         channel.brightness = dim_value
         self._set_switch_state(
             channel, dim_value > 0, estimated=estimated, source=KEY_DIMMER
         )
+
+    def turn_on_brightness(self, channel_id: int) -> int:
+        """Return the ``dimValue`` (1-100) for switching on without a brightness.
+
+        A dimmer that is on keeps its brightness, one that is off returns to the
+        last reported one. Without any report it switches on at full brightness.
+        """
+        channel = self.channels.get(channel_id)
+        if channel is None:
+            return 100
+        if channel.is_on and channel.brightness:
+            return channel.brightness
+        return channel.last_reported_brightness or 100
 
     def expire_dim_estimate(self, channel_id: int) -> bool:
         """Restore the pre-command dimmer state if the estimate is still active."""
@@ -991,15 +1017,6 @@ class EnOceanDevice:
         if (channel := self._estimate_channel(snapshot)) is None:
             return False
         channel.locking_mode = locking_mode
-        return True
-
-    def apply_unlock_permission_estimate(
-        self, snapshot: ChannelStateSnapshot, allowed: bool
-    ) -> bool:
-        """Assume an accepted unlock answer; return whether it applied."""
-        if (channel := self._estimate_channel(snapshot)) is None:
-            return False
-        channel.unlock_allowed = allowed
         return True
 
     def apply_cover_tilt_estimate(
@@ -1431,7 +1448,7 @@ class EnOceanDevice:
                 # "allowed"/"notAllowed" is the answer to the handle (a "to"
                 # telegram or the gateway's target state), not a request.
                 if value in (UNLOCK_ALLOWED, UNLOCK_NOT_ALLOWED):
-                    channel.unlock_allowed = value == UNLOCK_ALLOWED
+                    channel.set_unlock_allowed(value == UNLOCK_ALLOWED)
                 else:
                     channel.unlock_request = self._parse_detector_boolean(
                         value, "requested", "notRequested"

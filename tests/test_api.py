@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Any
 
 import aiohttp
 import pytest
@@ -14,6 +15,7 @@ from custom_components.opus_greennet.api import (
     PRIORITY_BACKGROUND,
     PRIORITY_COMMAND,
     PRIORITY_QUERY,
+    BlindMove,
     JsonDocumentSplitter,
     OpusAuthError,
     OpusConnectionError,
@@ -212,6 +214,107 @@ def test_splitter_default_limit_is_unchanged() -> None:
 
 
 # ── priority lock ──────────────────────────────────────────────────────────
+
+
+async def test_an_urgent_waiter_overtakes_other_devices_only() -> None:
+    """An earlier command for the same device moves up with the urgent one."""
+    lock = PriorityLock()
+    await lock.acquire()
+    order: list[str] = []
+
+    async def worker(name: str, **options: Any) -> None:
+        await lock.acquire(**options)
+        order.append(name)
+        lock.release()
+
+    tasks = [
+        asyncio.create_task(worker("lamp", device_id="LAMP")),
+        asyncio.create_task(worker("query", priority=PRIORITY_QUERY, urgency=2)),
+        asyncio.create_task(worker("down", device_id="BLIND")),
+        asyncio.create_task(worker("up", device_id="OTHER", urgency=1)),
+        asyncio.create_task(worker("stop", device_id="BLIND", urgency=2)),
+        asyncio.create_task(worker("later", device_id="BLIND")),
+    ]
+    await asyncio.sleep(0)
+    lock.release()
+    await asyncio.gather(*tasks)
+    assert order == ["down", "stop", "up", "lamp", "later", "query"]
+
+
+async def test_an_opening_blind_takes_the_turn_of_another_movement() -> None:
+    """Everything else keeps its turn, and so does the order for one device."""
+    lock = PriorityLock()
+    await lock.acquire()
+    order: list[str] = []
+
+    async def worker(name: str, **options: Any) -> None:
+        await lock.acquire(**options)
+        order.append(name)
+        lock.release()
+
+    opens, moves = BlindMove.OPENS, BlindMove.MOVES
+    given_up = asyncio.create_task(worker("gone", device_id="D", move=opens))
+    tasks = [
+        asyncio.create_task(worker("lamp", device_id="LAMP")),
+        asyncio.create_task(worker("A down", device_id="A", move=moves)),
+        asyncio.create_task(worker("heating", device_id="HEATING")),
+        asyncio.create_task(worker("B free", device_id="B")),
+        asyncio.create_task(worker("C down", device_id="C", move=moves)),
+        asyncio.create_task(worker("C up", device_id="C", move=opens)),
+        asyncio.create_task(worker("B up", device_id="B", move=opens)),
+    ]
+    await asyncio.sleep(0)
+    given_up.cancel()
+    lock.release()
+    await asyncio.gather(*tasks)
+    assert order == ["lamp", "C down", "heating", "B free", "C up", "B up", "A down"]
+
+
+async def test_a_movement_that_waits_longer_stays_before_the_next_of_its_device() -> (
+    None
+):
+    lock = PriorityLock()
+    await lock.acquire()
+    order: list[str] = []
+
+    async def worker(name: str, **options: Any) -> None:
+        await lock.acquire(**options)
+        order.append(name)
+        lock.release()
+
+    opens, moves = BlindMove.OPENS, BlindMove.MOVES
+    tasks = [
+        asyncio.create_task(worker("A down", device_id="A", move=moves)),
+        asyncio.create_task(worker("A free", device_id="A")),
+        asyncio.create_task(worker("lamp", device_id="LAMP")),
+        asyncio.create_task(worker("B up", device_id="B", move=opens)),
+        asyncio.create_task(worker("C up", device_id="C", move=opens)),
+    ]
+    await asyncio.sleep(0)
+    lock.release()
+    await asyncio.gather(*tasks)
+    assert order == ["B up", "C up", "lamp", "A down", "A free"]
+
+
+async def test_an_opening_blind_does_not_delay_a_stop() -> None:
+    lock = PriorityLock()
+    await lock.acquire()
+    order: list[str] = []
+
+    async def worker(name: str, **options: Any) -> None:
+        await lock.acquire(**options)
+        order.append(name)
+        lock.release()
+
+    tasks = [
+        asyncio.create_task(worker("down", device_id="A", move=BlindMove.MOVES)),
+        asyncio.create_task(worker("up", device_id="B", move=BlindMove.OPENS)),
+        asyncio.create_task(worker("stop", device_id="A", urgency=2)),
+    ]
+    await asyncio.sleep(0)
+    lock.release()
+    await asyncio.gather(*tasks)
+    assert order == ["down", "stop", "up"]
 
 
 async def test_priority_lock_orders_waiters_by_priority_then_fifo() -> None:

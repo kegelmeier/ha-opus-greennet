@@ -7,22 +7,30 @@ import json
 import os
 import threading
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from aiohttp import web
 from homeassistant.auth.models import User
+from homeassistant.components import websocket_api
 from homeassistant.components.frontend import async_panel_exists
+from homeassistant.components.http import HomeAssistantView
+from homeassistant.components.websocket_api.connection import current_connection
 from homeassistant.config_entries import (
     SIGNAL_CONFIG_ENTRY_CHANGED,
     SOURCE_IGNORE,
     ConfigEntryChange,
 )
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import label_registry as lr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.util.yaml import dump
 
 from custom_components.opus_greennet.api import (
     REQUEST_TIMEOUT,
@@ -38,14 +46,17 @@ from custom_components.opus_greennet.api import (
 )
 from custom_components.opus_greennet.config_backup import (
     PANEL_URL_PATH,
+    client,
     errors,
     gateway_engine,
     gateway_restore,
     manager,
     store,
 )
+from custom_components.opus_greennet.config_backup.client import InternalClient
 from custom_components.opus_greennet.config_backup.errors import async_error_text
 from custom_components.opus_greennet.config_backup.gateway_restore import DevicePlan
+from custom_components.opus_greennet.config_backup.ha_engine import HAError
 from custom_components.opus_greennet.config_backup.manager import (
     BackupManager,
     JobError,
@@ -68,6 +79,7 @@ from tests.ha_helpers import setup_bridge
 from tests.test_config_backup import (
     DEVICE,
     LINK,
+    MINIMAL,
     PASSWORD,
     _finish,
     _gateway_backup,
@@ -104,7 +116,126 @@ async def test_the_page_ignores_other_integrations(
         assert async_panel_exists(hass, PANEL_URL_PATH) is shown
 
 
+async def test_internal_client_waits_for_the_result(
+    hass: HomeAssistant,
+    admin: User,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An event before the result is skipped; no answer at all is an error."""
+
+    @websocket_api.websocket_command({"type": "test/event_first"})
+    def event_first(hass: HomeAssistant, connection: Any, msg: dict[str, Any]) -> None:
+        connection.send_event(msg["id"], {"result": "event"})
+        connection.send_result(msg["id"], "result")
+
+    @websocket_api.websocket_command({"type": "test/silent"})
+    def silent(hass: HomeAssistant, connection: Any, msg: dict[str, Any]) -> None:
+        """Never answer."""
+
+    websocket_api.async_register_command(hass, event_first)
+    websocket_api.async_register_command(hass, silent)
+    internal = InternalClient(hass, admin)
+    assert await internal.ws("test/event_first") == "result"
+    monkeypatch.setattr(client, "COMMAND_TIMEOUT", 0.05)
+    with pytest.raises(HAError, match="test/silent: no answer"):
+        await internal.ws("test/silent")
+
+
+async def test_internal_client_does_nothing_more_when_home_assistant_stops(
+    hass: HomeAssistant,
+    admin: User,  # noqa: F811
+) -> None:
+    """The worker thread would otherwise go on with the restore."""
+    stopping = threading.Event()
+    internal = InternalClient(hass, admin, stopping)
+    create = "config/label_registry/create"
+    after: list[str] = []
+
+    async def engine() -> None:
+        await internal.ws(create, name="Before")
+        stopping.set()
+        for name in ("After", "Later"):
+            try:
+                await internal.ws(create, name=name)
+            except Exception:
+                # As the engine does with what could not be written.
+                after.append(name)
+
+    with pytest.raises(asyncio.CancelledError):
+        await hass.async_add_executor_job(lambda: asyncio.run(engine()))
+    assert after == []
+    assert [label.name for label in lr.async_get(hass).async_list_labels()] == [
+        "Before"
+    ]
+
+
+async def test_stopping_home_assistant_ends_a_job(hass: HomeAssistant) -> None:
+    """What the jobs hand to the engine is told as well."""
+    jobs = BackupManager(hass)
+    assert not jobs._stopping.is_set()
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    assert jobs._stopping.is_set()
+
+
+async def test_a_restore_looks_for_the_commands_first(
+    hass: HomeAssistant,
+    gateway: FakeGateway,
+    admin: User,  # noqa: F811
+) -> None:
+    """A Home Assistant without them would fail halfway."""
+    await setup_bridge(hass, gateway)
+    jobs = BackupManager(hass)
+    backup_id = await jobs.async_import(json.dumps(MINIMAL).encode())
+    del hass.data[websocket_api.DOMAIN]["config/area_registry/create"]
+    jobs.async_restore(admin, backup_id, apply=False, overwrite=False)
+    job = await _finish(jobs)
+    assert job["state"] == "failed"
+    assert "config/area_registry/create" in job["error"]
+
+
+async def test_internal_client_returns_plain_text(
+    hass: HomeAssistant,
+    admin: User,  # noqa: F811
+) -> None:
+    """An answer that is not JSON arrives as text, with its status."""
+
+    class _TextView(HomeAssistantView):
+        url = "/api/test_text"
+        name = "api:test_text"
+
+        async def get(self, request: web.Request) -> web.Response:
+            return web.Response(status=500, text="broken")
+
+    hass.http.register_view(_TextView())
+    answer = await InternalClient(hass, admin).rest("GET", "/api/test_text")
+    assert answer == (500, "broken")
+
+
 # -- jobs --------------------------------------------------------------------------
+
+
+async def test_the_log_tells_who_started_a_job(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The page itself does not name the user."""
+    jobs = BackupManager(hass)
+    caplog.set_level("INFO")
+
+    async def work(say: Say) -> dict[str, Any]:
+        return {}
+
+    jobs._start("test", work)
+    assert "id" in (await _finish(jobs))
+    assert "started by the integration itself" in caplog.text
+    asked: Any = SimpleNamespace(user=SimpleNamespace(id="user-1"))
+    token = current_connection.set(asked)
+    try:
+        jobs._start("test", work)
+    finally:
+        current_connection.reset(token)
+    assert "user-1" not in str(await _finish(jobs))
+    assert "started by user user-1" in caplog.text
 
 
 async def test_a_crashed_job_names_no_details(
@@ -133,10 +264,8 @@ async def test_a_cancelled_job_does_not_stay_running(hass: HomeAssistant) -> Non
 
     jobs._start("create", work)
     await asyncio.sleep(0)
-    with pytest.raises(JobError, match="already running"):
-        jobs._start("create", work)
     with pytest.raises(JobError, match="Nothing can be deleted"):
-        await jobs.async_delete("gateway-20260101-000000-abcd")
+        await jobs.async_delete("ha-20260101-000000-abcd")
     assert jobs._task is not None
     jobs._task.cancel()
     job = await _finish(jobs)
@@ -156,7 +285,47 @@ async def test_the_output_of_a_job_is_limited(
         return {}
 
     jobs._start("create", work)
-    assert (await _finish(jobs))["lines"] == ["0", "1"]
+    assert (await _finish(jobs))["lines"] == [
+        "0",
+        "1",
+        "! The log is too long. What came after this is missing.",
+    ]
+
+
+async def test_nothing_is_saved_without_a_gateway(
+    hass: HomeAssistant,
+    admin: User,  # noqa: F811
+) -> None:
+    """A backup without any gateway would be of no use."""
+    jobs = BackupManager(hass)
+    jobs.async_create(admin, everything=False)
+    job = await _finish(jobs)
+    assert job["error"] == "No OPUS gateway is set up, there is nothing to back up."
+    assert not jobs.store.folder.exists()
+
+
+def test_a_blueprint_is_the_same_with_its_defaults_written_out() -> None:
+    """Home Assistant before 2026.12 adds them when it saves a blueprint."""
+    head = "blueprint:\n  name: A\n  domain: script\n"
+    short = head + "  input:\n    x:\n      selector:\n        entity:\n"
+    long = head + (
+        "  input:\n    x:\n      selector:\n"
+        "        entity:\n          multiple: false\n          reorder: false\n"
+    )
+    loaded = manager._load_blueprint(short)
+    assert loaded == manager._load_blueprint(dump(loaded))
+    assert loaded == manager._load_blueprint(long)
+    assert manager._load_blueprint(head)["blueprint"]["input"] == {}
+    # Not a blueprint, or one that Home Assistant would refuse: as it is.
+    assert manager._load_blueprint("- a") == ["a"]
+    assert manager._load_blueprint("a: 1") == {"a": 1}
+
+
+def test_a_crafted_blueprint_does_not_stall_the_comparison() -> None:
+    """Nested aliases would make the defaults an endless task."""
+    lines = ["blueprint:", "  name: A", "  x0: &a0 {k: 1}"]
+    lines += [f"  x{n}: &a{n} [*a{n - 1}, *a{n - 1}]" for n in range(1, 60)]
+    assert manager._load_blueprint("\n".join(lines)) is None
 
 
 # -- files -------------------------------------------------------------------------
@@ -173,21 +342,21 @@ def test_a_failed_write_leaves_nothing_behind(
     monkeypatch.setattr(os, "fsync", full)
     files = BackupStore(tmp_path / "backups")
     with pytest.raises(OSError, match="No space left"):
-        files.write(b"{}")
+        files.write("ha", b"{}")
     assert list(files.folder.iterdir()) == []
 
 
 def test_a_file_with_the_wrong_ending_is_not_listed(tmp_path: Path) -> None:
     """Only files that can also be opened again are offered."""
     files = BackupStore(tmp_path)
-    (tmp_path / "gateway-20260101-000000-abcd.txt").write_text("x")
+    (tmp_path / "ha-20260101-000000-abcd.txt").write_text(json.dumps(MINIMAL))
     assert files.describe_all() == []
 
 
 def test_one_odd_file_does_not_hide_the_others(tmp_path: Path) -> None:
     """The date of a file renamed by hand may not exist."""
     files = BackupStore(tmp_path)
-    good = files.write(b"x")
+    good = files.write("gateway", b"x")
     (tmp_path / "gateway-20260230-120000-abcd.ogwp").write_text("x")
     assert [backup["id"] for backup in files.describe_all()] == [good]
 
@@ -244,13 +413,17 @@ def test_a_backup_that_could_not_be_opened_again_is_not_stored(
     """The limit counts for the encrypted file, for new and uploaded ones."""
     files = BackupStore(tmp_path / "backups")
     data = store.encrypt(b"{}", PASSWORD)
+
+    def write(data: bytes) -> str:
+        return files.write("gateway", data)
+
     monkeypatch.setattr(store, "MAX_FILE_BYTES", len(data) - 1)
-    for keep in (files.write, files.import_file):
+    for keep in (write, files.import_file):
         with pytest.raises(BackupFileError, match="too large"):
             keep(data)
     assert not files.folder.exists()
     monkeypatch.setattr(store, "MAX_FILE_BYTES", len(data))
-    for keep in (files.write, files.import_file):
+    for keep in (write, files.import_file):
         assert files.read(keep(data)) == data
 
 
@@ -262,8 +435,11 @@ def test_an_upload_that_was_cut_off_is_refused(tmp_path: Path) -> None:
     assert files.describe_all() == []
 
 
-def test_damaged_backups_are_refused() -> None:
-    """The list of devices has to hold devices."""
+def test_damaged_backups_are_refused(tmp_path: Path) -> None:
+    """An unknown kind of configuration and a broken device list."""
+    config = {"kind": "shell", "key": "1", "entity_id": "shell.x", "config": {}}
+    with pytest.raises(BackupFileError, match=r"damaged \(configs\)"):
+        store.parse_ha_backup(json.dumps({**MINIMAL, "configs": [config]}).encode())
     content = {
         "format": gateway_engine.FORMAT_NAME,
         "version": gateway_engine.FORMAT_VERSION,
@@ -489,7 +665,7 @@ async def test_the_number_of_settings_is_that_of_the_saved_values(
         "devices": [device],
     }
     data = store.encrypt(json.dumps(content).encode(), PASSWORD)
-    shown = await jobs.async_gateway_show(jobs.store.write(data), PASSWORD)
+    shown = await jobs.async_gateway_show(jobs.store.write("gateway", data), PASSWORD)
     (listed,) = shown["devices"]
     assert listed["parameters"] == len(listed["values"]["settings"]) == 1
 
@@ -511,7 +687,7 @@ async def test_the_id_of_another_gateway_is_not_shown(
         "devices": [device],
     }
     data = store.encrypt(json.dumps(content).encode(), PASSWORD)
-    shown = await jobs.async_gateway_show(jobs.store.write(data), PASSWORD)
+    shown = await jobs.async_gateway_show(jobs.store.write("gateway", data), PASSWORD)
     assert shown["devices"][0]["values"]["outbound"] == ["…0011 (D2-05-02)"]
 
 
@@ -531,7 +707,7 @@ async def test_no_text_of_a_backup_shows_the_id_of_a_gateway(
     }
     data = store.encrypt(json.dumps(content).encode(), PASSWORD)
     jobs = BackupManager(hass)
-    shown = await jobs.async_gateway_show(jobs.store.write(data), PASSWORD)
+    shown = await jobs.async_gateway_show(jobs.store.write("gateway", data), PASSWORD)
     (listed,) = shown["devices"]
     assert (listed["id"], listed["name"]) == (DEVICE, "To <gateway-id>")
     assert listed["location"] == "<gateway-id>"
@@ -554,7 +730,7 @@ async def test_a_gateway_that_lists_itself_is_no_device(
     }
     data = store.encrypt(json.dumps(content).encode(), PASSWORD)
     jobs = BackupManager(hass)
-    shown = await jobs.async_gateway_show(jobs.store.write(data), PASSWORD)
+    shown = await jobs.async_gateway_show(jobs.store.write("gateway", data), PASSWORD)
     assert [device["id"] for device in shown["devices"]] == [DEVICE]
 
 
@@ -575,7 +751,7 @@ async def test_an_old_gateway_that_is_linked_like_a_button_is_not_shown(
     }
     data = store.encrypt(json.dumps(content).encode(), PASSWORD)
     jobs = BackupManager(hass)
-    shown = await jobs.async_gateway_show(jobs.store.write(data), PASSWORD)
+    shown = await jobs.async_gateway_show(jobs.store.write("gateway", data), PASSWORD)
     values = shown["devices"][0]["values"]
     assert values["inbound"] == ["<gateway-id> (F6-02-01)", "FEF00001 (F6-02-01)"]
     assert values["outbound"] == ["…C3E5 (D2-05-02)"]
@@ -899,9 +1075,9 @@ async def test_half_an_emoji_does_not_cost_the_backup(
     assert job["state"] == "done", job
     # Home Assistant could not send it otherwise, and the page would wait forever.
     assert json.dumps(job, ensure_ascii=False).encode()
-    assert ("Lamp ?" in "\n".join(job["lines"])) is radio
+    assert ("Lamp:" in "\n".join(job["lines"])) is radio
     shown = await jobs.async_gateway_show(job["result"]["backup_id"], PASSWORD)
-    assert "Lamp ?" in [device["name"] for device in shown["devices"]]
+    assert "Lamp" in [device["name"] for device in shown["devices"]]
 
 
 # -- reading the gateway -------------------------------------------------------------
@@ -1124,7 +1300,13 @@ def _coordinator(**answers: Any) -> Any:
         mocks[name] = (
             AsyncMock(side_effect=answer) if failed else AsyncMock(return_value=answer)
         )
-    return SimpleNamespace(hass=None, mask_gateway_identifiers=str, **mocks)
+    # The gateway lists the device without links of its own.
+    client = SimpleNamespace(
+        async_get=AsyncMock(return_value={"device": {"deviceId": DEVICE}})
+    )
+    return SimpleNamespace(
+        hass=None, mask_gateway_identifiers=str, client=client, **mocks
+    )
 
 
 def test_the_summary_survives_odd_devices() -> None:
@@ -1156,6 +1338,33 @@ def test_a_radio_read_wins_only_if_it_read_something() -> None:
         assert (saved.name, saved.location) == ("123", None)
 
 
+NO_ROOM = {**PRESENT, "location": "Raum<unbenannt>"}
+
+
+def test_the_name_for_no_room_is_no_room_in_a_backup() -> None:
+    """The file keeps what the gateway sent, only the page does not show it."""
+    backup = {"devices": [NO_ROOM]}
+    assert saved_devices(backup)[DEVICE].location is None
+    assert gateway_engine.device_label(NO_ROOM) == "Lamp"
+    for device, count in ((PRESENT, 1), (NO_ROOM, 0)):
+        text = "\n".join(gateway_engine.summary({"devices": [device]}))
+        assert f"with room {count}," in text
+
+
+@pytest.mark.parametrize(
+    ("saved", "present", "told"),
+    [(None, NO_ROOM, False), ("Bath", NO_ROOM, True), ("Bath", PRESENT, False)],
+)
+async def test_the_name_for_no_room_is_never_to_be_set_by_hand(
+    saved: str | None, present: dict[str, Any], told: bool
+) -> None:
+    device = _saved(location=saved, actuator=False)
+    plan = await gateway_restore.async_plan(_coordinator(), device, present)
+    assert ("location" in plan.manual) is told
+    room = None if present is NO_ROOM else "Bath"
+    assert plan.present["location"] == ("Room", room)
+
+
 def test_no_channel_hides_the_settings_of_another_one() -> None:
     """Both channels of a switch have a timer."""
     rows = [("timer", 1), (5, 0), ("channel", 1), ("timer", 2)]
@@ -1170,6 +1379,24 @@ def test_a_device_without_a_valid_id_is_left_out_of_the_list() -> None:
     """Its ID would end up in a path of the gateway."""
     devices = [{"deviceId": "../x"}, PRESENT]
     assert list(saved_devices({"devices": devices})) == [DEVICE]
+
+
+async def test_only_a_button_nobody_knows_is_pointed_out() -> None:
+    """The gateway itself can be linked like a button, and it is no stranger."""
+    gateway, stranger, known = (
+        {"deviceId": f"FEF0000{number}", "eep": "F6-02-01"} for number in (5, 6, 7)
+    )
+    empty: dict[str, Any] = {"inbound": [], "outbound": []}
+    coordinator = _coordinator(get_device_link_tables={"linkTables": empty})
+    coordinator.eag_id = gateway["deviceId"].lower()
+    links = {**empty, "inbound": [gateway, stranger, known]}
+    plan = await gateway_restore.async_plan(
+        coordinator, _saved(links=links), PRESENT, known={known["deviceId"]}
+    )
+    assert plan.tables is not None and len(plan.tables["inbound"]) == 3
+    (note,) = plan.notes
+    assert "…0006" in note
+    assert "…0005" not in note and "…0007" not in note
 
 
 def test_a_link_without_parameters_is_written_without_them() -> None:
@@ -1380,7 +1607,7 @@ async def test_odd_content_is_called_damaged(
     jobs = BackupManager(hass)
     data = store.encrypt(json.dumps(content).encode(), PASSWORD)
     with pytest.raises(BackupFileError, match="gateway backup is damaged"):
-        await jobs.async_gateway_show(jobs.store.write(data), PASSWORD)
+        await jobs.async_gateway_show(jobs.store.write("gateway", data), PASSWORD)
 
 
 def test_an_unfinished_file_is_removed_later(tmp_path: Path) -> None:
@@ -1394,7 +1621,7 @@ def test_an_unfinished_file_is_removed_later(tmp_path: Path) -> None:
         file.write_bytes(b"x")
     for file in (old, foreign):
         os.utime(file, (0, 0))
-    backups.write(b"data")
+    backups.write("ha", b"data")
     assert not old.exists() and new.exists() and foreign.exists()
 
 
@@ -1405,7 +1632,8 @@ def test_no_backup_takes_the_place_of_another(
     ends = iter(["aaaa", "aaaa", "bbbb"])
     monkeypatch.setattr(store.secrets, "token_hex", lambda _: next(ends))
     backups = BackupStore(tmp_path)
-    ids = [backups.write(data, "20260101-000000") for data in (b"1", b"2")]
+    made = datetime(2026, 1, 1)
+    ids = [backups.write("ha", data, made) for data in (b"1", b"2")]
     assert [backups.read(backup_id) for backup_id in ids] == [b"1", b"2"]
 
 

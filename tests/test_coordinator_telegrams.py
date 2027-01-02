@@ -7,6 +7,7 @@ through the fake gateway's event stream.
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import logging
 from collections.abc import Iterator
@@ -214,6 +215,36 @@ def test_consecutive_channel_telegrams_do_not_overwrite_each_other(
     assert dispatch.call_count == 2
 
 
+@pytest.mark.parametrize("direction", ["from", "to"])
+def test_a_report_with_an_empty_channel_names_no_output(
+    coord, dispatch, direction: str
+) -> None:
+    """Of several outputs the first must not be taken for the one meant."""
+    device = _device(coord, "D2-01-11")
+    for channel in ("0", "1"):
+        coord._handle_telegram(
+            _telegram(
+                [{"key": "channel", "value": channel}, {"key": "switch", "value": "on"}]
+            )
+        )
+    coord._handle_telegram(
+        _telegram(
+            [{"key": "channel", "value": None}, {"key": "switch", "value": "off"}],
+            direction=direction,
+        )
+    )
+    assert device.channels[0].is_on is True
+    assert device.channels[1].is_on is True
+
+
+def test_an_empty_channel_is_no_obstacle_for_a_single_output(coord, dispatch) -> None:
+    device = _device(coord, "D2-01-01")
+    coord._handle_telegram(
+        _telegram([{"key": "channel", "value": None}, {"key": "switch", "value": "on"}])
+    )
+    assert device.channels[0].is_on is True
+
+
 def test_fast_press_release_keeps_both_events(coord, dispatch) -> None:
     device = _device(coord, "F6-02-01")
     events = []
@@ -354,10 +385,65 @@ async def test_unknown_senders_are_bounded(coord, dispatch) -> None:
         coord._handle_telegram(
             _telegram([{"key": "switch", "value": "on"}], device_id=f"X{index}")
         )
+        coord._lookup_count = 0  # the lookup has ended
     assert len(coord._unknown_devices) == UNKNOWN_DEVICE_LIMIT
     # The oldest senders made room; the most recent ones are kept.
     assert "X0" not in coord._unknown_devices
     assert f"X{UNKNOWN_DEVICE_LIMIT + 4}" in coord._unknown_devices
+
+
+@pytest.fixture
+def held(hass: HomeAssistant) -> tuple[OpusGreenNetCoordinator, list[str]]:
+    """A coordinator whose gateway answers lookups once ``coord.hold`` is set."""
+    coordinator = OpusGreenNetCoordinator(hass, MagicMock(), "AABB0011")
+    coordinator._gateway_available = True
+    coordinator.hold = asyncio.Event()
+    asked: list[str] = []
+
+    async def get(path: str) -> dict[str, object]:
+        asked.append(path)
+        await coordinator.hold.wait()
+        return {}
+
+    coordinator.client.async_get = get
+    return coordinator, asked
+
+
+def _hear(coord: OpusGreenNetCoordinator, device_id: str) -> None:
+    coord._handle_telegram(
+        _telegram([{"key": "switch", "value": "on"}], device_id=device_id)
+    )
+
+
+async def test_few_unknown_senders_are_looked_up_at_once(held) -> None:
+    """Many strangers on the radio must not keep the gateway busy."""
+    coord, asked = held
+    senders = [f"AA{number:06X}" for number in range(100)]
+    for sender in senders:
+        _hear(coord, sender)
+    await asyncio.sleep(0)
+    assert len(asked) == 2
+    assert len(coord._tasks) == 34
+
+    coord.hold.set()
+    await asyncio.gather(*coord._tasks)
+    assert len(asked) == 34
+
+    # One that found no room is asked about when it is heard again.
+    _hear(coord, senders[-1])
+    await asyncio.gather(*coord._tasks)
+    assert asked[-1] == f"/devices/{senders[-1]}"
+
+
+async def test_a_listed_device_needs_no_lookup_any_more(held) -> None:
+    coord, asked = held
+    for sender in ("AA000001", "AA000002", "DEV1"):
+        _hear(coord, sender)
+    await asyncio.sleep(0)
+    _device(coord, "D2-01-01")
+    coord.hold.set()
+    await asyncio.gather(*coord._tasks)
+    assert asked == ["/devices/AA000001", "/devices/AA000002"]
 
 
 async def test_device_discovered_later_resets_lookup_backoff(coord, dispatch) -> None:
@@ -725,7 +811,10 @@ def commands() -> OpusGreenNetCoordinator:
 )
 async def test_command_payloads(commands, call, functions) -> None:
     await call(commands)
-    commands.async_send_command.assert_awaited_once_with("DEV1", functions)
+    sent = commands.async_send_command
+    sent.assert_awaited_once()
+    assert sent.await_args.args == ("DEV1", functions)
+    assert not any(sent.await_args.kwargs.values())
 
 
 async def test_status_query_payload(commands) -> None:

@@ -5,11 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -18,8 +17,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from . import OpusGreenNetConfigEntry
 from .const import CONF_EAG_ID, DEFAULT_CHANNEL
 from .coordinator import (
+    NOT_RECEIVED,
     SIGNAL_DEVICE_DISCOVERED,
-    CommandDelivery,
     OpusGreenNetCoordinator,
 )
 from .enocean_device import EnOceanDevice
@@ -174,9 +173,8 @@ class OpusGreenNetCover(OpusGreenNetEntity, CoverEntity):
         delivery = await self._coordinator.async_set_cover_position(
             self._device.device_id, 0, self._channel_id
         )
-        if (
-            delivery is not CommandDelivery.DEFERRED
-            and self._device.apply_cover_position_estimate(snapshot, 0)
+        if delivery not in NOT_RECEIVED and self._device.apply_cover_position_estimate(
+            snapshot, 0
         ):
             self.async_write_ha_state()
 
@@ -186,9 +184,8 @@ class OpusGreenNetCover(OpusGreenNetEntity, CoverEntity):
         delivery = await self._coordinator.async_set_cover_position(
             self._device.device_id, 100, self._channel_id
         )
-        if (
-            delivery is not CommandDelivery.DEFERRED
-            and self._device.apply_cover_position_estimate(snapshot, 100)
+        if delivery not in NOT_RECEIVED and self._device.apply_cover_position_estimate(
+            snapshot, 100
         ):
             self.async_write_ha_state()
 
@@ -200,7 +197,7 @@ class OpusGreenNetCover(OpusGreenNetEntity, CoverEntity):
 
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
-        position = kwargs.get(ATTR_POSITION)
+        position = kwargs.get(CoverServiceArgument.POSITION)
         if position is not None:
             snapshot = self._device.snapshot_channel_state(self._channel_id)
             # Invert: HA position (0=closed,100=open) → OPUS (0=open,100=closed)
@@ -209,7 +206,7 @@ class OpusGreenNetCover(OpusGreenNetEntity, CoverEntity):
                 self._device.device_id, opus_position, self._channel_id
             )
             if (
-                delivery is not CommandDelivery.DEFERRED
+                delivery not in NOT_RECEIVED
                 and self._device.apply_cover_position_estimate(snapshot, opus_position)
             ):
                 self.async_write_ha_state()
@@ -218,14 +215,13 @@ class OpusGreenNetCover(OpusGreenNetEntity, CoverEntity):
         """Set the cover tilt position."""
         if not self._device.supports_tilt_for_channel(self._channel_id):
             return
-        tilt = kwargs.get(ATTR_TILT_POSITION)
+        tilt = kwargs.get(CoverServiceArgument.TILT_POSITION)
         if tilt is not None:
             snapshot = self._device.snapshot_channel_state(self._channel_id)
             delivery = await self._coordinator.async_set_cover_tilt(
                 self._device.device_id, tilt, self._channel_id
             )
-            if (
-                delivery is not CommandDelivery.DEFERRED
-                and self._device.apply_cover_tilt_estimate(snapshot, tilt)
+            if delivery not in NOT_RECEIVED and self._device.apply_cover_tilt_estimate(
+                snapshot, tilt
             ):
                 self.async_write_ha_state()

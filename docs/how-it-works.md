@@ -23,27 +23,44 @@ integration checks each address before requesting `/system/info`.
     the gateway reports the entry's EURID, the address is updated and the
     entry reloads.
   - Entry of the earlier generation (plain HTTP): **Discovered** asks first
-    whether the new address should be used, because its password would travel
-    unencrypted. Only after that confirmation are the credentials sent; if
-    the gateway reports the entry's EURID, the address is updated. Another
-    gateway at that address is offered as a new one.
+    which gateway it is, because the password would travel unencrypted. It
+    lists every configured gateway that cannot be reached, and a new one. Only
+    the credentials of the gateway you choose are sent; if the gateway reports
+    the entry's EURID, the address is updated. If it is another gateway, you
+    can choose again. If a WebUI 2026 gateway answers there, the stored password
+    is not sent, because it needs another login. If the address cannot be
+    checked, nothing changes and you can try again. If a firewall silently drops
+    the request to port 443, the dialog says so: allow that port as well.
 - **Entry of the former MQTT setup** (EURID only): handled like an entry of
   the earlier generation, with the vendor default credentials (`admin`,
-  password = EURID) after the confirmation. When such an entry is set up,
-  the only announced gateway is stored as its address without contacting it,
-  and the re-authentication form asks to confirm address and password.
+  password = EURID) after the confirmation. The re-authentication of such an
+  entry suggests the address of the only announced gateway without contacting
+  it, says that nobody has checked it, and asks for the password.
 - **New gateway:** offered under **Discovered** with its address; the user
   enters the password.
 
 Discovery only reads `/system/info`; it sends no radio telegram. IPv6-only
 announcements are ignored.
 
-When a gateway is added by hand, the integration first asks the HTTPS port
-without credentials whether a WebUI 2026 gateway answers (port 443 when the
-default port 8080 is entered). Setup permits the legacy HTTP connection if
-the HTTPS port refuses the connection or a custom port speaks plain HTTP.
-Timeouts, unexpected HTTPS replies, other TLS errors and unreadable
-certificates stop setup before any password is sent.
+When a gateway is added, the integration first asks without credentials whether a
+WebUI 2026 gateway answers: on port 443 when the default port 8080 is entered, and
+on both the entered port and 443 for any other port. Setup permits the legacy HTTP
+connection if the HTTPS port refuses the connection or a custom port speaks plain
+HTTP and nothing on 443 answers as WebUI 2026. Timeouts, unexpected HTTPS replies,
+other TLS errors and unreadable certificates stop setup before any password is sent.
+
+A gateway that is already configured without HTTPS is not asked about it again if
+you submit the same host, port, user name and password. Two gateways behind one
+address (port forwarding) are a limit: if one with WebUI 2026 answers on port 443,
+an earlier one on another port of that address cannot be added or get a new
+password. Give Home Assistant a direct way to each gateway instead.
+
+Before a user name or password goes unencrypted for the first time, a dialog names
+the address and says so. Firmware before 2.0 knows no other way, so there you only
+confirm it. If the gateway has WebUI 2026, close the dialog: something in the
+network keeps its HTTPS port from answering. A gateway that is already
+configured with HTTPS is not asked without it until you agree in a dialog of its
+own: the password would go unencrypted, and the remembered certificate is dropped.
 
 ## Updates and availability
 
@@ -62,14 +79,19 @@ to the gateway open (`GET /devices/stream`):
 - **Reconnects.** If the stream ends, it is reopened after a pause that starts
   at 1 second, doubles up to 60 seconds and gets up to 25 % random jitter. A
   stream that closes within 10 seconds counts as a failed attempt, so a
-  gateway that closes every connection cannot cause a reconnect loop.
+  gateway that closes every connection cannot cause a reconnect loop. Within 30
+  seconds a new stream must deliver its first document; otherwise the devices
+  become unavailable, because nothing tells whether their states are still true.
+  Before that the gateway is asked for its ID: if the address belongs to another
+  gateway now, its devices are neither added nor switched.
   Rejected credentials are not retried; they start a re-authentication.
 - **Lost connections.** If a firewall silently drops only the stream
   connection, the health check still succeeds. TCP keepalive notices this after
   about 90 seconds and the stream is reopened. A stream that stays open without
   any data is reopened after 15 minutes.
 - **Health check.** The gateway uptime is read about every 60 seconds. Entities
-  become unavailable when the gateway stops answering, and the stream is
+  become unavailable when the gateway does not answer twice in a row, or once
+  while the stream is not connected either, and the stream is
   reopened after a gateway restart.
 - **Device list refresh.** Every 30 minutes the device list is read again for
   values the stream does not carry (battery level, signal strength, cover
@@ -186,6 +208,10 @@ configured nor an entered travel time. After an acknowledged Stop it is always
 120 seconds. The command is not sent again. If the blind did move and only its
 report was lost, the restored position is wrong until the next report.
 
+A blind is shown as stopped as soon as Stop is pressed. If the gateway does not
+take the Stop, the blind may still be moving: it is shown as moving again, and
+its position is asked for after the end of the run.
+
 If an action is not acknowledged within 10 seconds it fails, but the gateway
 may still execute it: check the physical state before repeating it. Commands
 and configuration writes are never retried automatically.
@@ -194,8 +220,24 @@ and configuration writes are never retried automatically.
 
 Gateway requests that use the radio share one queue: exactly one is in flight
 at a time. Control commands go before status queries, and delayed background
-checks wait behind both, so large batches take longer. A gateway outage
-cancels the queued commands instead of replaying them after recovery.
+checks wait behind both, so large batches take longer. Among the commands a Stop
+goes first, then blocking an output. Opening a blind fully takes the turn of a
+waiting command that moves another blind elsewhere, and is never left out. Commands
+for the same device keep their order. A gateway outage
+cancels the queued commands instead of replaying them after recovery. A command
+given by hand that had to wait more than 8 seconds behind something else than
+other commands, for example while the settings of an actuator are read, is not
+sent any more and reports that. Commands of automations and a stop are always
+sent, if need be late. If a newer command for the same output waits by then, only
+that one is sent, whoever gave it: a late automation cannot undo it. A late position
+is left out only for a newer command that sets the same. With 500 commands given by
+hand waiting, further ones are refused. A stop and a status query are never refused for that; while one waits, the
+same one again is not queued a second time and ends with it.
+
+Home Assistant goes on working while a long device list or many reports are
+applied; the next ones wait until then, and none is left out. Up to 2000 devices of
+one gateway are added. If it lists more, a notice under **Settings → System →
+Repairs** says so; devices that were set up before always stay.
 
 ## Known limitations
 

@@ -18,9 +18,15 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from homeassistant.auth import auth_manager_from_config
+from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_USER
 from homeassistant.const import STATE_UNKNOWN
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util import dt as dt_util
@@ -43,9 +49,15 @@ STOP = f"{EURID}_learn_mode_stop"
 ENDS = f"{EURID}_learn_mode_end"
 
 
-async def _press(hass: HomeAssistant, entity_id: str) -> None:
+async def _press(
+    hass: HomeAssistant, entity_id: str, user_id: str | None = None
+) -> None:
     await hass.services.async_call(
-        "button", "press", {"entity_id": entity_id}, blocking=True
+        "button",
+        "press",
+        {"entity_id": entity_id},
+        blocking=True,
+        context=Context(user_id=user_id),
     )
 
 
@@ -148,6 +160,30 @@ async def test_start_sends_learn_mode_once_and_shows_the_end(
     assert before + LEARN_MODE_DURATION - timedelta(seconds=1) <= ends
     assert ends <= dt_util.utcnow() + LEARN_MODE_DURATION
     assert [delay for delay, _ in timers] == [LEARN_MODE_DURATION.total_seconds()]
+
+
+async def test_only_an_administrator_or_an_automation_starts_learn_mode(
+    hass: HomeAssistant, gateway: FakeGateway
+) -> None:
+    hass.auth = await auth_manager_from_config(hass, [], [])
+    await hass.auth.async_create_user("Owner", group_ids=[GROUP_ID_ADMIN])
+    user = await hass.auth.async_create_user("Family", group_ids=[GROUP_ID_USER])
+    admin = await hass.auth.async_create_user("Admin", group_ids=[GROUP_ID_ADMIN])
+    entities = await _setup(hass, gateway)
+
+    with pytest.raises(Unauthorized):
+        await _press(hass, entities["start"], user.id)
+    assert gateway.requests_to("POST", PATH) == []
+
+    await _press(hass, entities["start"], admin.id)
+    await _press(hass, entities["start"])
+    # Ending it is never refused.
+    await _press(hass, entities["stop"], user.id)
+    assert gateway.requests_to("POST", PATH) == [
+        {"receiveMode": "learnMode"},
+        {"receiveMode": "learnMode"},
+        {"receiveMode": "normalMode"},
+    ]
 
 
 async def test_stop_sends_normal_mode_and_clears_the_end(
@@ -321,20 +357,22 @@ def _hold_start(gateway: FakeGateway) -> asyncio.Event:
     return release
 
 
-async def test_a_start_answer_after_the_stop_answer_does_not_show_learn_mode(
+async def test_stop_waits_until_the_start_was_answered(
     hass: HomeAssistant, gateway: FakeGateway, timers: list
 ) -> None:
-    """Start and stop run in parallel; the older answer changes nothing shown."""
+    """Both at once could reach the gateway in the wrong order and leave it on."""
     entities = await _setup(hass, gateway)
     coordinator = hass.config_entries.async_entries(DOMAIN)[0].runtime_data.coordinator
     release = _hold_start(gateway)
 
     start = asyncio.ensure_future(_press(hass, entities["start"]))
     await wait_until(lambda: len(gateway.requests_to("POST", PATH)) == 1)
-    # Stop is sent at once and answered first.
-    await _press(hass, entities["stop"])
+    stop = asyncio.ensure_future(_press(hass, entities["stop"]))
+    await asyncio.sleep(0.05)
+    assert gateway.requests_to("POST", PATH) == [{"receiveMode": "learnMode"}]
     release.set()
     await start
+    await stop
     await hass.async_block_till_done()
 
     assert gateway.requests_to("POST", PATH) == [
@@ -342,8 +380,25 @@ async def test_a_start_answer_after_the_stop_answer_does_not_show_learn_mode(
         {"receiveMode": "normalMode"},
     ]
     assert coordinator.learn_mode_ends_at is None
-    assert timers == []
     assert hass.states.get(entities["ends"]).state == STATE_UNKNOWN
+
+
+async def test_a_waiting_start_is_not_sent_after_unloading(
+    hass: HomeAssistant, gateway: FakeGateway, timers: list
+) -> None:
+    """Nobody would end the learn mode of a gateway that is gone from here."""
+    entities = await _setup(hass, gateway)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    coordinator = entry.runtime_data.coordinator
+    release = _hold_start(gateway)
+    first = asyncio.ensure_future(_press(hass, entities["start"]))
+    await wait_until(lambda: len(gateway.requests_to("POST", PATH)) == 1)
+    second = asyncio.ensure_future(coordinator.async_set_learn_mode(True))
+    await asyncio.sleep(0)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    release.set()
+    await asyncio.gather(first, second, return_exceptions=True)
+    assert len(gateway.requests_to("POST", PATH)) == 1
 
 
 async def test_an_answer_after_unloading_sets_no_timer_and_sends_no_signal(

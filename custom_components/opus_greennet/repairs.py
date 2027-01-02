@@ -13,6 +13,9 @@ until the user confirms. A read-only device (3804) is only reported. A device
 that belongs to a host device (3808) needs a second confirmation before the
 request is sent with ``forceDelete=true``. No request is repeated on its own.
 
+Entity IDs of the gateway from an early version can be shortened, see
+``gateway_entity_ids``.
+
 Every other fixable issue keeps the plain confirmation.
 """
 
@@ -41,6 +44,7 @@ from .const import (
     markdown_placeholders,
     markdown_text,
 )
+from .gateway_entity_ids import ISSUE_LONG_ENTITY_IDS, LongEntityIdsRepairFlow
 from .write_access import setting_writes_allowed
 
 CONF_FRIENDLY_ID = "friendly_id"
@@ -262,6 +266,12 @@ async def async_create_fix_flow(
 ) -> RepairsFlow:
     """Create the fix flow of a repair issue."""
     del hass
+    if (
+        issue_id.startswith(f"{ISSUE_LONG_ENTITY_IDS}_")
+        and data is not None
+        and isinstance(entry_id := data.get(ISSUE_DATA_CONFIG_ENTRY_ID), str)
+    ):
+        return LongEntityIdsRepairFlow(entry_id)
     if (
         data is None
         or not isinstance(entry_id := data.get(ISSUE_DATA_CONFIG_ENTRY_ID), str)

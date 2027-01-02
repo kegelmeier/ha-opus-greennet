@@ -15,7 +15,9 @@ from homeassistant.components import websocket_api
 from homeassistant.components.http import HomeAssistantView, require_admin
 from homeassistant.core import HomeAssistant, callback
 
+from ..admin_stream import async_still_admin
 from ..const import DOMAIN
+from .ha_engine import OPTIONAL_PARTS
 from .manager import BackupManager, JobError
 from .store import MAX_FILE_BYTES, BackupFileError
 from .texts import set_language, tr
@@ -66,6 +68,32 @@ def async_register_api(hass: HomeAssistant, manager: BackupManager) -> None:
     async def info(_: Any, msg: dict[str, Any]) -> Any:
         return await manager.async_info()
 
+    async def create(
+        connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+    ) -> Any:
+        return manager.async_create(
+            connection.user, everything=msg["everything"], skip=msg["skip"]
+        )
+
+    async def show(_: Any, msg: dict[str, Any]) -> Any:
+        return await manager.async_show(msg["backup_id"])
+
+    async def compare(
+        connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+    ) -> Any:
+        return manager.async_compare(connection.user, msg["backup_id"])
+
+    async def restore(
+        connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+    ) -> Any:
+        return manager.async_restore(
+            connection.user,
+            msg["backup_id"],
+            apply=msg["apply"],
+            overwrite=msg["overwrite"],
+            check_id=msg.get("check_id"),
+        )
+
     async def delete(_: Any, msg: dict[str, Any]) -> Any:
         await manager.async_delete(msg["backup_id"])
 
@@ -94,6 +122,26 @@ def async_register_api(hass: HomeAssistant, manager: BackupManager) -> None:
     # Home Assistant masks a field named "password" in its own message log.
     password = {vol.Required("password"): vol.All(str, vol.Length(max=1024))}
     command("info", {}, info)
+    command(
+        "create",
+        {
+            vol.Optional("everything", default=False): bool,
+            vol.Optional("skip", default=list): [vol.In(OPTIONAL_PARTS)],
+        },
+        create,
+    )
+    command("show", backup_id, show)
+    command("compare", backup_id, compare)
+    command(
+        "restore",
+        {
+            **backup_id,
+            vol.Required("apply"): bool,
+            vol.Optional("overwrite", default=False): bool,
+            vol.Optional("check_id"): str,
+        },
+        restore,
+    )
     command("delete", backup_id, delete)
     command(
         "gateway_create",
@@ -137,6 +185,8 @@ def async_register_api(hass: HomeAssistant, manager: BackupManager) -> None:
         @callback
         def send() -> None:
             nonlocal sent_job, sent_lines
+            if not async_still_admin(connection, msg["id"]):
+                return
             if (job := manager.job) is None:
                 # After a restart an open page still shows the job of before.
                 connection.send_event(msg["id"], None)

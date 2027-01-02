@@ -21,8 +21,8 @@ from .const import (
     LOCKING_MODE_UNBLOCK,
 )
 from .coordinator import (
+    NOT_RECEIVED,
     SIGNAL_DEVICE_DISCOVERED,
-    CommandDelivery,
     OpusGreenNetCoordinator,
 )
 from .enocean_device import EnOceanDevice
@@ -137,9 +137,8 @@ class OpusGreenNetSwitch(OpusGreenNetEntity, SwitchEntity):
             self._device.device_id, self._channel_id
         )
         # Queued for a sleeping device (201): keep the reported state.
-        if (
-            delivery is not CommandDelivery.DEFERRED
-            and self._device.apply_switch_estimate(snapshot, True)
+        if delivery not in NOT_RECEIVED and self._device.apply_switch_estimate(
+            snapshot, True
         ):
             self.async_write_ha_state()
 
@@ -149,9 +148,8 @@ class OpusGreenNetSwitch(OpusGreenNetEntity, SwitchEntity):
         delivery = await self._coordinator.async_turn_off(
             self._device.device_id, self._channel_id
         )
-        if (
-            delivery is not CommandDelivery.DEFERRED
-            and self._device.apply_switch_estimate(snapshot, False)
+        if delivery not in NOT_RECEIVED and self._device.apply_switch_estimate(
+            snapshot, False
         ):
             self.async_write_ha_state()
 
@@ -205,9 +203,8 @@ class OpusGreenNetBlockageSwitch(OpusGreenNetEntity, SwitchEntity):
         delivery = await self._coordinator.async_set_cover_locking_mode(
             self._device.device_id, mode, self._channel_id
         )
-        if (
-            delivery is not CommandDelivery.DEFERRED
-            and self._device.apply_locking_mode_estimate(snapshot, mode)
+        if delivery not in NOT_RECEIVED and self._device.apply_locking_mode_estimate(
+            snapshot, mode
         ):
             self.async_write_ha_state()
 

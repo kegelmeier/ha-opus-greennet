@@ -10,23 +10,28 @@ is a separate binary sensor.
 """
 
 import asyncio
+import logging
 from typing import Any
 
 from homeassistant.components.lock import LockEntity
 from homeassistant.components.lock.const import LockEntityFeature
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import OpusGreenNetConfigEntry
-from .const import CONF_EAG_ID, DEFAULT_CHANNEL
+from .const import CONF_EAG_ID, DEFAULT_CHANNEL, log_text
 from .coordinator import (
     SIGNAL_DEVICE_DISCOVERED,
     SIGNAL_DEVICE_REMOVED,
     OpusGreenNetCoordinator,
+    request_error,
 )
 from .enocean_device import EnOceanDevice
 from .entity import OpusGreenNetEntity, migrate_legacy_entity_suffix
+
+_LOGGER = logging.getLogger(__name__)
 
 PARALLEL_UPDATES = 0
 
@@ -102,6 +107,8 @@ class OpusGreenNetAutoLock(OpusGreenNetEntity, LockEntity):
         # Answer requested in Home Assistant but not sent yet (settling).
         self._desired: bool | None = None
         self._requests = 0
+        # Set when the integration is unloaded: nothing can be sent any more.
+        self._unloading = asyncio.Event()
 
     @property
     def is_locking(self) -> bool:
@@ -147,26 +154,51 @@ class OpusGreenNetAutoLock(OpusGreenNetEntity, LockEntity):
         request replaces an older one before anything is sent. The last one
         is always sent, also when it equals the stored answer, so repeating
         it can correct a handle that received an outdated answer.
+
+        A request that is still settling when the integration is unloaded is not
+        sent later: whoever asked is told, because the door stays as it was.
         """
         self._requests += 1
         request = self._requests
         self._desired = allowed
         self.async_write_ha_state()
         try:
-            await asyncio.sleep(LOCK_SETTLE_SECONDS)
+            await self._async_settle()
             if request != self._requests:
                 return  # replaced by a newer request
-            snapshot = self._device.snapshot_channel_state(DEFAULT_CHANNEL)
             await self._coordinator.async_set_handle_unlock(
                 self._device.device_id, allowed=allowed
             )
-            # The gateway stores the answer at once (200/201/202), even while
-            # the handle sleeps; it takes effect at the handle's next request.
-            self._device.apply_unlock_permission_estimate(snapshot, allowed)
         finally:
             if request == self._requests:
                 self._desired = None
                 self.async_write_ha_state()
+
+    async def _async_settle(self) -> None:
+        """Wait for a newer request; raise if this one cannot be sent any more."""
+        try:
+            async with asyncio.timeout(LOCK_SETTLE_SECONDS):
+                await self._unloading.wait()
+        except TimeoutError:
+            return
+        _LOGGER.warning(
+            "A request for the handle %s was not sent: the integration was "
+            "unloaded before",
+            log_text(self._device.friendly_id),
+        )
+        raise request_error("answer_not_sent", self._device.device_id)
+
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Keep running under the new entity ID, with a request that settles."""
+        super().async_entity_id_changed(old_entity_id)
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Tell a settling request that it cannot be sent any more."""
+        await super().async_will_remove_from_hass()
+        entry = self.platform.config_entry
+        if entry is None or entry.state is not ConfigEntryState.LOADED:
+            self._unloading.set()
 
     async def async_lock(self, **kwargs: Any) -> None:
         """Deny unlocking (answer ``notAllowed``)."""

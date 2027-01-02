@@ -6,10 +6,14 @@ import asyncio
 from unittest.mock import MagicMock
 
 import pytest
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
+from custom_components.opus_greennet import coordinator as coordinator_module
 from custom_components.opus_greennet.const import KEY_STOP, KNOWN_STATE_KEYS
 from custom_components.opus_greennet.enocean_device import EnOceanDevice
+from tests.fake_gateway import EURID, FakeGateway, device_object
+from tests.ha_helpers import setup_bridge, wait_for_entity, wait_until
 from tests.test_coordinator_commands import (
     connected_coordinator as connected_coordinator,
 )
@@ -110,6 +114,46 @@ async def test_rejected_stop_has_no_position_change_or_reconciliation(
     assert not reconciliation_timers
     assert device.last_command_error == f"status {status}"
     assert not stop_coordinator._radio_queue.locked()
+
+
+@pytest.mark.parametrize("lost", ["rejected", "no answer"])
+async def test_a_failed_stop_keeps_watching_the_running_movement(
+    hass: HomeAssistant,
+    gateway: FakeGateway,
+    monkeypatch: pytest.MonkeyPatch,
+    lost: str,
+) -> None:
+    """The blind may go on to its end: the checks of that run must remain."""
+    monkeypatch.setattr(
+        coordinator_module, "OUTBOUND_STATE_RECONCILIATION_DELAYS", (0.3,)
+    )
+    gateway.devices = [
+        device_object(DEVICE_ID, "D2-05-00", states=[{"key": "position", "value": "0"}])
+    ]
+    await setup_bridge(hass, gateway)
+    entity_id = await wait_for_entity(hass, "cover", f"{EURID}_{DEVICE_ID}")
+    target = {"entity_id": entity_id}
+    await hass.services.async_call("cover", "close_cover", target, blocking=True)
+    gateway.requests.clear()
+
+    if lost == "rejected":
+        gateway.status[STATE_PATH] = 500
+    else:
+        gateway.drop_connection.add(STATE_PATH)
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call("cover", "stop_cover", target, blocking=True)
+    gateway.status.clear()
+    gateway.drop_connection.clear()
+
+    def sent() -> list[dict[str, str]]:
+        return [
+            {item["key"]: item["value"] for item in body["state"]["functions"]}
+            for body in gateway.requests_to("PUT", STATE_PATH)
+        ]
+
+    await wait_until(lambda: len(sent()) == 2)
+    # The stop itself is not sent again.
+    assert sent() == [{"stop": "true"}, {"query": "status"}]
 
 
 async def test_offline_stop_is_not_sent(radio, stop_coordinator, reconciliation_timers):

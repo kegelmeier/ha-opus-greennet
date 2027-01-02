@@ -22,6 +22,7 @@ from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNA
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import selector as selectors
 from homeassistant.helpers.selector import (
     TextSelector,
     TextSelectorConfig,
@@ -56,6 +57,7 @@ from .discovery import (
     GatewayEndpoint,
     async_detect_webui_2026,
     async_local_networks,
+    async_locate_gateway,
     async_read_gateway_id,
     async_resolve_host,
     default_connection,
@@ -69,10 +71,16 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+# Whether an announced gateway is the one of an entry that cannot reach its own.
+CONF_ANNOUNCED: Final = "announced_gateway"
+ANNOUNCED_NEW: Final = "new"
+
 # Adding a device by its IoT label (REST API 5.4).
 SUBENTRY_DEVICE: Final = "device"
 CONF_IOT_LABEL: Final = "iot_label"
 CONF_FRIENDLY_ID: Final = "friendly_id"
+# The agreement to send the password without HTTPS.
+CONF_UNENCRYPTED: Final = "unencrypted"
 # 1 to 60 characters from a-z, A-Z, 0-9, "_" and "-" (REST API 5.4).
 _FRIENDLY_ID_PATTERN: Final = re.compile(r"[A-Za-z0-9_-]{1,60}")
 # The REST API names no length; this only refuses an obviously wrong paste.
@@ -105,6 +113,22 @@ def entry_title(eag_id: str) -> str:
 def former_entry_title(eag_id: str) -> str:
     """Return the title entries got before it was shortened (full EURID)."""
     return f"Opus GreenNet ({eag_id})"
+
+
+def _is_unchanged(
+    known: Mapping[str, Any] | None, user_input: Mapping[str, Any]
+) -> bool:
+    """Return whether this is the connection of a gateway known without HTTPS."""
+    return (
+        known is not None
+        and known.get(CONF_GENERATION) != GENERATION_WEBUI_2026
+        and known.get(CONF_CERTIFICATE_FINGERPRINT) is None
+        and known.get(CONF_HOST) == user_input[CONF_HOST].strip()
+        and all(
+            known.get(key) == user_input[key]
+            for key in (CONF_PORT, CONF_USERNAME, CONF_PASSWORD)
+        )
+    )
 
 
 def _gateway_answers(entry: ConfigEntry) -> bool:
@@ -204,10 +228,13 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         return {SUBENTRY_DEVICE: AddDeviceSubentryFlow}
 
     _discovered_host: str | None = None
+    # The address announced for a gateway of the former MQTT setup.
+    _announced_host: str | None = None
     # The serial number an announcement carried, and the configured entry of
     # the earlier generation whose new address the user is asked to confirm.
     _discovered_serial: str | None = None
-    _adopt_entry_id: str | None = None
+    # The configured gateways that may have moved to the announced address.
+    _adopt_entry_ids: tuple[str, ...] = ()
     # What a validated WebUI 2026 gateway adds to the connection data (port,
     # generation, certificate); empty for a gateway of the earlier generation.
     _extra: dict[str, Any]
@@ -219,6 +246,14 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
     _certificate_changed: bool = False
     _certificate_gateway: str = ""
     _trusted_fingerprint: str | None = None
+    # The gateway the user confirmed a certificate for, and that certificate.
+    _trusted_for: tuple[str, str] | None = None
+    # The step that asks before the password goes unencrypted, empty for none, and
+    # the address the user agreed to: for a gateway known with HTTPS, and for one
+    # that is connected the first time.
+    _unencrypted_review: str = ""
+    _unencrypted_address: tuple[str, int] | None = None
+    _unencrypted_new_address: tuple[str, int] | None = None
     _connection_step: str = ""
     _pending_input: dict[str, Any] | None = None
     # The role a WebUI 2026 gateway named at the login, shown with the
@@ -239,6 +274,7 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         """
         self._extra = {}
         self._certificate_review = None
+        self._unencrypted_review = ""
         self._certificate_gateway = "" if known is None else known.get(CONF_EAG_ID, "")
         if not user_input[CONF_PASSWORD]:
             errors[CONF_PASSWORD] = "password_required"
@@ -263,15 +299,18 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         # never asked over plain HTTP: the credentials would travel
         # unencrypted. Every other port, the default one included, is first
         # asked without credentials whether a WebUI 2026 gateway answers there
-        # (the default port stands for the HTTPS port), so that a gateway that
-        # was updated never receives a new password as Basic authentication.
+        # (the default port stands for the HTTPS port, which is asked besides any
+        # other one), so that a gateway that was updated never receives a new
+        # password as Basic authentication. What a configured gateway already
+        # gets that way is not asked about again.
+        unchanged = _is_unchanged(known, user_input)
         webui_port = port == WEBUI_2026_PORT or (
             known is not None
             and known.get(CONF_GENERATION) == GENERATION_WEBUI_2026
             and known.get(CONF_PORT) == port
         )
         endpoint: GatewayEndpoint | None = None
-        if not webui_port:
+        if not webui_port and not unchanged:
             try:
                 endpoint = await async_detect_webui_2026(
                     self.hass, host, port, strict=True
@@ -279,19 +318,31 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
             except OpusConnectionError:
                 # The probe was disturbed: credentials are not sent over plain
                 # HTTP on the strength of a missing answer.
-                errors["base"] = "cannot_connect"
+                errors["base"] = "https_unclear"
                 return None
             webui_port = endpoint is not None
         if not webui_port:
+            if self._gives_up_https(known, user_input):
+                # Nothing was sent yet; the password would go unencrypted.
+                self._unencrypted_review = "unencrypted"
+                return None
+            if self._is_new_without_https(known, user_input):
+                self._unencrypted_review = "unencrypted_new"
+                return None
             try:
                 return await async_read_gateway_id(self.hass, user_input)
             except OpusAuthError:
                 errors["base"] = "invalid_auth"
                 return None
             except OpusConnectionError:
-                # Neither a WebUI 2026 gateway (asked above) nor an earlier one.
-                errors["base"] = "cannot_connect"
-                return None
+                # It may have been updated since. Without "strict" only the port
+                # that stands for the entered one is asked, as by the setup.
+                if unchanged:
+                    endpoint = await async_detect_webui_2026(self.hass, host, port)
+                if endpoint is None:
+                    # Neither a WebUI 2026 gateway nor an earlier one.
+                    errors["base"] = "cannot_connect"
+                    return None
             except OpusResponseError:
                 errors["base"] = "unsupported_gateway"
                 return None
@@ -304,6 +355,35 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
             errors,
             None if known is None else known.get(CONF_CERTIFICATE_FINGERPRINT),
             endpoint,
+        )
+
+    def _gives_up_https(
+        self, known: Mapping[str, Any] | None, user_input: Mapping[str, Any]
+    ) -> bool:
+        """Return whether a gateway known with HTTPS would lose it unasked."""
+        address = (user_input[CONF_HOST].strip(), user_input[CONF_PORT])
+        return (
+            known is not None
+            and (
+                known.get(CONF_GENERATION) == GENERATION_WEBUI_2026
+                or known.get(CONF_CERTIFICATE_FINGERPRINT) is not None
+            )
+            and self._unencrypted_address != address
+        )
+
+    def _is_new_without_https(
+        self, known: Mapping[str, Any] | None, user_input: Mapping[str, Any]
+    ) -> bool:
+        """Return whether this login never went unencrypted until now.
+
+        Anybody in the network can keep the HTTPS port from answering. Only the
+        user knows whether the gateway has WebUI 2026.
+        """
+        address = (user_input[CONF_HOST].strip(), user_input[CONF_PORT])
+        if address in (self._unencrypted_address, self._unencrypted_new_address):
+            return False
+        return known is None or any(
+            known.get(key) != user_input[key] for key in (CONF_USERNAME, CONF_PASSWORD)
         )
 
     async def _async_validate_webui_2026(
@@ -372,10 +452,8 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
             # its remembered certificate until the user confirms another.
             known = self._known_entry_data(user_input[CONF_HOST].strip())
             eag_id = await self._async_validate(user_input, errors, known)
-            if self._certificate_review is not None:
-                self._connection_step = "user"
-                self._pending_input = user_input
-                return await self._async_review_certificate()
+            if self._certificate_review is not None or self._unencrypted_review:
+                return await self._async_review("user", user_input)
             if eag_id is not None:
                 data = {**_connection_data(user_input), **self._extra}
                 await self.async_set_unique_id(eag_id)
@@ -390,6 +468,21 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
                         DOMAIN, eag_id
                     )
                 ) is not None:
+                    if not self._extra and self._gives_up_https(
+                        known_entry.data, user_input
+                    ):
+                        # Known under another address: only the answer told it.
+                        self._certificate_gateway = eag_id
+                        self._unencrypted_review = "unencrypted"
+                        return await self._async_review("user", user_input)
+                    if self._replaces_certificate(known_entry.data, eag_id):
+                        self._connection_step = "user"
+                        self._pending_input = user_input
+                        self._certificate_gateway = eag_id
+                        self._certificate_review = self._extra[
+                            CONF_CERTIFICATE_FINGERPRINT
+                        ]
+                        return await self.async_step_certificate_known()
                     kept = {
                         key: value
                         for key, value in known_entry.data.items()
@@ -416,6 +509,19 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=_connection_schema({**defaults, **(user_input or {})}),
             errors=errors,
             description_placeholders={"role": self._role},
+        )
+
+    def _replaces_certificate(self, known: Mapping[str, Any], eag_id: str) -> bool:
+        """Return whether a configured gateway would get another certificate unasked.
+
+        Any device can claim to be it, and at another address than the configured
+        one its certificate looked like that of a new gateway.
+        """
+        fingerprint = self._extra.get(CONF_CERTIFICATE_FINGERPRINT)
+        return (
+            fingerprint is not None
+            and known.get(CONF_CERTIFICATE_FINGERPRINT) not in (None, fingerprint)
+            and self._trusted_for != (eag_id, fingerprint)
         )
 
     def _known_entry_data(self, host: str) -> Mapping[str, Any] | None:
@@ -455,7 +561,8 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_abort(reason="already_configured")
         self._discovered_host = host
         self._discovered_serial = discovery_info.properties.get("serial")
-        self.context["title_placeholders"] = {"host": host}
+        # Home Assistant itself names a reauthentication by "name".
+        self.context["title_placeholders"] = {"host": host, "name": host}
         for entry in self._async_current_entries(include_ignore=False):
             # Nothing has verified the announced address yet. A gateway that
             # answers at its configured address does not need a new one, so
@@ -467,14 +574,14 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
                 # A WebUI 2026 entry is pinned to its certificate: a device
                 # that cannot present it fails the TLS handshake before any
                 # credential is sent, so its address is updated directly.
-                if await self._async_adopt_address(entry.entry_id, host):
+                if await self._async_adopt_address(entry.entry_id, host, {}):
                     return self.async_abort(reason="already_configured")
-            elif self._adopt_entry_id is None:
+            else:
                 # An entry of the earlier generation would send its password
                 # unencrypted to whoever announced the service: the user
                 # confirms the address first.
-                self._adopt_entry_id = entry.entry_id
-        if self._adopt_entry_id is not None:
+                self._adopt_entry_ids += (entry.entry_id,)
+        if self._adopt_entry_ids:
             return await self.async_step_adopt_address()
         return await self._async_offer_discovered_gateway()
 
@@ -493,31 +600,77 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         """Ask before a configured gateway is looked for at an announced address.
 
         Any device in the local network can announce the service. Only after
-        the user confirmed the address are the entry's credentials (or the
-        vendor defaults of a former MQTT entry) sent there.
+        the user chose a gateway are the credentials of its entry (or the
+        vendor defaults of a former MQTT entry) sent there, and no others.
         """
-        entry_id = self._adopt_entry_id
+        chosen = user_input[CONF_ANNOUNCED] if user_input is not None else None
         host = self._discovered_host
-        entry = (
-            None
-            if entry_id is None
-            else self.hass.config_entries.async_get_entry(entry_id)
-        )
-        if entry is None or host is None:
+        errors: dict[str, str] = {}
+        # An answer about a gateway that is out of the question meanwhile does
+        # not count for another one.
+        if host is not None and chosen in [
+            entry.entry_id for entry in self._entries_to_adopt()
+        ]:
+            if await self._async_adopt_address(chosen, host, errors):
+                return self.async_abort(reason="address_updated")
+            if not errors:
+                self._adopt_entry_ids = tuple(
+                    entry_id for entry_id in self._adopt_entry_ids if entry_id != chosen
+                )
+                errors["base"] = "another_gateway"
+        entries = self._entries_to_adopt()
+        if chosen == ANNOUNCED_NEW or not entries or host is None:
             return await self._async_offer_discovered_gateway()
-        if user_input is None:
-            return self.async_show_form(
-                step_id="adopt_address",
-                description_placeholders={"title": entry.title, "host": host},
-            )
-        if await self._async_adopt_address(entry.entry_id, host):
-            return self.async_abort(reason="address_updated")
-        # Not the configured gateway: it is offered as a new one.
-        self._adopt_entry_id = None
-        return await self._async_offer_discovered_gateway()
+        return self.async_show_form(
+            step_id="adopt_address",
+            data_schema=vol.Schema(
+                {
+                    # The form selects the first choice by itself. The one that
+                    # sends nothing stored is preselected instead.
+                    vol.Required(
+                        CONF_ANNOUNCED, default=ANNOUNCED_NEW
+                    ): selectors.SelectSelector(
+                        selectors.SelectSelectorConfig(
+                            options=[
+                                *(
+                                    selectors.SelectOptionDict(
+                                        value=entry.entry_id, label=entry.title
+                                    )
+                                    for entry in entries
+                                ),
+                                # Its text comes from the translations.
+                                selectors.SelectOptionDict(
+                                    value=ANNOUNCED_NEW, label=ANNOUNCED_NEW
+                                ),
+                            ],
+                            mode=selectors.SelectSelectorMode.LIST,
+                            translation_key=CONF_ANNOUNCED,
+                        )
+                    )
+                }
+            ),
+            description_placeholders={"host": host},
+            errors=errors,
+        )
 
-    async def _async_adopt_address(self, entry_id: str, host: str) -> bool:
-        """Point a configured entry to ``host`` if its gateway answers there."""
+    def _entries_to_adopt(self) -> list[ConfigEntry]:
+        """Return the entries the announced gateway can belong to."""
+        return [
+            entry
+            for entry_id in self._adopt_entry_ids
+            if (entry := self.hass.config_entries.async_get_entry(entry_id)) is not None
+            # It may have answered again since the announcement.
+            and not _gateway_answers(entry)
+        ]
+
+    async def _async_adopt_address(
+        self, entry_id: str, host: str, errors: dict[str, str]
+    ) -> bool:
+        """Point a configured entry to ``host`` if its gateway answers there.
+
+        ``errors`` tells whether it stays open which gateway is there. A rejected
+        login is an answer: another gateway has another password.
+        """
         entry = self.hass.config_entries.async_get_known_entry(entry_id)
         eag_id = entry.data[CONF_EAG_ID]
         # Entries of the former MQTT setup have no credentials yet: they get
@@ -536,9 +689,25 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
                 if key in entry.data
             },
         }
+        if connection.get(CONF_GENERATION) != GENERATION_WEBUI_2026:
+            try:
+                endpoint = await async_detect_webui_2026(
+                    self.hass, host, connection[CONF_PORT], strict=True
+                )
+            except OpusConnectionError:
+                errors["base"] = "https_unclear"
+                return False
+            if endpoint is not None:
+                # Updated meanwhile: it needs another login, and the stored one
+                # would go there unencrypted.
+                errors["base"] = "webui_2026_there"
+                return False
         try:
             found = await async_read_gateway_id(self.hass, connection)
+        except OpusAuthError:
+            return False
         except OpusApiError:
+            errors["base"] = "address_not_checked"
             return False
         if found != eag_id:
             return False
@@ -553,7 +722,27 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
         """Ask for the address and credentials of a configured gateway."""
+        if CONF_PASSWORD not in entry_data:
+            # An entry of the former MQTT transport. An address it has without a
+            # password was announced as well, and stored by an earlier version.
+            self._announced_host = entry_data.get(
+                CONF_HOST
+            ) or await async_locate_gateway(self.hass, entry_data[CONF_EAG_ID])
+            if self._announced_host is not None:
+                return await self.async_step_reauth_announced()
         return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_announced(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the password, and say that nobody checked the address.
+
+        Any device in the network can announce itself as a gateway.
+        """
+        entry = self._get_reauth_entry()
+        return await self._async_step_connection(
+            "reauth_announced", entry.data, user_input
+        )
 
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
@@ -581,16 +770,14 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             found = await self._async_validate(user_input, errors, entry_data)
-            if self._certificate_review is not None:
-                self._connection_step = step_id
-                self._pending_input = user_input
-                return await self._async_review_certificate()
+            if self._certificate_review is not None or self._unencrypted_review:
+                return await self._async_review(step_id, user_input)
             if found is not None and found != eag_id:
                 errors["base"] = "wrong_gateway"
             elif found is not None:
                 entry = (
                     self._get_reauth_entry()
-                    if step_id == "reauth_confirm"
+                    if step_id != "reconfigure"
                     else self._get_reconfigure_entry()
                 )
                 # The entry keeps its other data; the generation and the
@@ -610,18 +797,32 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         # password on this form, including after a failed migration.
         if entry_data.get(CONF_GENERATION) != GENERATION_WEBUI_2026:
             defaults.pop(CONF_PASSWORD, None)
-            if CONF_HOST not in entry_data and user_input is None:
+            if step_id == "reauth_announced":
+                defaults.setdefault(CONF_HOST, self._announced_host)
+            elif CONF_HOST not in entry_data and user_input is None:
                 # A former MQTT entry has no REST connection to migrate.
                 defaults[CONF_PASSWORD] = eag_id
         return self.async_show_form(
             step_id=step_id,
             data_schema=_connection_schema(defaults),
             errors=errors,
-            description_placeholders={"eag_id": eag_id, "role": self._role},
+            description_placeholders={
+                "eag_id": eag_id,
+                "role": self._role,
+                "announced": self._announced_host or "",
+            },
         )
 
-    async def _async_review_certificate(self) -> ConfigFlowResult:
-        """Show the step that fits the certificate waiting for the user."""
+    async def _async_review(
+        self, step_id: str, user_input: dict[str, Any]
+    ) -> ConfigFlowResult:
+        """Show the step that fits what is waiting for the user."""
+        self._connection_step = step_id
+        self._pending_input = user_input
+        if self._unencrypted_review == "unencrypted_new":
+            return await self.async_step_unencrypted_new()
+        if self._unencrypted_review:
+            return await self.async_step_unencrypted()
         if self._certificate_changed:
             return await self.async_step_certificate()
         return await self.async_step_certificate_new()
@@ -647,6 +848,79 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         """
         return await self._async_confirm_certificate("certificate_new", user_input)
 
+    async def async_step_certificate_known(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask before a configured gateway moves to another certificate.
+
+        Only the answer of the gateway told which one it says it is.
+        """
+        return await self._async_confirm_certificate("certificate_known", user_input)
+
+    async def async_step_unencrypted_new(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Say that the password goes unencrypted before it is sent the first time."""
+        assert self._pending_input is not None
+        host, port = (
+            self._pending_input[CONF_HOST].strip(),
+            self._pending_input[CONF_PORT],
+        )
+        if user_input is not None:
+            self._unencrypted_new_address = (host, port)
+            return await self._async_continue()
+        return self.async_show_form(
+            step_id="unencrypted_new",
+            data_schema=vol.Schema({}),
+            description_placeholders={"host": host, "port": str(port)},
+        )
+
+    async def async_step_unencrypted(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask before a gateway known with HTTPS is used without it.
+
+        It answers without HTTPS after a return to an earlier firmware, but also
+        when something else answers at the address.
+        """
+        assert self._pending_input is not None
+        host, port = (
+            self._pending_input[CONF_HOST].strip(),
+            self._pending_input[CONF_PORT],
+        )
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if user_input[CONF_UNENCRYPTED]:
+                self._unencrypted_address = (host, port)
+                return await self._async_continue()
+            errors[CONF_UNENCRYPTED] = "unencrypted_not_confirmed"
+        return self.async_show_form(
+            step_id="unencrypted",
+            data_schema=vol.Schema(
+                {vol.Required(CONF_UNENCRYPTED, default=False): bool}
+            ),
+            errors=errors,
+            description_placeholders={
+                "eag_id": self._certificate_gateway,
+                "host": host,
+                "port": str(port),
+            },
+        )
+
+    async def _async_continue(self) -> ConfigFlowResult:
+        """Go on with what was entered before the question."""
+        assert self._pending_input is not None
+        if self._connection_step == "user":
+            return await self.async_step_user(self._pending_input)
+        entry = (
+            self._get_reauth_entry()
+            if self._connection_step != "reconfigure"
+            else self._get_reconfigure_entry()
+        )
+        return await self._async_step_connection(
+            self._connection_step, entry.data, self._pending_input
+        )
+
     async def _async_confirm_certificate(
         self, step_id: str, user_input: dict[str, Any] | None
     ) -> ConfigFlowResult:
@@ -656,16 +930,8 @@ class OpusGreenNetConfigFlow(ConfigFlow, domain=DOMAIN):
         assert self._pending_input is not None
         if user_input is not None:
             self._trusted_fingerprint = fingerprint
-            if self._connection_step == "user":
-                return await self.async_step_user(self._pending_input)
-            entry = (
-                self._get_reauth_entry()
-                if self._connection_step == "reauth_confirm"
-                else self._get_reconfigure_entry()
-            )
-            return await self._async_step_connection(
-                self._connection_step, entry.data, self._pending_input
-            )
+            self._trusted_for = (self._certificate_gateway, fingerprint)
+            return await self._async_continue()
         pairs = [fingerprint[i : i + 2].upper() for i in range(0, len(fingerprint), 2)]
         return self.async_show_form(
             step_id=step_id,

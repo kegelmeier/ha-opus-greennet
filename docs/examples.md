@@ -30,20 +30,24 @@ through the Marketplace.
 
 - **Rocker button controls a light.** Toggles, switches on or off lights when
   the chosen button is pressed. Every press counts, also the same button twice
-  in a row.
+  in a row. Up to five presses wait their turn while the light is slow to answer.
 - **Window handle, notification.** Runs your notification actions when the
   handle is tilted or open, optionally only after it stayed there for a while.
-  Unknown and unavailable positions do nothing.
+  Unknown and unavailable positions do nothing. A short gateway outage does
+  not interrupt the waiting time. A handle found tilted or open after an outage
+  or a restart starts it anew.
 - **Window handle, blinds move up.** Opens the chosen blinds when the handle is
   tilted or open, for example to keep the way free at a balcony door. Blinds
-  that are already completely open get no command.
+  that are already completely open get no command. If one blind does not
+  answer, the others still move.
 - **Sun shading for one blind.** Closes one blind to a shading position
   (never below 10 %, 30 % by default) while the chosen conditions all hold:
   time window, sun direction and height (taken from Home Assistant's
   `sun.sun`), outside temperature and outside brightness. At least one
   condition must be on. Every selected door or window contact must report closed.
   If a contact opens or becomes unknown or unavailable during automatic
-  closing, the automation requests a stop and skips the return trip.
+  closing, the automation requests a stop and skips the return trip. This also
+  applies when the closing command was not answered; it is never sent twice.
   The request cannot guarantee a physical stop or prevent a lockout. A
   press on the chosen rocker pauses the automation until the end of the day:
   no drive at midnight, no return drive, no recovery drive. After the
@@ -53,10 +57,14 @@ through the Marketplace.
   the pause across restarts. Check which rocker the wall switch or actuator
   button reports. A is the default. If the event type is `buttonBI_pressed`,
   select B. Select both only if both operate the blind. Dashboard and app
-  moves do not trigger the pause.
+  moves do not trigger the pause. If you open the blind that way while shading
+  is active, it stays open when the blind or a sensor returns from an outage.
 - **Water leak, warn.** Runs your warning actions when a leak sensor reports
   water and can repeat them every few minutes until the sensor reports dry. A
-  gateway outage (*unavailable*) does not count as dry.
+  gateway outage (*unavailable*) does not count as dry. A leak that is already
+  reported when Home Assistant starts is warned about as well. Put a siren or a
+  socket to switch off into *Siren or switch off*: these actions run even if a
+  message fails. If you already use the blueprint, re-import it and move them there.
 
 The notification and warning inputs take any actions, for example the notify
 action of your phone, a siren or lights. The files are in
@@ -182,7 +190,8 @@ automation:
 
 The leak sensor reports only when its state changes. Until it has reported
 water the binary sensor shows *off* (dry), and it shows *unavailable* during a
-gateway outage, so a loss of the gateway does not look like a dry floor.
+gateway outage, so a loss of the gateway does not look like a dry floor. A
+reported leak stays *on* over a restart.
 
 ```yaml
 automation:

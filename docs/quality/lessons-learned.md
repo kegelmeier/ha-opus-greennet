@@ -20,6 +20,15 @@ A timeout after sending leaves the outcome unknown. A second command could move 
 
 See [status checks](../../tests/test_coordinator_status_checks.py), [deferred delivery](../../tests/test_soft_smart_ack.py), [state ownership](../../tests/test_state_ownership.py) and [feedback matching](../../tests/test_reconciliation_feedback.py).
 
+## A waiting command can belong to the past
+
+Commands wait for one radio. By the time one is sent, a newer one may be waiting for the same output. This was found in simulation.
+
+- Let the newest command for an output have the last word. Test an automation and a person behind a long read.
+- A stop overtakes other devices, never an earlier command for its own. Until the gateway has taken it, the run may go on: keep asking where it ends.
+
+See [the order of commands](../../tests/test_late_commands.py) and [urgent commands](../../tests/test_urgent_commands.py).
+
 ## A stale response can invalidate a renewed session
 
 On WebUI 2026, two requests can use the same token. If one renews the session before the other returns a 401, clearing the current token on every 401 discards a valid login. Compare the failed request's token with the current one. Preserve the replacement and never replay a physical command. Exercise both ordinary requests and the event stream in the [stale 401 tests](../../tests/test_webui2026_stale_401.py).

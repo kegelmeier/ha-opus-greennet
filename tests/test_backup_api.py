@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import timedelta
@@ -18,13 +19,13 @@ from custom_components.opus_greennet.config_backup.manager import BackupManager
 from custom_components.opus_greennet.config_backup.store import encrypt
 from tests.fake_gateway import FakeGateway, device_object
 from tests.ha_helpers import setup_bridge
-from tests.test_config_backup import DEVICE, PASSWORD, _finish, admin
+from tests.test_config_backup import DEVICE, MINIMAL, PASSWORD, _finish, admin
 
 __all__ = ["admin"]
 
 type Call = Callable[..., Awaitable[dict[str, Any]]]
 
-UNKNOWN_ID = "gateway-20260101-000000-abcd"
+UNKNOWN_ID = "ha-20260101-000000-abcd"
 
 
 class _Browser:
@@ -92,6 +93,48 @@ async def login(hass: HomeAssistant, manager: BackupManager) -> AsyncIterator[Lo
     await hass.http.stop()
 
 
+async def test_the_page_saves_compares_restores_and_deletes(
+    hass: HomeAssistant,
+    gateway: FakeGateway,
+    admin: User,  # noqa: F811
+    manager: BackupManager,
+    login: Login,
+) -> None:
+    """Every command for the Home Assistant side works over the connection."""
+    await setup_bridge(hass, gateway)
+    browser = await login(admin)
+    async with browser.connect() as call:
+        info = (await call("info"))["result"]
+        assert [g["loaded"] for g in info["gateways"]] == [True]
+        assert info["backups"] == []
+
+        job_id = (await call("create", skip=["dashboards"]))["result"]
+        job = await _finish(manager)
+        assert (job["id"], job["state"]) == (job_id, "done"), job
+        backup_id = job["result"]["backup_id"]
+        contents = (await call("show", backup_id=backup_id))["result"]["contents"]
+        assert contents["Gateways"]
+
+        assert (await call("compare", backup_id=backup_id))["success"]
+        assert (await _finish(manager))["result"]["sections"] == {}
+
+        check = await call("restore", backup_id=backup_id, apply=False)
+        assert (await _finish(manager))["kind"] == "check"
+        again = await call(
+            "restore", backup_id=backup_id, apply=True, check_id=check["result"]
+        )
+        assert again["success"]
+        job = await _finish(manager)
+        assert (job["kind"], job["state"]) == ("restore", "done"), job
+
+        assert (await call("delete", backup_id=backup_id))["success"]
+        error = (await call("show", backup_id=backup_id))["error"]
+        assert error == {
+            "code": "backup_error",
+            "message": "The backup no longer exists.",
+        }
+
+
 async def test_the_page_saves_and_writes_back_the_gateway(
     hass: HomeAssistant,
     gateway: FakeGateway,
@@ -133,15 +176,6 @@ async def test_the_page_saves_and_writes_back_the_gateway(
         (result,) = (await _finish(manager))["result"]["devices"]
         assert result["errors"] == []
         assert gateway.devices[0]["friendlyId"] == "Before"
-
-        forget = {"backup_id": backup_id, "devices": [DEVICE]}
-        assert (await call("open_forget", **forget))["success"]
-        assert (await call("delete", backup_id=backup_id))["success"]
-        gone = await call("gateway_show", backup_id=backup_id, password=PASSWORD)
-        assert gone["error"] == {
-            "code": "backup_error",
-            "message": "The backup no longer exists.",
-        }
 
 
 async def test_the_page_follows_a_job_without_repeating_lines(
@@ -194,7 +228,7 @@ async def test_a_backup_file_can_be_taken_out_and_put_back(
     """Upload and download carry the same bytes; other files are refused."""
     browser = await login(admin)
     url, headers = browser.url + api.VIEW_URL, browser.headers
-    data = encrypt(b"{}", PASSWORD)
+    data = json.dumps(MINIMAL).encode()
     async with browser.session.post(url, data=data, headers=headers) as response:
         assert response.status == 200
         backup_id = (await response.json())["backup_id"]
@@ -202,14 +236,15 @@ async def test_a_backup_file_can_be_taken_out_and_put_back(
         assert response.status == 200
         assert await response.read() == data
         assert response.headers["Content-Disposition"] == (
-            f'attachment; filename="opus-{backup_id}.ogwp"'
+            f'attachment; filename="opus-{backup_id}.json"'
         )
         assert response.headers["Cache-Control"] == "no-store"
         assert response.headers["X-Content-Type-Options"] == "nosniff"
 
     # The name tells when an uploaded backup was made.
     named = f"{url}?name=opus-gateway-20250102-030405-abcd.ogwp"
-    async with browser.session.post(named, data=data, headers=headers) as response:
+    encrypted = encrypt(b"{}", PASSWORD)
+    async with browser.session.post(named, data=encrypted, headers=headers) as response:
         old_id = (await response.json())["backup_id"]
     assert old_id.startswith("gateway-20250102-030405-")
 
@@ -221,7 +256,7 @@ async def test_a_backup_file_can_be_taken_out_and_put_back(
             assert message in (await response.json())["message"]
     async with browser.session.post(url, data=b"{}", headers=headers) as response:
         assert response.status == 400
-        assert "not an encrypted gateway backup" in (await response.json())["message"]
+        assert "not an OPUS backup" in (await response.json())["message"]
     monkeypatch.setattr(api, "MAX_FILE_BYTES", len(data) - 1)
     async with browser.session.post(url, data=data, headers=headers) as response:
         assert response.status == 413
@@ -233,12 +268,16 @@ async def test_only_administrators_reach_the_backups(
     hass: HomeAssistant, manager: BackupManager, login: Login
 ) -> None:
     """Neither a command nor a file is open to other users or without a token."""
-    backup_id = await manager.async_import(encrypt(b"{}", PASSWORD))
+    backup_id = await manager.async_import(json.dumps(MINIMAL).encode())
     guest = await hass.auth.async_create_user("Guest", group_ids=["system-users"])
     browser = await login(guest)
     async with browser.connect() as call:
         for name, fields in (
             ("info", {}),
+            ("create", {}),
+            ("show", {"backup_id": backup_id}),
+            ("compare", {"backup_id": backup_id}),
+            ("restore", {"backup_id": backup_id, "apply": True}),
             ("delete", {"backup_id": backup_id}),
             ("open_forget", {"backup_id": backup_id, "devices": []}),
             ("gateway_create", {"entry_id": "x", "password": PASSWORD}),
@@ -263,7 +302,34 @@ async def test_only_administrators_reach_the_backups(
             f"{url}/{backup_id}", headers=headers
         ) as response:
             assert response.status == 401
-        async with browser.session.post(url, data=b"x", headers=headers) as response:
+        async with browser.session.post(
+            url, data=json.dumps(MINIMAL), headers=headers
+        ) as response:
             assert response.status == 401
     assert [b["id"] for b in manager.store.describe_all()] == [backup_id]
     assert manager.job is None
+
+
+async def test_a_user_who_is_no_administrator_any_more_gets_no_more_lines(
+    hass: HomeAssistant,
+    admin: User,  # noqa: F811
+    manager: BackupManager,
+    login: Login,
+) -> None:
+    async def work(say: Callable[[str], None]) -> dict[str, Any]:
+        say("one")
+        return {}
+
+    former = await hass.auth.async_create_user("Former", group_ids=["system-admin"])
+    browser = await login(former)
+    async with browser.connect() as call:
+        assert (await call("subscribe"))["type"] == "result"
+        assert (await call())["event"] is None
+        await hass.auth.async_update_user(former, group_ids=["system-users"])
+        manager._start("create", work)
+        await _finish(manager)
+        async with asyncio.timeout(1):
+            while manager._listeners:
+                await asyncio.sleep(0.01)
+        # Nothing was sent: the next message is the answer to this.
+        assert (await call("info"))["error"]["code"] == "unauthorized"

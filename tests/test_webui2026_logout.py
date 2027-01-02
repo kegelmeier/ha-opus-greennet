@@ -261,6 +261,10 @@ async def _set_up(
             return_value=session,
         ),
         patch(
+            "custom_components.opus_greennet.async_get_basic_session",
+            return_value=session,
+        ),
+        patch(
             "custom_components.opus_greennet.async_resolve_host",
             AsyncMock(return_value=[]),
         ),

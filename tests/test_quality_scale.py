@@ -381,8 +381,11 @@ def test_no_requirements_and_injected_websession() -> None:
             assert not names & forbidden, (path.name, names)
             if "aiohttp" in names:
                 assert path.name == "api.py", path.name
-        # Never create an own session; use Home Assistant's shared one.
-        assert not _calls(tree, "ClientSession"), path.name
+        # Use Home Assistant's shared session. The only own one is for gateways
+        # without TLS: it connects host names only to checked local addresses.
+        assert _calls(tree, "ClientSession") is (path.name == "api.py"), path.name
+        if _calls(tree, "create_checked_session"):
+            assert path.name == "discovery.py"
     clients = [
         path
         for path in INTEGRATION.glob("*.py")

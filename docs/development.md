@@ -20,10 +20,13 @@ custom_components/opus_greennet/
 ├── const.py              # Constants and EEP mappings
 ├── readings.py           # Read-only readings of profiles without a dedicated model (from the gateway catalog)
 ├── wire.py               # Typed JSON boundary helpers
+├── stores.py             # Store for every file in .storage: a failed save is logged, also since Home Assistant 2027.1
 ├── config_backup/        # Backup page in the sidebar (see docs/backup-page.md)
 │                         # English texts are in the code, German ones in german.py and at the top of the panel's JS file
+│                         # ha/ holds the parts of ha_engine.py
 ├── write_access.py       # Opt-in for writing device settings (option, notice in Repairs)
 ├── travel_time.py        # Travel times entered in Home Assistant for blinds that report none
+├── gateway_entity_ids.py # Notice in Repairs that shortens the entity IDs the gateway got from an early version
 ├── repairs.py            # Repair flows (taking over a device the gateway found; deleting a removed device on the gateway after confirmation)
 ├── enocean_device.py     # Device and channel data model
 ├── entity.py             # Shared entity and device-registry behaviour

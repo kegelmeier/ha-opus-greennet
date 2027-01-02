@@ -6,7 +6,7 @@ import logging
 from collections.abc import Hashable, Mapping
 from typing import Final
 
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
@@ -15,8 +15,9 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_registry import EntityRegistry
 
-from .const import DOMAIN, ISSUE_DATA_CONFIG_ENTRY_ID
+from .const import DOMAIN, ISSUE_DATA_CONFIG_ENTRY_ID, log_text
 from .coordinator import (
+    COMMANDED_BY_HAND,
     SIGNAL_AVAILABILITY_UPDATE,
     SIGNAL_DEVICE_STATE_UPDATE,
     OpusGreenNetCoordinator,
@@ -237,9 +238,9 @@ def migrate_legacy_multichannel_entity(
         new_unique_id=channel_zero_unique_id,
     )
     _LOGGER.info(
-        "Migrated legacy entity %s to multi-channel unique ID %s",
+        # The unique ID begins with the EURID, the gateway's first password.
+        "Migrated legacy entity %s to channel 0 of a device with several",
         legacy_entity_id,
-        channel_zero_unique_id,
     )
 
 
@@ -276,9 +277,7 @@ def migrate_output_entities(
             and entity_registry.async_get_entity_id(entity_domain, DOMAIN, base) is None
         ):
             entity_registry.async_update_entity(channel_zero, new_unique_id=base)
-            _LOGGER.info(
-                "Migrated %s to the single-channel unique ID %s", channel_zero, base
-            )
+            _LOGGER.info("Migrated %s to the only channel of its device", channel_zero)
     if device.profile is None:
         return
     first_stale = 0 if count == 1 else count
@@ -302,7 +301,7 @@ def migrate_output_entities(
                 "Removed %s: the gateway profile of %s has no such output. "
                 "Update dashboards and automations that used it",
                 entity_id,
-                device.device_id,
+                log_text(device.device_id),
             )
 
 
@@ -342,6 +341,12 @@ class OpusGreenNetBaseEntity(Entity):
             hw_version=self._device.hardware_revision or None,
             via_device_id=self._gateway_device_id,
         )
+
+    @callback
+    def async_set_context(self, context: Context) -> None:
+        """Remember for the command that follows whether a person gives it."""
+        super().async_set_context(context)
+        COMMANDED_BY_HAND.set(context.user_id is not None)
 
     @property
     def available(self) -> bool:

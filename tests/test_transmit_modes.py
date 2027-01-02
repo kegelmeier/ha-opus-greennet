@@ -23,7 +23,7 @@ from custom_components.opus_greennet.coordinator import OpusGreenNetCoordinator
 from custom_components.opus_greennet.diagnostics import (
     async_get_config_entry_diagnostics,
 )
-from tests.diagnostics_doubles import diagnostics_coordinator
+from tests.diagnostics_doubles import diagnostics_coordinator, diagnostics_hass
 from tests.fake_gateway import FakeGateway, device_object
 from tests.test_service_actions import DEVICE_ID, _setup_entry
 
@@ -82,7 +82,7 @@ async def _download(coord: OpusGreenNetCoordinator) -> object:
             coordinator=diagnostics_coordinator(devices=coord.devices)
         ),
     )
-    report = await async_get_config_entry_diagnostics(MagicMock(), entry)
+    report = await async_get_config_entry_diagnostics(diagnostics_hass(), entry)
     json.dumps(report)
     return report["devices"][0]["transmit_modes"]
 
