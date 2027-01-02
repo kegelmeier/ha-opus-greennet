@@ -298,12 +298,14 @@ def mask_gateway_identifiers(text: str, *identifiers: object) -> str:
     screenshot that is shared for support (the EURID is the default password
     of gateways before WebUI 2026). Identifiers that are not text are skipped.
     """
-    for identifier in identifiers:
-        if isinstance(identifier, str) and identifier:
-            text = re.sub(
-                re.escape(identifier), "<gateway-id>", text, flags=re.IGNORECASE
-            )
-    return text
+    known = {each for each in identifiers if isinstance(each, str) and each}
+    if not known:
+        return text
+    # In one go: one after the other, a short one from a file would match in what
+    # stands for the others, and the text would grow without end.
+    longest_first = sorted(known, key=lambda each: (-len(each), each))
+    pattern = "|".join(map(re.escape, longest_first))
+    return re.sub(pattern, "<gateway-id>", text, flags=re.IGNORECASE)
 
 
 # A request the gateway rejected: the general message and the messages of the
@@ -3962,10 +3964,16 @@ class OpusGreenNetCoordinator:
         """Write the link tables of a device; sent once, never repeated.
 
         Each list in ``tables`` has to be complete and unmasked: the gateway
-        replaces the lists it gets and keeps one that is left out. Only used by
-        the gateway restore of the backup page.
+        replaces the lists it gets and keeps one that is left out. An empty list
+        is refused: some actuators may answer wrongly after it. Only used by the
+        gateway restore of the backup page.
         """
         self._require_write_access(device_id)
+        if not all(tables.values()):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="empty_link_table",
+            )
         path = OpusGatewayClient.device_path(device_id, "linkTables")
         body = {"linkTables": tables}
         await self._async_radio_request(

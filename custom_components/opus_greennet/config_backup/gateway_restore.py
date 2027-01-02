@@ -8,7 +8,8 @@ not answer stays open, the name and the other one are written all the same.
 
 Link tables are merged, never replaced: what the device holds now stays exactly
 as it is, saved links are added. The gateway replaces each list that is sent, so
-a list always has to be complete (measured with firmware 1.21.30).
+a list always has to be complete (measured with firmware 1.21.30). Only an undo
+takes links away, namely those that a restore has added.
 """
 
 from __future__ import annotations
@@ -32,12 +33,14 @@ from .gateway_engine import (
     device_id,
     first_eep,
     has_wrong_code,
+    strip_envelope,
 )
 from .saved_device import (
     READ_ONLY_PARAMETERS,
     SIDES,
     Link,
     SavedDevice,
+    Undo,
     describe_link,
     is_unused,
     link_name,
@@ -98,6 +101,10 @@ class DevicePlan:
     sent: set[str] = field(default_factory=set)
     # All else the device has, by the keys of ``changes``: its name and value.
     present: dict[str, tuple[str, Any]] = field(default_factory=dict)
+    # The step the device rounds a setting to.
+    steps: dict[str, float] = field(default_factory=dict)
+    # The device as the gateway listed it, and what it answered, for saving it.
+    read: dict[str, Any] = field(default_factory=dict)
 
     # Name, value before and value after of a change that sets a value, by key.
     values: dict[str, tuple[str, str, str]] = field(default_factory=dict)
@@ -138,7 +145,14 @@ class DevicePlan:
             "place": self.place,
             # Lets the page show such a line of ``changes`` as a table.
             "values": [
-                {"text": line, "name": name, "before": before, "after": after}
+                {
+                    "text": line,
+                    "name": name,
+                    "before": before,
+                    "after": after,
+                    # What an undo adds, see ``_note_undo``.
+                    "note": line.removeprefix(f"{name}: {before} → {after}").strip(),
+                }
                 for key, line in self.changes.items()
                 if key in self.values
                 for name, before, after in [self.values[key]]
@@ -282,6 +296,66 @@ def merge_links(
     return merged, changes, manual
 
 
+def remove_links(
+    current: Iterable[Any],
+    added: Iterable[Link],
+    before: Iterable[Link] = (),
+    labels: Labels | None = None,
+    side: str = "inbound",
+) -> tuple[list[Any], dict[str, str], dict[str, str]]:
+    """Take links away that a restore has added; all others stay as they are.
+
+    As many stay as there were ``before``. Returns the links, what was removed and
+    what is left to the user.
+    """
+    left = list(current)
+    added = list(added)
+    count = Counter(map(link_key, left))
+    count.subtract(map(link_key, before))
+    # One that is there more often than that was linked by hand since.
+    more = count - Counter(map(link_key, added))
+    changes: dict[str, str] = {}
+    manual: dict[str, str] = {}
+    for link in added:
+        key = link_key(link)
+        name = describe_link(link, labels, side)
+        if count[key] > 0 and key not in more:
+            left.remove(next(m for m in left if link_key(m) == key))
+            count[key] -= 1
+            changes[f"remove {key}"] = tr("{describe_link}: remove", describe_link=name)
+        elif key in more or any(
+            _link_identity(m) == _link_identity(link) and link_key(m) != key
+            for m in left
+        ):
+            manual[f"remove {key}"] = tr(
+                "{describe_link} was changed since it was added, please remove it "
+                "by hand.",
+                describe_link=name,
+            )
+    return left, changes, manual
+
+
+def _last_links(
+    links: Iterable[Link], labels: Labels | None, side: str
+) -> dict[str, str]:
+    """Leave links to the user because the list would be empty without them.
+
+    The ConfigTool of the manufacturer never writes an empty list: some actuators
+    then send their answer to a wrong address. Whether that also happens through
+    the gateway is not known, so the page does not write one either.
+    """
+    return {
+        f"remove {link_key(link)}": tr(
+            "{describe_link}: please remove it by hand, for example with the OPUS "
+            "ConfigTool. Until then this link keeps working. The list would be empty "
+            "without it, and the page writes no empty list because some actuators may "
+            "answer wrongly after that.",
+            describe_link=describe_link(link, labels, side),
+        )
+        for link in links
+    }
+
+
 def unexpected_links(now: DevicePlan, after: DevicePlan) -> list[str]:
     """Compare the whole tables that were sent with what the device holds.
 
@@ -303,8 +377,11 @@ def unexpected_links(now: DevicePlan, after: DevicePlan) -> list[str]:
             for link in (*before, *read)
         }
         sent_keys, read_keys = (Counter(map(link_key, t)) for t in (sent, read))
-        # One of two that were the same is no loss.
-        lost = dict.fromkeys(k for k in map(link_key, before) if k not in read_keys)
+        # One of two that were the same is no loss, and an undo removes some.
+        lost = dict.fromkeys(
+            k for k in map(link_key, before) if k not in read_keys and k in sent_keys
+        )
+        removed = Counter(map(link_key, before)) - sent_keys
         # A list, because an unusual link can hold values that no set takes.
         reported = [
             _link_identity(link)
@@ -314,6 +391,8 @@ def unexpected_links(now: DevicePlan, after: DevicePlan) -> list[str]:
         extra = Counter(
             link_key(link) for link in read if _link_identity(link) not in reported
         )
+        # One that was to be removed and is still there: also in the plan ``after``.
+        extra -= removed
         lines = {
             key: tr("The link {link} is now there more than once.", link=text[key])
             if key in sent_keys
@@ -403,6 +482,7 @@ async def async_plan(
     plan = DevicePlan(raw_id, label or saved.name or raw_id, labels or {})
     plan.wrong_code = has_wrong_code(present)
     plan.open.update(skip or {})
+    plan.read["device"] = present
     if present.get("operable") is False:
         # Listed, but its own path still answers 404 until it has been read in.
         plan.errors.append(
@@ -453,12 +533,43 @@ async def async_plan(
             "Check the settings of this sensor by hand: it sleeps most "
             "of the time and cannot be reached reliably over the radio."
         )
+    if saved.undo is not None:
+        _note_undo(plan, saved.undo)
     if plan.errors and plan.changes:
         # The gateway itself is in trouble, so nothing is offered.
         plan.name, plan.parameters, plan.tables = None, {}, None
         plan.changes = {}
         plan.errors.append(tr("Nothing is written to this device. Please check again."))
     return plan
+
+
+def _note_undo(plan: DevicePlan, undo: Undo) -> None:
+    """Say what an undo cannot set back, and what was changed after the restore."""
+    name = plan.present["name"][1]
+    if undo.name and undo.label is None and name == undo.name:
+        plan.manual["name"] = tr(
+            "The device had no name before. The page cannot remove one, please do "
+            "it by hand."
+        )
+    drifted = {"name"} if plan.name and name != undo.name else set()
+    for key, (title, value) in plan.present.items():
+        setting = key.removeprefix("parameter ")
+        if setting == key or setting not in undo.before:
+            continue
+        step = plan.steps.get(setting, 0.0)
+        if key in plan.changes:
+            if not _same(value, undo.parameters.get(setting), step):
+                drifted.add(key)
+        elif key not in plan.manual and not _same(value, undo.before[setting], step):
+            plan.manual[key] = tr(
+                "{name} is now {new}, before it was {old}. The page did not write "
+                "this, please check by hand.",
+                name=title,
+                new=setting_text(setting, value),
+                old=setting_text(setting, undo.before[setting]),
+            )
+    for key in drifted:
+        plan.changes[key] += tr(" (not the value that was written back)")
 
 
 async def _note_unread(
@@ -484,8 +595,9 @@ async def _plan_parameters(
     if not saved.parameters:
         return
     try:
-        read = await coordinator.async_read_and_show_settings(plan.device_id, written)
-        current, units = parameter_values(read), saved.units | parameter_units(read)
+        answer = await coordinator.async_read_and_show_settings(plan.device_id, written)
+        plan.read["configuration"] = strip_envelope(answer)
+        current, units = parameter_values(answer), saved.units | parameter_units(answer)
         plan.present |= {
             f"parameter {key}": (parameter_name(key), value)
             for key, value in current.items()
@@ -516,6 +628,7 @@ async def _plan_parameters(
     for key, value in different.items():
         name = parameter_name(key)
         allowed, step = _allowed(value, catalog.get(key, []))
+        plan.steps[key] = step
         if channels:
             plan.manual[f"parameter {key}"] = tr(
                 "{name} = {value}: the device has settings for each channel, "
@@ -610,7 +723,9 @@ async def _is_empty(
 async def _plan_links(
     coordinator: OpusGreenNetCoordinator, saved: SavedDevice, plan: DevicePlan
 ) -> None:
-    if not any(saved.links.values()):
+    remove = saved.undo.remove if saved.undo else {}
+    before = saved.undo.links if saved.undo else {}
+    if not any(saved.links.values()) and not any(remove.values()):
         return
     try:
         read = await _read_links(coordinator, plan.device_id)
@@ -625,13 +740,20 @@ async def _plan_links(
         plan.open["links"] = tr("Links cannot be read: {err}", err=text)
         return
     plan.links = read
+    plan.read["linkTables"] = {"linkTables": read}
     current = {side: read.get(side, []) for side in SIDES}
     tables: dict[str, list[Link]] = {}
     changed = False
     for side, title in zip(SIDES, (tr("Button/sensor"), tr("Receiver")), strict=True):
-        links, changes, manual = merge_links(
-            current[side], saved.links[side], plan.labels, side
+        left, changes, manual = remove_links(
+            current[side], remove.get(side, []), before.get(side, []), plan.labels, side
         )
+        links, added, unclear = merge_links(left, saved.links[side], plan.labels, side)
+        changes |= added
+        manual |= unclear
+        if current[side] and not links:
+            links, changes = current[side], {}
+            manual |= _last_links(links, plan.labels, side)
         if (
             side not in read
             and changes
@@ -642,8 +764,9 @@ async def _plan_links(
             plan.open["links"] = tr("Links cannot be read: {err}", err=text)
             _drop_links(plan)
             return
-        if side in read or changes:
-            # A side the device did not name is only sent if a link is added.
+        if links and (side in read or changes):
+            # A side the device did not name is only sent if a link is added. An
+            # empty one is left out: the gateway keeps a list it does not get.
             tables[side] = links
         plan.changes.update({f"{side} {k}": f"{title} {v}" for k, v in changes.items()})
         plan.manual.update({f"{side} {k}": f"{title} {v}" for k, v in manual.items()})
